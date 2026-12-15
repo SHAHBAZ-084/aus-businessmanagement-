@@ -1,19 +1,33 @@
+# Dependencies & build
 node_modules/
-.env
-.env.*
-!.env.example
 dist/
 dist-electron/
 out/
 release/
-*.log
-.DS_Store
-Thumbs.db
 coverage/
-playwright-report/
-test-results/
-.cursor/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# Spec / prototype assets (local only — do not publish)
+*.pdf
+*Build Specification*
+citynest*.html
+*_final draft*
+_spec_extract.txt
+
+# Runtime / local data
 *.db
 *.db-shm
 *.db-wal
-_spec_extract.txt
+*.log
+.DS_Store
+Thumbs.db
+
+# Test / tooling output
+playwright-report/
+test-results/
+.cursor/
+*.tsbuildinfo
