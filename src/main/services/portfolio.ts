@@ -1,0 +1,233 @@
+import fs from 'fs';
+import path from 'path';
+import Database from 'better-sqlite3';
+import { getDb, getSubFilesDir } from '../db';
+import { ChartAccount, Fee, TemplateRecord } from '../../shared/types';
+import { getTodayISO } from '../../shared/calc';
+import { addAudit } from './audit';
+
+export function listFees(businessId: number, db: Database.Database = getDb()): Fee[] {
+  return db
+    .prepare('SELECT * FROM fees WHERE business_id = ? ORDER BY id ASC')
+    .all(businessId) as Fee[];
+}
+
+export function saveFee(
+  input: Partial<Fee> & { business_id: number; id?: number },
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string; fee?: Fee } {
+  const name = (input.name || '').trim();
+  if (!name) return { ok: false, error: 'Type a fee name' };
+  const valueCents = Math.round(Number(input.value_cents || 0));
+
+  if (input.id) {
+    db.prepare(
+      `UPDATE fees SET name = ?, charging = ?, type = ?, value_cents = ?, price_mode = ?, account_name = ?, active = ?
+       WHERE id = ?`
+    ).run(
+      name,
+      input.charging || 'Per hour',
+      input.type || 'Manual',
+      valueCents,
+      input.price_mode || 'inclusive',
+      input.account_name || '',
+      input.active ?? 1,
+      input.id
+    );
+    addAudit(`Admin saved fee ${name}`, input.business_id, db);
+    const fee = db.prepare('SELECT * FROM fees WHERE id = ?').get(input.id) as Fee;
+    return { ok: true, fee };
+  }
+
+  const res = db
+    .prepare(
+      `INSERT INTO fees (business_id, name, charging, type, value_cents, price_mode, account_name, active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      input.business_id,
+      name,
+      input.charging || 'Per hour',
+      input.type || 'Manual',
+      valueCents,
+      input.price_mode || 'inclusive',
+      input.account_name || '',
+      input.active ?? 1
+    );
+  const newId = Number(res.lastInsertRowid);
+  addAudit(`Admin saved fee ${name}`, input.business_id, db);
+  const fee = db.prepare('SELECT * FROM fees WHERE id = ?').get(newId) as Fee;
+  return { ok: true, fee };
+}
+
+export function applyAllFees(businessId: number, db: Database.Database = getDb()): { ok: boolean } {
+  db.prepare('UPDATE fees SET active = 1 WHERE business_id = ?').run(businessId);
+  addAudit('Admin applied all fees', businessId, db);
+  return { ok: true };
+}
+
+export function listChartAccounts(
+  businessId: number,
+  db: Database.Database = getDb()
+): ChartAccount[] {
+  return db
+    .prepare('SELECT * FROM chart_accounts WHERE business_id = ? ORDER BY number ASC, id ASC')
+    .all(businessId) as ChartAccount[];
+}
+
+export function saveChartAccount(
+  input: Partial<ChartAccount> & { business_id: number },
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string; account?: ChartAccount } {
+  const name = (input.name || '').trim();
+  if (!name) return { ok: false, error: 'Type an account name' };
+  const res = db
+    .prepare(
+      `INSERT INTO chart_accounts (business_id, number, name, type, tax_mode, category, hidden, system, description)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`
+    )
+    .run(
+      input.business_id,
+      Number(input.number || 0),
+      name,
+      input.type || 'Expense',
+      input.tax_mode || 'Inclusive',
+      input.category || '(none)',
+      input.hidden ? 1 : 0,
+      input.description || ''
+    );
+  const newId = Number(res.lastInsertRowid);
+  addAudit(`Admin added account ${name}`, input.business_id, db);
+  const account = db.prepare('SELECT * FROM chart_accounts WHERE id = ?').get(newId) as ChartAccount;
+  return { ok: true, account };
+}
+
+export function removeChartAccounts(
+  ids: number[],
+  businessId: number,
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string } {
+  if (!ids.length) return { ok: false, error: 'Tick accounts to remove' };
+  const rows = db
+    .prepare(
+      `SELECT id, name, system FROM chart_accounts WHERE business_id = ? AND id IN (${ids
+        .map(() => '?')
+        .join(',')})`
+    )
+    .all(businessId, ...ids) as Array<{ id: number; name: string; system: number }>;
+
+  if (rows.some((r) => r.system === 1)) {
+    return { ok: false, error: 'System accounts cannot be removed' };
+  }
+  const del = db.prepare('DELETE FROM chart_accounts WHERE id = ?');
+  const tx = db.transaction(() => {
+    for (const r of rows) {
+      del.run(r.id);
+      addAudit(`Admin removed account ${r.name}`, businessId, db);
+    }
+  });
+  tx();
+  return { ok: true };
+}
+
+export function listTemplates(
+  businessId: number,
+  db: Database.Database = getDb()
+): TemplateRecord[] {
+  return db
+    .prepare('SELECT * FROM templates WHERE business_id = ? ORDER BY kind ASC, is_default DESC, id ASC')
+    .all(businessId) as TemplateRecord[];
+}
+
+export function uploadTemplate(
+  businessId: number,
+  kind: 'invoice' | 'bill' | 'payslip',
+  fileName: string,
+  fileBytes: Uint8Array,
+  customName?: string,
+  db: Database.Database = getDb()
+): { ok: boolean; template?: TemplateRecord; error?: string } {
+  const dir = getSubFilesDir('templates');
+  const safeBase = path.basename(fileName || `${kind}-template.html`);
+  const storedName = `${businessId}-${kind}-${Date.now()}-${safeBase}`;
+  const fullPath = path.join(dir, storedName);
+  fs.writeFileSync(fullPath, Buffer.from(fileBytes));
+
+  const today = getTodayISO();
+  const displayName =
+    (customName || '').trim() || safeBase.replace(/\.[^.]+$/, '') || `${kind} template`;
+
+  if (kind === 'invoice' || kind === 'bill') {
+    // Replace or update non-default active template or add new template
+    const existing = db
+      .prepare('SELECT id FROM templates WHERE business_id = ? AND kind = ? AND is_default = 0')
+      .get(businessId, kind) as { id: number } | undefined;
+    if (existing) {
+      db.prepare(
+        'UPDATE templates SET name = ?, file_name = ?, file_path = ?, updated_on = ? WHERE id = ?'
+      ).run(displayName, safeBase, storedName, today, existing.id);
+      const biz = db.prepare('SELECT name FROM businesses WHERE id = ?').get(businessId) as {
+        name: string;
+      };
+      addAudit(`Admin uploaded a ${kind} template for ${biz?.name || ''}: ${safeBase}`, businessId, db);
+      return {
+        ok: true,
+        template: db.prepare('SELECT * FROM templates WHERE id = ?').get(existing.id) as TemplateRecord,
+      };
+    }
+  }
+
+  const res = db
+    .prepare(
+      `INSERT INTO templates (business_id, kind, name, file_name, file_path, updated_on, is_default)
+       VALUES (?, ?, ?, ?, ?, ?, 0)`
+    )
+    .run(businessId, kind, displayName, safeBase, storedName, today);
+  const newId = Number(res.lastInsertRowid);
+  const biz = db.prepare('SELECT name FROM businesses WHERE id = ?').get(businessId) as {
+    name: string;
+  };
+  addAudit(`Admin uploaded a ${kind} template for ${biz?.name || ''}: ${safeBase}`, businessId, db);
+  return {
+    ok: true,
+    template: db.prepare('SELECT * FROM templates WHERE id = ?').get(newId) as TemplateRecord,
+  };
+}
+
+export function removeTemplate(id: number, db: Database.Database = getDb()): { ok: boolean; error?: string } {
+  const row = db.prepare('SELECT * FROM templates WHERE id = ?').get(id) as
+    | TemplateRecord
+    | undefined;
+  if (!row) return { ok: false, error: 'Template not found' };
+  if (row.is_default) return { ok: false, error: 'Default template cannot be removed' };
+  if (row.file_path) {
+    const abs = path.join(getSubFilesDir('templates'), path.basename(row.file_path));
+    if (fs.existsSync(abs)) {
+      try {
+        fs.unlinkSync(abs);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  db.prepare('DELETE FROM templates WHERE id = ?').run(id);
+  addAudit(`Admin removed template ${row.name}`, row.business_id, db);
+  return { ok: true };
+}
+
+export function setNextInvoiceNumber(
+  businessId: number,
+  nextNo: number,
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string } {
+  const n = Math.floor(Number(nextNo));
+  if (!Number.isFinite(n) || n < 1) {
+    return { ok: false, error: 'Enter a number above 0' };
+  }
+  db.prepare('UPDATE businesses SET next_invoice_no = ? WHERE id = ?').run(n, businessId);
+  const biz = db.prepare('SELECT name FROM businesses WHERE id = ?').get(businessId) as {
+    name: string;
+  };
+  addAudit(`Admin set next invoice number for ${biz?.name || ''}`, businessId, db);
+  return { ok: true };
+}

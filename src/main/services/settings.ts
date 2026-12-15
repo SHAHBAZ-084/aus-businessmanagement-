@@ -1,0 +1,62 @@
+import Database from 'better-sqlite3';
+import { getDb } from '../db';
+import { DEFAULT_SETTINGS } from '../../seed/defaults';
+import { SettingsMap } from '../../shared/types';
+
+export function getAllSettings(db: Database.Database = getDb()): SettingsMap {
+  const rows = db.prepare('SELECT key, value FROM settings').all() as Array<{
+    key: string;
+    value: string;
+  }>;
+  const out: Record<string, unknown> = { ...DEFAULT_SETTINGS };
+  for (const row of rows) {
+    try {
+      out[row.key] = JSON.parse(row.value);
+    } catch {
+      out[row.key] = row.value;
+    }
+  }
+  return out as SettingsMap;
+}
+
+export function getSetting<K extends keyof SettingsMap>(
+  key: K,
+  db: Database.Database = getDb()
+): SettingsMap[K] {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(String(key)) as
+    | { value: string }
+    | undefined;
+  if (!row) return DEFAULT_SETTINGS[key];
+  try {
+    return JSON.parse(row.value) as SettingsMap[K];
+  } catch {
+    return row.value as SettingsMap[K];
+  }
+}
+
+export function saveSettings(
+  partial: Partial<SettingsMap>,
+  db: Database.Database = getDb()
+): SettingsMap {
+  const upsert = db.prepare(
+    `INSERT INTO settings (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  );
+  const tx = db.transaction(() => {
+    for (const [k, v] of Object.entries(partial)) {
+      if (v === undefined) continue;
+      upsert.run(k, JSON.stringify(v));
+    }
+  });
+  tx();
+  return getAllSettings(db);
+}
+
+export function nextCounter(
+  key: 'next_job_no' | 'next_bill_no' | 'next_task_no' | 'next_audit_no',
+  db: Database.Database = getDb()
+): number {
+  const cur = Number(getSetting(key, db) ?? DEFAULT_SETTINGS[key]);
+  saveSettings({ [key]: cur + 1 } as Partial<SettingsMap>, db);
+  return cur;
+}

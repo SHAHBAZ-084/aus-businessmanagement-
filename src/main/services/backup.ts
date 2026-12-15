@@ -1,0 +1,313 @@
+import fs from 'fs';
+import path from 'path';
+import AdmZip from 'adm-zip';
+import Database from 'better-sqlite3';
+import { getDataDir, getDb, getDbPath, getFilesDir, closeDb, initDatabase } from '../db';
+import { BackupRow, BackupStatus } from '../../shared/types';
+import { addAudit } from './audit';
+import { getAllSettings, saveSettings } from './settings';
+import { formatDateAU } from '../../shared/calc';
+
+const INTERVAL_HOURS: Record<string, number> = {
+  Daily: 24,
+  Weekly: 168,
+  'Every 6 hours': 6,
+};
+
+function formatNowLocal(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${y}-${m}-${day} ${hh}:${mm}`;
+}
+
+function formatStamp(d = new Date()): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${y}${m}${day}-${hh}${mm}`;
+}
+
+export function listBackupHistory(db: Database.Database = getDb()): BackupRow[] {
+  return db.prepare('SELECT * FROM backups ORDER BY id DESC').all() as BackupRow[];
+}
+
+export function getBackupStatus(db: Database.Database = getDb()): BackupStatus {
+  const settings = getAllSettings(db);
+  const last = db.prepare('SELECT * FROM backups ORDER BY id DESC LIMIT 1').get() as
+    | BackupRow
+    | undefined;
+  const driveLinked = Boolean((settings.backup_drive_link || '').trim());
+
+  if (last && last.result === 'Failed') {
+    return {
+      status: 'Failed',
+      colour: 'r',
+      text: 'The last backup did not finish',
+      lastAt: last.at,
+      nextText: settings.backup_auto ? computeNextText(settings, last.at) : 'automatic backup is off',
+      driveLinked,
+    };
+  }
+
+  if (!settings.backup_auto) {
+    return {
+      status: 'Off',
+      colour: 'n',
+      text: 'Automatic backup is off',
+      lastAt: last?.at || null,
+      nextText: 'automatic backup is off',
+      driveLinked,
+    };
+  }
+
+  const interval = INTERVAL_HOURS[settings.backup_freq] || 24;
+  if (!last) {
+    return {
+      status: 'Due',
+      colour: 'o',
+      text: 'Backup is due',
+      lastAt: null,
+      nextText: computeNextText(settings, null),
+      driveLinked,
+    };
+  }
+
+  const lastTimeMs = new Date(last.at.replace(' ', 'T')).getTime();
+  const nowMs = Date.now();
+  const hoursSince = Math.max(0, (nowMs - lastTimeMs) / 3600000);
+
+  if (hoursSince > interval * 1.5) {
+    return {
+      status: 'Overdue',
+      colour: 'r',
+      text: 'Backup is overdue',
+      lastAt: last.at,
+      nextText: computeNextText(settings, last.at),
+      driveLinked,
+    };
+  }
+  if (hoursSince > interval) {
+    return {
+      status: 'Due',
+      colour: 'o',
+      text: 'Backup is due',
+      lastAt: last.at,
+      nextText: computeNextText(settings, last.at),
+      driveLinked,
+    };
+  }
+
+  return {
+    status: 'Backed up',
+    colour: 'g',
+    text: 'All up to date',
+    lastAt: last.at,
+    nextText: computeNextText(settings, last.at),
+    driveLinked,
+  };
+}
+
+function computeNextText(
+  settings: ReturnType<typeof getAllSettings>,
+  lastAt: string | null
+): string {
+  if (!settings.backup_auto) return 'automatic backup is off';
+  const t = settings.backup_time || '18:00';
+  if (settings.backup_freq === 'Every 6 hours') {
+    return '6 hours after the last backup';
+  }
+  if (settings.backup_freq === 'Weekly') {
+    if (!lastAt) return `today ${t}`;
+    const d = new Date(lastAt.replace(' ', 'T'));
+    d.setDate(d.getDate() + 7);
+    const iso = d.toISOString().slice(0, 10);
+    return `${formatDateAU(iso)} ${t}`;
+  }
+  const now = new Date();
+  const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const todayStr = now.toISOString().slice(0, 10);
+  const lastDay = lastAt ? lastAt.slice(0, 10) : '';
+  return lastDay < todayStr || t > hhmm ? `today ${t}` : `tomorrow ${t}`;
+}
+
+export async function runBackupNow(
+  manual = true,
+  db: Database.Database = getDb()
+): Promise<{ ok: boolean; error?: string; folder?: string; filePath?: string }> {
+  const settings = getAllSettings(db);
+  const folder = (settings.backup_folder || '').trim();
+  if (!folder) {
+    return { ok: false, error: 'Choose a backup folder first' };
+  }
+
+  const at = formatNowLocal();
+  try {
+    fs.mkdirSync(folder, { recursive: true });
+    const tempDb = path.join(getDataDir(), `backup-tmp-${Date.now()}.db`);
+    await db.backup(tempDb);
+
+    const zip = new AdmZip();
+    zip.addLocalFile(tempDb, '', 'data.db');
+    const filesDir = getFilesDir();
+    if (fs.existsSync(filesDir)) {
+      zip.addLocalFolder(filesDir, 'files');
+    }
+
+    const zipName = `CityNest-backup-${formatStamp()}.zip`;
+    const zipPath = path.join(folder, zipName);
+    zip.writeZip(zipPath);
+
+    try {
+      fs.unlinkSync(tempDb);
+    } catch {
+      // ignore
+    }
+
+    const sizeBytes = fs.statSync(zipPath).size;
+    db.prepare('INSERT INTO backups (at, size_bytes, result, file_path) VALUES (?, ?, ?, ?)').run(
+      at,
+      sizeBytes,
+      'Success',
+      zipPath
+    );
+    addAudit(manual ? 'Admin made a backup (manual)' : 'Automatic backup made', null, db);
+
+    // Enforce retention
+    const keep = Math.max(1, Number(settings.backup_keep || 7));
+    const existingFiles = fs
+      .readdirSync(folder)
+      .filter((f) => f.startsWith('CityNest-backup-') && f.endsWith('.zip'))
+      .sort()
+      .reverse();
+    for (let i = keep; i < existingFiles.length; i++) {
+      try {
+        fs.unlinkSync(path.join(folder, existingFiles[i]));
+      } catch {
+        // ignore
+      }
+    }
+
+    return { ok: true, folder, filePath: zipPath };
+  } catch (err) {
+    db.prepare('INSERT INTO backups (at, size_bytes, result, file_path) VALUES (?, 0, ?, ?)').run(
+      at,
+      'Failed',
+      ''
+    );
+    return { ok: false, error: (err as Error).message };
+  }
+}
+
+export async function restoreBackupFromZip(
+  zipPath: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!zipPath || !fs.existsSync(zipPath)) {
+    return { ok: false, error: 'Backup file not found' };
+  }
+  const db = getDb();
+  const dataDir = getDataDir();
+  const dbPath = getDbPath();
+  const filesDir = getFilesDir();
+
+  // Safety backup of current data first
+  const safetyDir = path.join(dataDir, 'safety-backups');
+  fs.mkdirSync(safetyDir, { recursive: true });
+  const safetyZip = path.join(safetyDir, `safety-${formatStamp()}.zip`);
+  const safetyTmp = path.join(dataDir, `safety-tmp-${Date.now()}.db`);
+  await db.backup(safetyTmp);
+  const sz = new AdmZip();
+  sz.addLocalFile(safetyTmp, '', 'data.db');
+  if (fs.existsSync(filesDir)) sz.addLocalFolder(filesDir, 'files');
+  sz.writeZip(safetyZip);
+  try {
+    fs.unlinkSync(safetyTmp);
+  } catch {
+    // ignore
+  }
+
+  const zip = new AdmZip(zipPath);
+  const dbEntry = zip.getEntry('data.db');
+  if (!dbEntry) {
+    return { ok: false, error: 'Invalid backup archive (missing data.db)' };
+  }
+
+  closeDb();
+
+  // Remove WAL/SHM files before replacing data.db
+  for (const suffix of ['', '-wal', '-shm']) {
+    if (fs.existsSync(dbPath + suffix)) {
+      try {
+        fs.unlinkSync(dbPath + suffix);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  fs.writeFileSync(dbPath, dbEntry.getData());
+
+  // Extract files/
+  fs.mkdirSync(filesDir, { recursive: true });
+  for (const entry of zip.getEntries()) {
+    if (entry.entryName.startsWith('files/') && !entry.isDirectory) {
+      const rel = entry.entryName.slice('files/'.length);
+      const dest = path.join(filesDir, rel);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, entry.getData());
+    }
+  }
+
+  const restoredDb = initDatabase();
+  addAudit('Admin restored a backup', null, restoredDb);
+  return { ok: true };
+}
+
+export function saveBackupSettings(
+  input: {
+    backup_folder: string;
+    backup_drive_link: string;
+    backup_auto: boolean;
+    backup_freq: 'Daily' | 'Weekly' | 'Every 6 hours';
+    backup_time: string;
+    backup_keep: number;
+  },
+  db: Database.Database = getDb()
+) {
+  saveSettings(input, db);
+  addAudit('Admin saved backup settings', null, db);
+  return getBackupStatus(db);
+}
+
+let schedulerTimer: NodeJS.Timeout | null = null;
+
+export function startBackupScheduler(): void {
+  if (schedulerTimer) return;
+  const checkAndRun = () => {
+    try {
+      const db = getDb();
+      const settings = getAllSettings(db);
+      if (!settings.backup_auto || !settings.backup_folder) return;
+      const st = getBackupStatus(db);
+      if (st.status === 'Due' || st.status === 'Overdue') {
+        void runBackupNow(false, db);
+      }
+    } catch {
+      // ignore scheduler errors
+    }
+  };
+  checkAndRun();
+  schedulerTimer = setInterval(checkAndRun, 60000);
+}
+
+export function stopBackupScheduler(): void {
+  if (schedulerTimer) {
+    clearInterval(schedulerTimer);
+    schedulerTimer = null;
+  }
+}

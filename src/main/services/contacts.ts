@@ -1,0 +1,885 @@
+import fs from 'fs';
+import path from 'path';
+import Database from 'better-sqlite3';
+import { getDb, getSubFilesDir } from '../db';
+import {
+  Contact,
+  ContactDocument,
+  ContactType,
+  EmployeeProfile,
+  LeaveOpening,
+  Property,
+} from '../../shared/types';
+import { diffDaysISO, getTodayISO } from '../../shared/calc';
+import { addAudit } from './audit';
+import { getAllSettings } from './settings';
+import { listItemsByKey } from './lists';
+
+export interface FolioRow {
+  audit_no: string;
+  date: string;
+  ref: string;
+  type: 'Invoice' | 'Receipt' | 'Bill' | 'Payment' | 'Pay run';
+  property: string;
+  summary: string;
+  debit_cents: number;
+  credit_cents: number;
+}
+
+function getNextFolioCode(type: ContactType, db: Database.Database): string {
+  const prefix = type === 'Client' ? 'CLI' : type === 'Contractor' ? 'CON' : 'EMP';
+  const rows = db
+    .prepare('SELECT folio_code FROM contacts WHERE folio_code LIKE ?')
+    .all(`${prefix}%`) as Array<{ folio_code: string }>;
+  let maxN = 0;
+  for (const r of rows) {
+    const n = parseInt(r.folio_code.slice(3), 10);
+    if (Number.isFinite(n) && n > maxN) maxN = n;
+  }
+  return `${prefix}${String(maxN + 1).padStart(4, '0')}`;
+}
+
+export function getNextEmployeeNo(db: Database.Database = getDb()): string {
+  const settings = getAllSettings(db);
+  const start = Number(settings.employee_id_start || 14849201);
+  const rows = db.prepare('SELECT employee_no FROM employee_profiles').all() as Array<{
+    employee_no: string;
+  }>;
+  let maxNo = start - 1;
+  for (const r of rows) {
+    const n = parseInt(r.employee_no, 10);
+    if (Number.isFinite(n) && n > maxNo) maxNo = n;
+  }
+  return String(maxNo + 1);
+}
+
+function computeDocExpiryForContact(
+  contactId: number,
+  defaultAlertDays: number,
+  today: string,
+  db: Database.Database
+): { docs_expiring: boolean; expiring_text: string; expired_count: number } {
+  const docs = db
+    .prepare(
+      `SELECT d.*, li.name AS doc_type_name, li.meta_json
+       FROM contact_documents d
+       JOIN list_items li ON li.id = d.doc_type_item_id
+       WHERE d.contact_id = ?`
+    )
+    .all(contactId) as Array<ContactDocument & { meta_json: string }>;
+
+  let docsExpiring = false;
+  let expiringText = '';
+  let expiredCount = 0;
+
+  for (const doc of docs) {
+    if (!doc.expires) continue;
+    const meta = JSON.parse(doc.meta_json || '{}');
+    const windowDays =
+      meta.alert_days !== null && meta.alert_days !== undefined && meta.alert_days !== ''
+        ? Number(meta.alert_days)
+        : defaultAlertDays;
+    const daysLeft = diffDaysISO(doc.expires, today);
+    if (daysLeft < 0) {
+      expiredCount++;
+      docsExpiring = true;
+      if (!expiringText) expiringText = `${doc.doc_type_name} expired`;
+    } else if (daysLeft <= windowDays) {
+      docsExpiring = true;
+      if (!expiringText) {
+        expiringText = `${doc.doc_type_name} expires in ${daysLeft} days`;
+      }
+    }
+  }
+  return { docs_expiring: docsExpiring, expiring_text: expiringText, expired_count: expiredCount };
+}
+
+export function computeContactBalanceCents(
+  contactId: number,
+  type: ContactType,
+  db: Database.Database = getDb()
+): number {
+  if (type === 'Client') {
+    const row = db
+      .prepare(
+        `SELECT COALESCE(SUM(total_cents), 0) as s
+         FROM invoices WHERE client_id = ? AND is_draft = 0 AND paid_date IS NULL`
+      )
+      .get(contactId) as { s: number };
+    return row.s;
+  }
+  if (type === 'Contractor') {
+    const row = db
+      .prepare(
+        `SELECT COALESCE(SUM(total_cents), 0) as s
+         FROM bills WHERE supplier_id = ? AND paid_date IS NULL`
+      )
+      .get(contactId) as { s: number };
+    return row.s;
+  }
+  return 0;
+}
+
+export function listContacts(
+  businessId: number,
+  type?: ContactType,
+  includeArchived = false,
+  db: Database.Database = getDb()
+): Contact[] {
+  const settings = getAllSettings(db);
+  const today = getTodayISO();
+  const alertDays = Number(settings.doc_expiry_alert_days || 90);
+
+  let sql = 'SELECT * FROM contacts WHERE business_id = ?';
+  const params: unknown[] = [businessId];
+  if (!includeArchived) sql += ' AND archived = 0';
+  if (type) {
+    sql += ' AND type = ?';
+    params.push(type);
+  }
+  sql += ' ORDER BY id ASC';
+
+  const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
+  return rows.map((r) => hydrateContactSummary(r, alertDays, today, db));
+}
+
+function hydrateContactSummary(
+  r: Record<string, unknown>,
+  alertDays: number,
+  today: string,
+  db: Database.Database
+): Contact {
+  const id = Number(r.id);
+  const type = r.type as ContactType;
+  let labels: number[] = [];
+  try {
+    labels = JSON.parse(String(r.label_item_ids || '[]'));
+  } catch {
+    labels = [];
+  }
+  const tradeRow = r.trade_item_id
+    ? (db.prepare('SELECT name FROM list_items WHERE id = ?').get(r.trade_item_id) as
+        | { name: string }
+        | undefined)
+    : undefined;
+
+  const docInfo = computeDocExpiryForContact(id, alertDays, today, db);
+  const emp = getEmployeeProfile(id, db);
+
+  return {
+    id,
+    folio_code: String(r.folio_code),
+    business_id: Number(r.business_id),
+    type,
+    name: String(r.name),
+    first_name: String(r.first_name || ''),
+    last_name: String(r.last_name || ''),
+    salutation: String(r.salutation || ''),
+    company: String(r.company || ''),
+    mobile: String(r.mobile || ''),
+    work_phone: String(r.work_phone || ''),
+    home_phone: String(r.home_phone || ''),
+    email: String(r.email || ''),
+    additional_email: String(r.additional_email || ''),
+    abn: String(r.abn || ''),
+    billing_address: String(r.billing_address || ''),
+    payment_terms_days: r.payment_terms_days != null ? Number(r.payment_terms_days) : null,
+    price_mode_default: (r.price_mode_default as 'inclusive' | 'exclusive' | null) || null,
+    gst_registered: Number(r.gst_registered ?? 1),
+    website: String(r.website || ''),
+    trade_item_id: r.trade_item_id != null ? Number(r.trade_item_id) : null,
+    trade_name: tradeRow?.name || '',
+    bill_account: String(r.bill_account || ''),
+    bill_priority: String(r.bill_priority || 'Normal'),
+    label_item_ids: labels,
+    notes: String(r.notes || ''),
+    payee: String(r.payee || ''),
+    pay_bsb: String(r.pay_bsb || ''),
+    pay_account: String(r.pay_account || ''),
+    archived: Number(r.archived || 0),
+    balance_cents: computeContactBalanceCents(id, type, db),
+    docs_expiring: docInfo.docs_expiring,
+    expiring_text: docInfo.expiring_text,
+    expired_count: docInfo.expired_count,
+    employee: emp,
+  };
+}
+
+export function getEmployeeProfile(
+  contactId: number,
+  db: Database.Database = getDb()
+): EmployeeProfile | null {
+  const row = db
+    .prepare(
+      `SELECT ep.*,
+              rl.name AS role_name,
+              pt.name AS pay_type_name,
+              pt.meta_json AS pay_type_meta,
+              ts.name AS tax_scale_name
+       FROM employee_profiles ep
+       LEFT JOIN list_items rl ON rl.id = ep.role_item_id
+       LEFT JOIN list_items pt ON pt.id = ep.pay_type_item_id
+       LEFT JOIN tax_scales ts ON ts.id = ep.tax_scale_id
+       WHERE ep.contact_id = ?`
+    )
+    .get(contactId) as (EmployeeProfile & { pay_type_meta?: string }) | undefined;
+  if (!row) return null;
+  let basis: 'Hourly' | 'Salary' = 'Hourly';
+  let loading = 0;
+  let leaveEntitled = true;
+  if (row.pay_type_meta) {
+    try {
+      const m = JSON.parse(row.pay_type_meta);
+      basis = m.basis === 'Salary' ? 'Salary' : 'Hourly';
+      loading = Number(m.loading_pct || 0);
+      leaveEntitled = m.leave_entitled !== false;
+    } catch {
+      // ignore
+    }
+  }
+  return {
+    ...row,
+    pay_type_basis: basis,
+    pay_type_loading: loading,
+    pay_type_leave_entitled: leaveEntitled,
+  };
+}
+
+export function getContact(id: number, db: Database.Database = getDb()): Contact | null {
+  const r = db.prepare('SELECT * FROM contacts WHERE id = ?').get(id) as
+    | Record<string, unknown>
+    | undefined;
+  if (!r) return null;
+  const settings = getAllSettings(db);
+  const today = getTodayISO();
+  const alertDays = Number(settings.doc_expiry_alert_days || 90);
+  const c = hydrateContactSummary(r, alertDays, today, db);
+
+  c.documents = db
+    .prepare(
+      `SELECT d.*, li.name AS doc_type_name
+       FROM contact_documents d
+       LEFT JOIN list_items li ON li.id = d.doc_type_item_id
+       WHERE d.contact_id = ?
+       ORDER BY d.id ASC`
+    )
+    .all(id) as ContactDocument[];
+
+  c.leave_openings = db
+    .prepare(
+      `SELECT lo.*, li.name AS leave_type_name
+       FROM leave_openings lo
+       LEFT JOIN list_items li ON li.id = lo.leave_type_item_id
+       WHERE lo.employee_id = ?
+       ORDER BY li.sort ASC, lo.id ASC`
+    )
+    .all(id) as LeaveOpening[];
+
+  c.properties = db
+    .prepare('SELECT * FROM properties WHERE owner_contact_id = ? ORDER BY id ASC')
+    .all(id) as Property[];
+
+  return c;
+}
+
+export interface SaveContactInput {
+  id?: number;
+  business_id: number;
+  type: ContactType;
+  first_name?: string;
+  last_name?: string;
+  salutation?: string;
+  company?: string;
+  mobile?: string;
+  work_phone?: string;
+  home_phone?: string;
+  email?: string;
+  additional_email?: string;
+  abn?: string;
+  billing_address?: string;
+  payment_terms_days?: number | null;
+  price_mode_default?: 'inclusive' | 'exclusive' | null;
+  gst_registered?: number;
+  website?: string;
+  trade_item_id?: number | null;
+  bill_account?: string;
+  bill_priority?: string;
+  label_item_ids?: number[];
+  notes?: string;
+  payee?: string;
+  pay_bsb?: string;
+  pay_account?: string;
+  employee?: Partial<EmployeeProfile> | null;
+  documents?: ContactDocument[];
+  leave_openings?: LeaveOpening[];
+  properties?: Array<{ id?: number; address: string; building_name?: string; notes?: string }>;
+}
+
+export function saveContact(
+  input: SaveContactInput,
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string; contact?: Contact } {
+  const fullName = (
+    input.type === 'Employee'
+      ? `${input.first_name || ''} ${input.last_name || ''}`.trim() || (input.company || '').trim()
+      : (input.company || '').trim() || `${input.first_name || ''} ${input.last_name || ''}`.trim()
+  ).trim();
+
+  if (!fullName) return { ok: false, error: 'Type a name' };
+
+  const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (input.email && !emailRe.test(input.email.trim())) {
+    return { ok: false, error: 'Check the email address' };
+  }
+  if (input.additional_email && !emailRe.test(input.additional_email.trim())) {
+    return { ok: false, error: 'Check the email address' };
+  }
+
+  const cleanBsb = (input.pay_bsb || '').replace(/[\s-]/g, '');
+  if (cleanBsb && !/^\d{6}$/.test(cleanBsb)) {
+    return { ok: false, error: 'BSB must be 6 digits' };
+  }
+  const cleanAcc = (input.pay_account || '').replace(/\s/g, '');
+  if (cleanAcc && !/^\d{6,9}$/.test(cleanAcc)) {
+    return { ok: false, error: 'Account number must be 6 to 9 digits' };
+  }
+
+  if (input.type === 'Employee') {
+    const emp = input.employee || {};
+    if (!emp.role_item_id) return { ok: false, error: 'Choose a role' };
+    if (!emp.pay_type_item_id) return { ok: false, error: 'Choose a pay type' };
+    if (!(Number(emp.rate_cents || 0) > 0)) return { ok: false, error: 'Enter the rate' };
+    const empNo = (emp.employee_no || '').trim();
+    if (empNo) {
+      const dup = db
+        .prepare(
+          'SELECT contact_id FROM employee_profiles WHERE employee_no = ? AND contact_id != ?'
+        )
+        .get(empNo, input.id || -1) as { contact_id: number } | undefined;
+      if (dup) return { ok: false, error: 'Employee Id is already used' };
+    }
+    if (emp.tax_scale_id) {
+      const scale = db
+        .prepare('SELECT tax_free_threshold FROM tax_scales WHERE id = ?')
+        .get(emp.tax_scale_id) as { tax_free_threshold: number } | undefined;
+      if (!scale) return { ok: false, error: 'Choose a tax scale' };
+    }
+  }
+
+  const tx = db.transaction(() => {
+    let contactId = input.id;
+    let oldBusinessId: number | null = null;
+
+    if (contactId) {
+      const prev = db
+        .prepare('SELECT business_id FROM contacts WHERE id = ?')
+        .get(contactId) as { business_id: number } | undefined;
+      oldBusinessId = prev ? prev.business_id : null;
+
+      db.prepare(
+        `UPDATE contacts SET
+           business_id = ?, name = ?, first_name = ?, last_name = ?, salutation = ?,
+           company = ?, mobile = ?, work_phone = ?, home_phone = ?, email = ?,
+           additional_email = ?, abn = ?, billing_address = ?, payment_terms_days = ?,
+           price_mode_default = ?, gst_registered = ?, website = ?, trade_item_id = ?,
+           bill_account = ?, bill_priority = ?, label_item_ids = ?, notes = ?,
+           payee = ?, pay_bsb = ?, pay_account = ?
+         WHERE id = ?`
+      ).run(
+        input.business_id,
+        fullName,
+        input.first_name || '',
+        input.last_name || '',
+        input.salutation || '',
+        input.company || '',
+        input.mobile || '',
+        input.work_phone || '',
+        input.home_phone || '',
+        input.email || '',
+        input.additional_email || '',
+        input.abn || '',
+        input.billing_address || '',
+        input.payment_terms_days ?? null,
+        input.price_mode_default ?? null,
+        input.gst_registered ?? 1,
+        input.website || '',
+        input.trade_item_id ?? null,
+        input.bill_account || '',
+        input.bill_priority || 'Normal',
+        JSON.stringify(input.label_item_ids || []),
+        input.notes || '',
+        input.payee || '',
+        input.pay_bsb || '',
+        input.pay_account || '',
+        contactId
+      );
+
+      // Section 8.9: Moving a contact to another business moves everything with it
+      if (oldBusinessId !== null && oldBusinessId !== input.business_id) {
+        const nb = input.business_id;
+        db.prepare('UPDATE properties SET business_id = ? WHERE owner_contact_id = ?').run(
+          nb,
+          contactId
+        );
+        db.prepare(
+          'UPDATE jobs SET business_id = ? WHERE client_id = ? OR assigned_contact_id = ?'
+        ).run(nb, contactId, contactId);
+        db.prepare(
+          'UPDATE tasks SET business_id = ? WHERE contact_id = ? OR property_id IN (SELECT id FROM properties WHERE owner_contact_id = ?)'
+        ).run(nb, contactId, contactId);
+        db.prepare('UPDATE invoices SET business_id = ? WHERE client_id = ?').run(nb, contactId);
+        db.prepare('UPDATE bills SET business_id = ? WHERE supplier_id = ?').run(nb, contactId);
+        db.prepare('UPDATE transactions SET business_id = ? WHERE contact_id = ?').run(
+          nb,
+          contactId
+        );
+        db.prepare('UPDATE payslips SET business_id = ? WHERE employee_id = ?').run(nb, contactId);
+      }
+    } else {
+      const folioCode = getNextFolioCode(input.type, db);
+      const res = db
+        .prepare(
+          `INSERT INTO contacts
+           (folio_code, business_id, type, name, first_name, last_name, salutation, company,
+            mobile, work_phone, home_phone, email, additional_email, abn, billing_address,
+            payment_terms_days, price_mode_default, gst_registered, website, trade_item_id,
+            bill_account, bill_priority, label_item_ids, notes, payee, pay_bsb, pay_account)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          folioCode,
+          input.business_id,
+          input.type,
+          fullName,
+          input.first_name || '',
+          input.last_name || '',
+          input.salutation || '',
+          input.company || '',
+          input.mobile || '',
+          input.work_phone || '',
+          input.home_phone || '',
+          input.email || '',
+          input.additional_email || '',
+          input.abn || '',
+          input.billing_address || '',
+          input.payment_terms_days ?? null,
+          input.price_mode_default ?? null,
+          input.gst_registered ?? 1,
+          input.website || '',
+          input.trade_item_id ?? null,
+          input.bill_account || '',
+          input.bill_priority || 'Normal',
+          JSON.stringify(input.label_item_ids || []),
+          input.notes || '',
+          input.payee || '',
+          input.pay_bsb || '',
+          input.pay_account || ''
+        );
+      contactId = Number(res.lastInsertRowid);
+    }
+
+    // Employee profile + leave openings
+    if (input.type === 'Employee' && input.employee) {
+      const emp = input.employee;
+      const empNo = (emp.employee_no || '').trim() || getNextEmployeeNo(db);
+      db.prepare(
+        `INSERT INTO employee_profiles
+         (contact_id, employee_no, role_item_id, pay_type_item_id, rate_cents, default_hours,
+          start_date, address1, address2, tax_free_threshold, tax_scale_id,
+          extra_withholding_cents, super_fund, super_member_no, opening_date,
+          opening_ytd_gross_cents, opening_ytd_tax_cents, opening_ytd_super_cents)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(contact_id) DO UPDATE SET
+           employee_no = excluded.employee_no,
+           role_item_id = excluded.role_item_id,
+           pay_type_item_id = excluded.pay_type_item_id,
+           rate_cents = excluded.rate_cents,
+           default_hours = excluded.default_hours,
+           start_date = excluded.start_date,
+           address1 = excluded.address1,
+           address2 = excluded.address2,
+           tax_free_threshold = excluded.tax_free_threshold,
+           tax_scale_id = excluded.tax_scale_id,
+           extra_withholding_cents = excluded.extra_withholding_cents,
+           super_fund = excluded.super_fund,
+           super_member_no = excluded.super_member_no,
+           opening_date = excluded.opening_date,
+           opening_ytd_gross_cents = excluded.opening_ytd_gross_cents,
+           opening_ytd_tax_cents = excluded.opening_ytd_tax_cents,
+           opening_ytd_super_cents = excluded.opening_ytd_super_cents`
+      ).run(
+        contactId,
+        empNo,
+        emp.role_item_id ?? null,
+        emp.pay_type_item_id ?? null,
+        Number(emp.rate_cents || 0),
+        Number(emp.default_hours || 0),
+        emp.start_date || getTodayISO(),
+        emp.address1 || '',
+        emp.address2 || '',
+        emp.tax_free_threshold ?? 1,
+        emp.tax_scale_id ?? null,
+        Number(emp.extra_withholding_cents || 0),
+        emp.super_fund || '',
+        emp.super_member_no || '',
+        emp.opening_date || emp.start_date || getTodayISO(),
+        Number(emp.opening_ytd_gross_cents || 0),
+        Number(emp.opening_ytd_tax_cents || 0),
+        Number(emp.opening_ytd_super_cents || 0)
+      );
+
+      if (input.leave_openings) {
+        const upLo = db.prepare(
+          `INSERT INTO leave_openings (employee_id, leave_type_item_id, hours)
+           VALUES (?, ?, ?)
+           ON CONFLICT(employee_id, leave_type_item_id) DO UPDATE SET hours = excluded.hours`
+        );
+        for (const lo of input.leave_openings) {
+          upLo.run(contactId, lo.leave_type_item_id, Number(lo.hours || 0));
+        }
+      }
+    }
+
+    // Documents (employees & contractors)
+    if (input.documents !== undefined) {
+      db.prepare('DELETE FROM contact_documents WHERE contact_id = ?').run(contactId);
+      const insDoc = db.prepare(
+        `INSERT INTO contact_documents (contact_id, doc_type_item_id, reference, issued, expires, file_path)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      );
+      for (const doc of input.documents) {
+        if (!doc.doc_type_item_id) continue;
+        insDoc.run(
+          contactId,
+          doc.doc_type_item_id,
+          doc.reference || '',
+          doc.issued || '',
+          doc.expires || '',
+          doc.file_path || null
+        );
+      }
+    }
+
+    // Client properties added/updated inline
+    if (input.type === 'Client' && input.properties) {
+      for (const p of input.properties) {
+        if (!p.address.trim()) continue;
+        if (p.id) {
+          db.prepare(
+            'UPDATE properties SET business_id = ?, address = ?, building_name = ?, notes = ? WHERE id = ?'
+          ).run(input.business_id, p.address.trim(), p.building_name || '', p.notes || '', p.id);
+        } else {
+          db.prepare(
+            'INSERT INTO properties (business_id, owner_contact_id, address, building_name, notes) VALUES (?, ?, ?, ?, ?)'
+          ).run(
+            input.business_id,
+            contactId,
+            p.address.trim(),
+            p.building_name || '',
+            p.notes || ''
+          );
+        }
+      }
+    }
+
+    addAudit(`Admin saved contact ${fullName}`, input.business_id, db);
+    return contactId;
+  });
+
+  const savedId = tx();
+  return { ok: true, contact: getContact(savedId, db)! };
+}
+
+export function archiveContact(
+  id: number,
+  archived = true,
+  db: Database.Database = getDb()
+): { ok: boolean } {
+  const c = db.prepare('SELECT name, business_id FROM contacts WHERE id = ?').get(id) as
+    | { name: string; business_id: number }
+    | undefined;
+  db.prepare('UPDATE contacts SET archived = ? WHERE id = ?').run(archived ? 1 : 0, id);
+  if (c) {
+    addAudit(`Admin ${archived ? 'archived' : 'unarchived'} contact ${c.name}`, c.business_id, db);
+  }
+  return { ok: true };
+}
+
+export function addContactAttachment(
+  contactId: number,
+  fileName: string,
+  fileBytes: Uint8Array,
+  db: Database.Database = getDb()
+): { id: number; file_name: string; file_path: string } {
+  const dir = path.join(getSubFilesDir('attachments'), 'contacts', String(contactId));
+  fs.mkdirSync(dir, { recursive: true });
+  const safeName = path.basename(fileName);
+  const stored = `${Date.now()}-${safeName}`;
+  const fullPath = path.join(dir, stored);
+  fs.writeFileSync(fullPath, Buffer.from(fileBytes));
+  const res = db
+    .prepare('INSERT INTO contact_attachments (contact_id, file_name, file_path) VALUES (?, ?, ?)')
+    .run(contactId, safeName, fullPath);
+  return { id: Number(res.lastInsertRowid), file_name: safeName, file_path: fullPath };
+}
+
+export function listContactAttachments(
+  contactId: number,
+  db: Database.Database = getDb()
+): Array<{ id: number; file_name: string; file_path: string; created_at: string }> {
+  return db
+    .prepare('SELECT id, file_name, file_path, created_at FROM contact_attachments WHERE contact_id = ? ORDER BY id DESC')
+    .all(contactId) as Array<{ id: number; file_name: string; file_path: string; created_at: string }>;
+}
+
+export function listProperties(businessId: number, db: Database.Database = getDb()): Property[] {
+  return db
+    .prepare(
+      `SELECT p.*, c.name AS owner_name
+       FROM properties p
+       LEFT JOIN contacts c ON c.id = p.owner_contact_id
+       WHERE p.business_id = ?
+       ORDER BY p.id ASC`
+    )
+    .all(businessId) as Property[];
+}
+
+export function saveProperty(
+  input: Partial<Property> & { business_id: number; owner_contact_id: number; address: string },
+  db: Database.Database = getDb()
+): Property {
+  if (input.id) {
+    db.prepare(
+      'UPDATE properties SET owner_contact_id = ?, address = ?, building_name = ?, notes = ? WHERE id = ?'
+    ).run(
+      input.owner_contact_id,
+      input.address.trim(),
+      input.building_name || '',
+      input.notes || '',
+      input.id
+    );
+    return db.prepare('SELECT * FROM properties WHERE id = ?').get(input.id) as Property;
+  }
+  const res = db
+    .prepare(
+      'INSERT INTO properties (business_id, owner_contact_id, address, building_name, notes) VALUES (?, ?, ?, ?, ?)'
+    )
+    .run(
+      input.business_id,
+      input.owner_contact_id,
+      input.address.trim(),
+      input.building_name || '',
+      input.notes || ''
+    );
+  return db.prepare('SELECT * FROM properties WHERE id = ?').get(Number(res.lastInsertRowid)) as Property;
+}
+
+export function getContactFolio(
+  contactId: number,
+  db: Database.Database = getDb()
+): {
+  contact: Contact;
+  rows: FolioRow[];
+  summary: {
+    opening_cents: number;
+    money_in_cents: number;
+    money_out_cents: number;
+    payments_pending_cents: number;
+    uncleared_cents: number;
+    balance_cents: number;
+  };
+} | null {
+  const contact = getContact(contactId, db);
+  if (!contact) return null;
+
+  const raw: Array<Omit<FolioRow, 'audit_no'>> = [];
+
+  if (contact.type === 'Client') {
+    const invs = db
+      .prepare(
+        `SELECT i.*, p.address AS property_address,
+                (SELECT description FROM invoice_lines WHERE invoice_id = i.id ORDER BY id ASC LIMIT 1) AS first_line
+         FROM invoices i
+         LEFT JOIN properties p ON p.id = i.property_id
+         WHERE i.client_id = ? AND i.is_draft = 0`
+      )
+      .all(contactId) as Array<{
+      number: string;
+      issue_date: string;
+      paid_date: string | null;
+      total_cents: number;
+      property_address: string | null;
+      first_line: string | null;
+    }>;
+
+    for (const inv of invs) {
+      const shortProp = inv.property_address ? inv.property_address.split(',')[0] : '–';
+      raw.push({
+        date: inv.issue_date,
+        ref: inv.number,
+        type: 'Invoice',
+        property: shortProp,
+        summary: inv.first_line || `Invoice ${inv.number}`,
+        debit_cents: inv.total_cents,
+        credit_cents: 0,
+      });
+      if (inv.paid_date) {
+        raw.push({
+          date: inv.paid_date,
+          ref: inv.number,
+          type: 'Receipt',
+          property: shortProp,
+          summary: `Invoice ${inv.number} paid`,
+          debit_cents: 0,
+          credit_cents: inv.total_cents,
+        });
+      }
+    }
+  } else if (contact.type === 'Contractor') {
+    const bills = db
+      .prepare(
+        `SELECT b.*, p.address AS property_address
+         FROM bills b
+         LEFT JOIN properties p ON p.id = b.property_id
+         WHERE b.supplier_id = ?`
+      )
+      .all(contactId) as Array<{
+      bill_no: number;
+      created_date: string;
+      paid_date: string | null;
+      details: string;
+      total_cents: number;
+      property_address: string | null;
+    }>;
+
+    for (const b of bills) {
+      const shortProp = b.property_address ? b.property_address.split(',')[0] : '–';
+      raw.push({
+        date: b.created_date,
+        ref: String(b.bill_no),
+        type: 'Bill',
+        property: shortProp,
+        summary: b.details,
+        debit_cents: b.total_cents,
+        credit_cents: 0,
+      });
+      if (b.paid_date) {
+        raw.push({
+          date: b.paid_date,
+          ref: String(b.bill_no),
+          type: 'Payment',
+          property: shortProp,
+          summary: `Bill #${b.bill_no} paid`,
+          debit_cents: 0,
+          credit_cents: b.total_cents,
+        });
+      }
+    }
+  } else if (contact.type === 'Employee') {
+    const slips = db
+      .prepare('SELECT * FROM payslips WHERE employee_id = ? ORDER BY period_end ASC')
+      .all(contactId) as Array<{
+      id: number;
+      period_start: string;
+      period_end: string;
+      date_paid: string;
+      net_cents: number;
+    }>;
+    for (const s of slips) {
+      raw.push({
+        date: s.period_end,
+        ref: `PR-${s.id}`,
+        type: 'Pay run',
+        property: '',
+        summary: `Pay run ${s.period_start} to ${s.period_end}`,
+        debit_cents: s.net_cents,
+        credit_cents: 0,
+      });
+      raw.push({
+        date: s.date_paid,
+        ref: `PR-${s.id}`,
+        type: 'Payment',
+        property: '',
+        summary: 'Paid',
+        debit_cents: 0,
+        credit_cents: s.net_cents,
+      });
+    }
+  }
+
+  raw.sort((a, b) => a.date.localeCompare(b.date));
+  const rows: FolioRow[] = raw.map((r, idx) => ({
+    audit_no: `#${1400 + idx}`,
+    ...r,
+  }));
+
+  const debits = rows.reduce((s, r) => s + r.debit_cents, 0);
+  const credits = rows.reduce((s, r) => s + r.credit_cents, 0);
+
+  return {
+    contact,
+    rows,
+    summary: {
+      opening_cents: 0,
+      money_in_cents: contact.type === 'Client' ? credits : 0,
+      money_out_cents: contact.type === 'Client' ? 0 : credits,
+      payments_pending_cents: debits - credits,
+      uncleared_cents: 0,
+      balance_cents: debits - credits,
+    },
+  };
+}
+
+export function computeEmployeeLeaveBalances(
+  employeeId: number,
+  db: Database.Database = getDb()
+): Array<{ leave_type_item_id: number; name: string; balance_hours: number }> {
+  const leaveTypes = listItemsByKey('leave_types', true, db);
+  const openings = db
+    .prepare('SELECT leave_type_item_id, hours FROM leave_openings WHERE employee_id = ?')
+    .all(employeeId) as Array<{ leave_type_item_id: number; hours: number }>;
+  const openMap = new Map(openings.map((o) => [o.leave_type_item_id, o.hours]));
+
+  const slips = db
+    .prepare('SELECT leave_json FROM payslips WHERE employee_id = ?')
+    .all(employeeId) as Array<{ leave_json: string }>;
+
+  const accruedMap = new Map<number, number>();
+  const takenMap = new Map<number, number>();
+  for (const s of slips) {
+    try {
+      const arr = JSON.parse(s.leave_json || '[]') as Array<{
+        leave_type_item_id: number;
+        accrued: number;
+        taken: number;
+      }>;
+      for (const row of arr) {
+        accruedMap.set(
+          row.leave_type_item_id,
+          (accruedMap.get(row.leave_type_item_id) || 0) + Number(row.accrued || 0)
+        );
+        takenMap.set(
+          row.leave_type_item_id,
+          (takenMap.get(row.leave_type_item_id) || 0) + Number(row.taken || 0)
+        );
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const out: Array<{ leave_type_item_id: number; name: string; balance_hours: number }> = [];
+  for (const lt of leaveTypes) {
+    const meta = lt.meta || {};
+    if (!meta.has_balance) continue;
+    const opening = openMap.get(lt.id) || 0;
+    const accrued = accruedMap.get(lt.id) || 0;
+    const taken = takenMap.get(lt.id) || 0;
+    out.push({
+      leave_type_item_id: lt.id,
+      name: lt.name,
+      balance_hours: Number((opening + accrued - taken).toFixed(2)),
+    });
+  }
+  return out;
+}

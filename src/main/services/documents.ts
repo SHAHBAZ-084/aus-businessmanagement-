@@ -1,0 +1,534 @@
+import fs from 'fs';
+import path from 'path';
+import { BrowserWindow, dialog } from 'electron';
+import Database from 'better-sqlite3';
+import { getDb, getSubFilesDir } from '../db';
+import { Business, Contact, Invoice, Payslip } from '../../shared/types';
+import { formatDateAU, formatMoney } from '../../shared/calc';
+import { getBusiness } from './businesses';
+import { getAllSettings } from './settings';
+import { getInvoiceByNumber, getBill } from './accounts';
+import { getPayslip } from './payroll';
+import { getContact } from './contacts';
+
+function escapeHtml(s: string): string {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderLogoHtml(biz: Business, heightPx: number): string {
+  if (biz.logo_data_url) {
+    return `<img src="${biz.logo_data_url}" alt="${escapeHtml(biz.name)}" style="height:${heightPx}px;max-width:${heightPx * 4}px;object-fit:contain">`;
+  }
+  const initials =
+    biz.name.length <= 4
+      ? biz.name
+      : biz.name
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((w) => w[0])
+          .join('')
+          .slice(0, 4)
+          .toUpperCase();
+  return `<span style="display:inline-block;font-weight:800;letter-spacing:2px;color:#1f7f6e;border:3px solid #1f7f6e;border-radius:6px;padding:0 10px;line-height:1.25;font-size:${Math.round(heightPx * 0.6)}px">${escapeHtml(initials || 'BIZ')}</span>`;
+}
+
+function applyTemplatePlaceholders(
+  rawHtml: string,
+  scalars: Record<string, string>,
+  loops: Record<string, Array<Record<string, string>>>
+): string {
+  let out = rawHtml;
+  for (const [loopName, items] of Object.entries(loops)) {
+    const re = new RegExp(`\\{\\{#${loopName}\\}\\}([\\s\\S]*?)\\{\\{\\/${loopName}\\}\\}`, 'g');
+    out = out.replace(re, (_m, inner: string) =>
+      items
+        .map((item) => {
+          let row = inner;
+          for (const [k, v] of Object.entries(item)) {
+            row = row.split(`{{${k}}}`).join(escapeHtml(v));
+          }
+          return row;
+        })
+        .join('')
+    );
+  }
+  for (const [k, v] of Object.entries(scalars)) {
+    if (k === 'business.logo') {
+      out = out.split(`{{${k}}}`).join(v);
+    } else {
+      out = out.split(`{{${k}}}`).join(escapeHtml(v));
+    }
+  }
+  return out;
+}
+
+export function renderInvoiceHtml(
+  invoiceNumber: string,
+  businessId: number,
+  templateId?: number,
+  db: Database.Database = getDb()
+): string {
+  const inv = getInvoiceByNumber(invoiceNumber, businessId, db);
+  if (!inv) return '<div class="pp"><p>Invoice not found.</p></div>';
+  const biz = getBusiness(inv.business_id, db)!;
+  const settings = getAllSettings(db);
+  const lines = inv.lines || [];
+  const isTaxIncluded = inv.price_mode === 'inclusive';
+  const hasGstFreeLine = lines.some((l) => l.rate_used === 0);
+
+  // Check uploaded template
+  const tplRow = templateId
+    ? (db.prepare('SELECT file_path FROM templates WHERE id = ?').get(templateId) as
+        | { file_path: string | null }
+        | undefined)
+    : (db
+        .prepare(
+          "SELECT file_path FROM templates WHERE business_id = ? AND kind = 'invoice' AND is_default = 0 ORDER BY id DESC LIMIT 1"
+        )
+        .get(inv.business_id) as { file_path: string | null } | undefined);
+
+  if (tplRow?.file_path) {
+    const abs = path.join(getSubFilesDir('templates'), path.basename(tplRow.file_path));
+    if (fs.existsSync(abs)) {
+      const tplHtml = fs.readFileSync(abs, 'utf-8');
+      const gstText = !isTaxIncluded
+        ? 'Excludes taxes'
+        : settings.show_gst_on_docs
+        ? `Includes GST %${settings.gst_pct}: ${formatMoney(inv.gst_cents)}`
+        : '';
+      return applyTemplatePlaceholders(
+        tplHtml,
+        {
+          'business.name': biz.name,
+          'business.address': biz.address,
+          'business.abn': biz.abn,
+          'business.logo': renderLogoHtml(biz, 60),
+          'bank.name': biz.bank_name,
+          'bank.bsb': biz.bsb,
+          'bank.account': biz.account_no,
+          'bank.account_name': biz.bank_account_name,
+          'doc.number': inv.number,
+          'doc.reference': inv.reference,
+          'doc.date': formatDateAU(inv.issue_date),
+          'doc.due_date': formatDateAU(inv.due_date),
+          'contact.name': inv.client_name || '',
+          'property.address': inv.property_address || '',
+          'property.building': inv.property_building || '',
+          gst_text: gstText,
+          total: formatMoney(inv.total_cents),
+        },
+        {
+          lines: lines.map((l) => ({
+            description: l.description,
+            quantity: String(l.quantity),
+            unit_price: formatMoney(l.unit_price_cents),
+            amount: formatMoney(l.net_cents),
+          })),
+        }
+      );
+    }
+  }
+
+  const shortProp = inv.property_address ? inv.property_address.split(',')[0] : '';
+  const lineRows = lines
+    .map((l) => {
+      const star = isTaxIncluded && l.rate_used === 0 ? ' *' : '';
+      return `<tr>
+        <td>${escapeHtml(l.description)}${star}</td>
+        <td class="r">${l.quantity}</td>
+        <td class="r">${formatMoney(l.unit_price_cents)}</td>
+        <td class="r">${formatMoney(l.net_cents)}</td>
+      </tr>`;
+    })
+    .join('');
+
+  // Per user's rule #5:
+  // - If tax is excluded (price_mode === 'exclusive'): no tax amounts/lines shown, mention "Excludes taxes", Total = Net.
+  // - If tax is included (price_mode === 'inclusive'): Subtotal = Net, Tax = GST, Total = Net + Tax (unless show_gst_on_docs is false).
+  let totalsHtml = '';
+  if (!isTaxIncluded) {
+    totalsHtml = `
+      <div class="tot" style="color:#666;font-size:12px;border-top:1px solid #888">Excludes taxes</div>
+      <div class="tot"><b>Total: ${formatMoney(inv.total_cents)}</b></div>
+    `;
+  } else if (settings.show_gst_on_docs) {
+    const rates = Array.from(new Set(lines.filter((l) => l.rate_used > 0).map((l) => l.rate_used)));
+    const rateLabel = rates.length === 1 ? `GST %${rates[0]}` : `GST %${settings.gst_pct}`;
+    totalsHtml = `
+      <div class="tot">Subtotal: ${formatMoney(inv.net_cents)}</div>
+      <div class="tot">${rateLabel}: ${formatMoney(inv.gst_cents)}</div>
+      <div class="tot"><b>Total: ${formatMoney(inv.total_cents)}</b></div>
+    `;
+  } else {
+    totalsHtml = `<div class="tot"><b>Total: ${formatMoney(inv.total_cents)}</b></div>`;
+  }
+
+  const gstFreeNote =
+    isTaxIncluded && hasGstFreeLine
+      ? '<p style="font-size:12px;color:#555">* GST free</p>'
+      : '';
+
+  const eftBlock = biz.eft_enabled
+    ? `<p>Invoice payments can be made by EFT.<br>
+         Bank: ${escapeHtml(biz.bank_name)}<br>
+         BSB: ${escapeHtml(biz.bsb)}<br>
+         Account No: ${escapeHtml(biz.account_no)}<br>
+         Account Name: ${escapeHtml(biz.bank_account_name)}<br>
+         Ref: ${escapeHtml(inv.reference)}</p>`
+    : '';
+
+  const instrBlock = settings.payment_instructions
+    ? `<p style="white-space:pre-line">${escapeHtml(settings.payment_instructions)}</p>`
+    : '';
+
+  return `<div class="pp">
+    <span style="float:right">${renderLogoHtml(biz, 60)}</span>
+    <div class="tt">TAX INVOICE</div>
+    ${inv.property_building ? `<div class="sb">${escapeHtml(inv.property_building)}</div>` : ''}
+    <div class="ri">
+      <b>${escapeHtml(biz.name)}</b><br>
+      ${escapeHtml(biz.address)}<br><br>
+      <b>Invoice No:</b> ${escapeHtml(inv.number)}<br>
+      <b>Invoice Ref:</b> ${escapeHtml(inv.reference)}${
+    settings.show_job_no_on_invoices && inv.job_no ? ` (Job #${inv.job_no})` : ''
+  }<br>
+      <b>Date:</b> ${formatDateAU(inv.issue_date)}<br>
+      <b>ABN:</b> ${escapeHtml(biz.abn)}
+    </div>
+    <p>To<br><b>${escapeHtml(inv.client_name || '')}${
+    shortProp ? ` – ${escapeHtml(shortProp)}` : ''
+  }</b></p>
+    <table>
+      <tr><th>Description</th><th class="r">Quantity</th><th class="r">Unit Price</th><th class="r">Amount</th></tr>
+      ${lineRows}
+    </table>
+    ${gstFreeNote}
+    ${totalsHtml}
+    <p><b>Due Date: ${formatDateAU(inv.due_date)}</b></p>
+    <p>Thank you for choosing ${escapeHtml(biz.name)}. We appreciate your business.</p>
+    ${eftBlock}
+    ${instrBlock}
+  </div>`;
+}
+
+export function renderPayslipHtml(
+  payslip: Payslip,
+  templateName?: string,
+  db: Database.Database = getDb()
+): string {
+  const biz = getBusiness(payslip.business_id, db)!;
+  const contact = getContact(payslip.employee_id, db);
+  const emp = contact?.employee;
+
+  const tplToUse = templateName || payslip.template_name;
+  const tplRow = db
+    .prepare(
+      "SELECT file_path, is_default FROM templates WHERE business_id = ? AND kind = 'payslip' AND name = ? LIMIT 1"
+    )
+    .get(payslip.business_id, tplToUse) as
+    | { file_path: string | null; is_default: number }
+    | undefined;
+
+  const f2 = (n: number) =>
+    n.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const bsbClean = (contact?.pay_bsb || '').replace(/-/g, '');
+  const accLast4 = (contact?.pay_account || '').slice(-4);
+  const bankMasked = `${bsbClean} - *****${accLast4}`;
+
+  const annualRow = payslip.leave.find((l) => l.name.toLowerCase().includes('annual'));
+  const lslRow = payslip.leave.find((l) => l.name.toLowerCase().includes('long service'));
+
+  if (tplRow && !tplRow.is_default && tplRow.file_path) {
+    const abs = path.join(getSubFilesDir('templates'), path.basename(tplRow.file_path));
+    if (fs.existsSync(abs)) {
+      const tplHtml = fs.readFileSync(abs, 'utf-8');
+      return applyTemplatePlaceholders(
+        tplHtml,
+        {
+          'business.legal_name': biz.legal_name || biz.name,
+          'business.abn': biz.abn,
+          'period.start': formatDateAU(payslip.period_start),
+          'period.end': formatDateAU(payslip.period_end),
+          date_paid: formatDateAU(payslip.date_paid),
+          'employee.id': emp?.employee_no || '',
+          'employee.name': contact?.name || '',
+          'employee.address1': emp?.address1 || '',
+          'employee.address2': emp?.address2 || '',
+          'employee.role': emp?.role_name || '',
+          rate: formatMoney(payslip.base_rate_cents || payslip.lines[0]?.rate_cents || 0),
+          hours: payslip.hours.toFixed(2),
+          gross: formatMoney(payslip.gross_cents),
+          net: formatMoney(payslip.net_cents),
+          super: formatMoney(payslip.super_cents),
+          tax: formatMoney(payslip.tax_cents),
+          ytd_gross: formatMoney(payslip.ytd_gross_cents),
+          ytd_tax: formatMoney(payslip.ytd_tax_cents),
+          ytd_super: formatMoney(payslip.ytd_super_cents),
+          'bank.masked': bankMasked,
+          'super.fund': emp?.super_fund || 'NO FUND SUPPLIED',
+          'super.member': emp?.super_member_no || '',
+          'leave.annual.accrued': annualRow ? `${annualRow.accrued.toFixed(2)} hours` : '0.00 hours',
+          'leave.annual.taken': annualRow ? `${annualRow.taken} hours` : '0 hours',
+          'leave.annual.remaining': annualRow
+            ? `${f2(annualRow.remaining).replace(/\.00$/, '')} hours`
+            : '0 hours',
+          'leave.lsl.accrued': lslRow ? `${lslRow.accrued.toFixed(2)} hours` : '0.00 hours',
+          'leave.lsl.remaining': lslRow ? `${lslRow.remaining.toFixed(1)} hours` : '0.0 hours',
+        },
+        {
+          wages: payslip.lines.map((l, idx) => ({
+            name: l.name,
+            hours: l.hours.toFixed(2),
+            rate: formatMoney(l.rate_cents),
+            amount: formatMoney(l.amount_cents),
+            ytd: idx === 0 || l.ytd_cents > 0 ? formatMoney(l.ytd_cents) : '',
+          })),
+        }
+      );
+    }
+  }
+
+  // Built-in Standard payslip (Section 12.3 + R.8)
+  const legalUpper = (biz.legal_name || biz.name).toUpperCase();
+  const empUpper = (contact?.name || '').toUpperCase();
+  const fund = emp?.super_fund ? emp.super_fund : 'NO FUND SUPPLIED';
+  const baseRate = payslip.base_rate_cents || payslip.lines[0]?.rate_cents || 0;
+
+  const leaveRowsHtml = payslip.leave
+    .map((l) => {
+      const rem = l.name.toLowerCase().includes('long service')
+        ? `${l.remaining.toFixed(1)} hours`
+        : `${f2(l.remaining).replace(/\.?0+$/, '')} hours`;
+      return `<tr>
+        <td>${escapeHtml(l.name)}</td>
+        <td>${l.accrued.toFixed(2)} hours</td>
+        <td>${Number(l.taken.toFixed(2))} hours</td>
+        <td>${rem}</td>
+      </tr>`;
+    })
+    .join('');
+
+  return `<div class="pp ps">
+    <div class="pbx">
+      <b>${escapeHtml(legalUpper)}</b>
+      <div class="r2"><span>ABN:</span><span>${escapeHtml(biz.abn)}</span></div>
+      <div class="r2"><span>Period Starting:</span><span>${formatDateAU(payslip.period_start)}</span></div>
+      <div class="r2"><span>Period Ending:</span><span>${formatDateAU(payslip.period_end)}</span></div>
+      <div class="r2"><span>Date Paid:</span><span>${formatDateAU(payslip.date_paid)}</span></div>
+      <div class="r2"><span>Employee Id:</span><span>${escapeHtml(emp?.employee_no || '')}</span></div>
+    </div>
+    <div class="pcl">
+      <div style="padding-top:42px;font-size:12.5px">
+        ${escapeHtml(empUpper)}<br><br>
+        ${escapeHtml(emp?.address1 || '')}<br><br>
+        ${escapeHtml(emp?.address2 || '')}
+      </div>
+      <div class="psm">
+        <div class="r2"><span>Job Title:</span><span>${escapeHtml(emp?.role_name || '')}</span></div>
+        <div class="r2"><span>Base Pay Rate:</span><span>${formatMoney(baseRate)}</span></div>
+        <div class="r2"><span>Hours Paid:</span><span>${payslip.hours.toFixed(2)}</span></div>
+        <div class="r2"><span>Gross Earnings:</span><span>${formatMoney(payslip.gross_cents)}</span></div>
+        <div class="r2"><span>Net Payment:</span><span>${formatMoney(payslip.net_cents)}</span></div>
+        <div class="r2"><span>Super Payments:</span><span>${formatMoney(payslip.super_cents)}</span></div>
+      </div>
+    </div>
+    <table class="pt3" style="margin-top:26px">
+      <tr><th class="h" style="width:40%">Pay Slip Components</th><th>Hours/Units</th><th>Rate</th><th>This Pay</th><th>Year To Date</th></tr>
+      <tr class="bar"><td colspan="5" style="padding:3px"></td></tr>
+      <tr class="hh"><td colspan="5">Wages and Earnings</td></tr>
+      ${payslip.lines
+        .map(
+          (l, idx) => `<tr>
+            <td>${escapeHtml(l.name)}</td>
+            <td>${l.hours.toFixed(2)}</td>
+            <td>${formatMoney(l.rate_cents)}</td>
+            <td>${formatMoney(l.amount_cents)}</td>
+            <td>${idx === 0 || l.ytd_cents > 0 ? formatMoney(l.ytd_cents) : ''}</td>
+          </tr>`
+        )
+        .join('')}
+      <tr class="nn"><td colspan="5">Notes: ${escapeHtml(legalUpper)} (${payslip.hours.toFixed(2)} hours)</td></tr>
+      <tr class="bar"><td colspan="3"></td><td>${formatMoney(payslip.gross_cents)}</td><td>${formatMoney(payslip.ytd_gross_cents)}</td></tr>
+      <tr class="hh"><td colspan="5">Taxes</td></tr>
+      <tr><td>PAYG</td><td></td><td></td><td>${formatMoney(payslip.tax_cents)}</td><td>${formatMoney(payslip.ytd_tax_cents)}</td></tr>
+      <tr class="bar"><td colspan="3"></td><td>${formatMoney(payslip.tax_cents)}</td><td>${formatMoney(payslip.ytd_tax_cents)}</td></tr>
+      <tr class="hh"><td colspan="5">Superannuation Breakdown</td></tr>
+      <tr><td>SG</td><td></td><td></td><td>${formatMoney(payslip.super_cents)}</td><td>${formatMoney(payslip.ytd_super_cents)}</td></tr>
+      <tr class="bar"><td colspan="3"></td><td>${formatMoney(payslip.super_cents)}</td><td>${formatMoney(payslip.ytd_super_cents)}</td></tr>
+    </table>
+    <table class="pt3" style="margin-top:20px">
+      <tr><th class="h" style="width:55%">Bank Payments</th><th>Account</th><th>This Pay</th></tr>
+      <tr class="bar"><td colspan="3" style="padding:3px"></td></tr>
+      <tr><td>${escapeHtml(empUpper)}</td><td>${escapeHtml(bankMasked)}</td><td>${formatMoney(payslip.net_cents)}</td></tr>
+    </table>
+    <table class="pt3" style="margin-top:20px">
+      <tr><th class="h" style="width:55%">Super Contributions</th><th>Member Number</th><th>This Pay</th></tr>
+      <tr class="bar"><td colspan="3" style="padding:3px"></td></tr>
+      <tr><td>${escapeHtml(fund)} &nbsp;&nbsp;&nbsp;&nbsp;&nbsp; Super Guarantee</td><td>${escapeHtml(emp?.super_member_no || '')}</td><td>${formatMoney(payslip.super_cents)}</td></tr>
+    </table>
+    <table class="pt3" style="margin-top:20px">
+      <tr><th class="h" style="width:45%">Leave Details</th><th>Accrued</th><th>Taken</th><th>Remaining</th></tr>
+      <tr class="bar"><td colspan="4" style="padding:3px"></td></tr>
+      ${leaveRowsHtml}
+    </table>
+  </div>`;
+}
+
+export function renderDocumentByKind(
+  kind: 'invoice' | 'bill' | 'payslip' | 'contact',
+  idOrNumber: string | number,
+  businessId: number,
+  templateId?: number,
+  db: Database.Database = getDb()
+): string {
+  if (kind === 'invoice') {
+    return renderInvoiceHtml(String(idOrNumber), businessId, templateId, db);
+  }
+  if (kind === 'payslip') {
+    const slip = getPayslip(Number(idOrNumber), db);
+    if (!slip) return '<div class="pp"><p>Payslip not found.</p></div>';
+    return renderPayslipHtml(slip, undefined, db);
+  }
+  if (kind === 'bill') {
+    const b = getBill(Number(idOrNumber), db);
+    if (!b) return '<div class="pp"><p>Bill not found.</p></div>';
+    const biz = getBusiness(b.business_id, db)!;
+    const isTaxInc = b.price_mode === 'inclusive';
+    const rows = (b.lines || [])
+      .map(
+        (l) => `<tr>
+          <td>${escapeHtml(b.owner_name || b.supplier_name || '')}</td>
+          <td>${escapeHtml(b.chart_account)}</td>
+          <td>${escapeHtml(l.description)}</td>
+          <td class="r">${formatMoney(l.net_cents)}</td>
+          ${isTaxInc ? `<td class="r">${formatMoney(l.gst_cents)}</td>` : ''}
+          <td class="r">${formatMoney(l.total_cents)}</td>
+        </tr>`
+      )
+      .join('');
+    return `<div class="pp">
+      <div class="tt">BILL #${b.bill_no}</div>
+      <div class="sb">${escapeHtml(biz.name)}</div>
+      <p><b>Supplier:</b> ${escapeHtml(b.supplier_name || '')}<br>
+      <b>Reference:</b> ${escapeHtml(b.reference)}<br>
+      <b>Created:</b> ${formatDateAU(b.created_date)} &nbsp; <b>Due:</b> ${formatDateAU(b.due_date)}</p>
+      <table>
+        <tr><th>Contact</th><th>Chart Account</th><th>Detail</th><th class="r">Net</th>${isTaxInc ? '<th class="r">Tax</th>' : ''}<th class="r">Amount</th></tr>
+        ${rows}
+      </table>
+      ${!isTaxInc ? '<div class="tot" style="color:#666;font-size:12px">Excludes taxes</div>' : ''}
+      <div class="tot"><b>Total: ${formatMoney(b.total_cents)}</b></div>
+      <p>${b.paid_date ? `Paid ${formatDateAU(b.paid_date)}` : 'No payment'}</p>
+    </div>`;
+  }
+  const c = getContact(Number(idOrNumber), db);
+  if (!c) return '<div class="pp"><p>Contact not found.</p></div>';
+  return renderContactCardHtml(c);
+}
+
+function renderContactCardHtml(c: Contact): string {
+  return `<div class="pp">
+    <div class="tt">${escapeHtml(c.name)}</div>
+    <div class="sb">${escapeHtml(c.type)} (${escapeHtml(c.folio_code)})</div>
+    <table>
+      <tr><th>Field</th><th>Value</th></tr>
+      <tr><td>Full name</td><td>${escapeHtml(c.name)}</td></tr>
+      <tr><td>Mobile</td><td>${escapeHtml(c.mobile)}</td></tr>
+      <tr><td>Email</td><td>${escapeHtml(c.email)}</td></tr>
+      <tr><td>ABN</td><td>${escapeHtml(c.abn)}</td></tr>
+      <tr><td>Balance</td><td>${formatMoney(c.balance_cents || 0)}</td></tr>
+    </table>
+  </div>`;
+}
+
+function wrapPrintHtml(innerHtml: string): string {
+  return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @page { size: A4 portrait; margin: 15mm; }
+  body { margin: 0; font-family: "Nunito Sans", "Segoe UI", Arial, sans-serif; color: #111; background: #fff; }
+  .pp { background: #fff; color: #111; font-size: 13.5px; }
+  .pp .tt { text-align: center; font-size: 24px; font-weight: 800; margin: 6px 0 2px; }
+  .pp .sb { text-align: center; font-weight: 700; font-size: 12px; }
+  .pp .ri { margin-left: auto; width: 52%; margin-top: 10px; }
+  .pp table { width: 100%; border-collapse: collapse; margin: 16px 0; }
+  .pp th { text-align: left; border-bottom: 2px solid #888; padding: 6px 4px; }
+  .pp td { padding: 8px 4px; }
+  .pp .r { text-align: right; }
+  .pp .tot { text-align: right; border-top: 1px solid #888; padding-top: 8px; }
+  .pp.ps { font-family: Arial, Helvetica, sans-serif; font-size: 12px; }
+  .pp.ps .pbx { float: right; width: 46%; background: #f4f4f4; padding: 12px 14px; font-size: 12.5px; }
+  .pp.ps .pbx b { display: block; margin-bottom: 6px; font-size: 13.5px; }
+  .pp .r2 { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; }
+  .pp.ps .pcl { display: flex; justify-content: space-between; gap: 20px; clear: both; padding-top: 14px; }
+  .pp.ps .psm { width: 46%; padding: 0 14px; font-size: 12.5px; }
+  .pp .pt3 { width: 100%; border-collapse: collapse; margin: 14px 0 0; font-size: 12px; }
+  .pp .pt3 th { text-align: right; font-size: 12.5px; padding: 3px 6px; border: 0; font-weight: 700; }
+  .pp .pt3 th.h { text-align: left; font-size: 15px; }
+  .pp .pt3 td { padding: 3px 6px; text-align: right; }
+  .pp .pt3 td:first-child { text-align: left; }
+  .pp .pt3 tr.bar td { background: #f4f4f4; padding: 5px 6px; font-weight: 700; }
+  .pp .pt3 tr.hh td { font-weight: 700; padding-top: 12px; font-size: 13px; }
+  .pp .pt3 tr.nn td { white-space: nowrap; font-size: 10.5px; padding-left: 20px; font-weight: 700; }
+</style>
+</head>
+<body>${innerHtml}</body>
+</html>`;
+}
+
+async function createHiddenPrintWindow(html: string): Promise<BrowserWindow> {
+  const win = new BrowserWindow({
+    show: false,
+    width: 794,
+    height: 1123,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(wrapPrintHtml(html)));
+  return win;
+}
+
+export async function printDocumentHtml(html: string): Promise<{ ok: boolean }> {
+  const win = await createHiddenPrintWindow(html);
+  return new Promise((resolve) => {
+    win.webContents.print({ silent: false, printBackground: true }, (success) => {
+      win.destroy();
+      resolve({ ok: success });
+    });
+  });
+}
+
+export async function saveDocumentPdf(
+  html: string,
+  suggestedName: string
+): Promise<{ ok: boolean; filePath?: string; canceled?: boolean }> {
+  const res = await dialog.showSaveDialog({
+    title: 'Save as PDF',
+    defaultPath: suggestedName,
+    filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
+  });
+  if (res.canceled || !res.filePath) {
+    return { ok: false, canceled: true };
+  }
+  const win = await createHiddenPrintWindow(html);
+  try {
+    const pdfBuf = await win.webContents.printToPDF({
+      pageSize: 'A4',
+      printBackground: true,
+      margins: { top: 0.59, bottom: 0.59, left: 0.59, right: 0.59 },
+    });
+    fs.writeFileSync(res.filePath, pdfBuf);
+    return { ok: true, filePath: res.filePath };
+  } finally {
+    win.destroy();
+  }
+}

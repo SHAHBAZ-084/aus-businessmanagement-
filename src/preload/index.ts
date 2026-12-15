@@ -1,0 +1,230 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import {
+  Business,
+  ContactType,
+  Payslip,
+  PriceMode,
+  SettingsMap,
+} from '../shared/types';
+import type { SaveContactInput } from '../main/services/contacts';
+import type { PayslipPreviewOptions } from '../main/services/payroll';
+
+const api = {
+  auth: {
+    login: (username: string, password: string) =>
+      ipcRenderer.invoke('auth:login', username, password),
+    changeCredentials: (current: string, newUser: string, newPass: string) =>
+      ipcRenderer.invoke('auth:changeCredentials', current, newUser, newPass),
+    lock: () => ipcRenderer.invoke('auth:lock'),
+    getUsername: () => ipcRenderer.invoke('auth:getUsername'),
+  },
+  settings: {
+    getAll: (): Promise<SettingsMap> => ipcRenderer.invoke('settings:getAll'),
+    save: (partial: Partial<SettingsMap>): Promise<SettingsMap> =>
+      ipcRenderer.invoke('settings:save', partial),
+  },
+  businesses: {
+    list: (): Promise<Business[]> => ipcRenderer.invoke('businesses:list'),
+    save: (business: Partial<Business>) => ipcRenderer.invoke('businesses:save', business),
+    delete: (id: number) => ipcRenderer.invoke('businesses:delete', id),
+    setLogo: (id: number, fileBytes: Uint8Array, fileName: string) =>
+      ipcRenderer.invoke('businesses:setLogo', id, fileBytes, fileName),
+    removeLogo: (id: number) => ipcRenderer.invoke('businesses:removeLogo', id),
+  },
+  lists: {
+    list: (listKey?: string, includeInactive = true) =>
+      ipcRenderer.invoke('lists:list', listKey, includeInactive),
+    save: (item: {
+      id?: number;
+      list_key: string;
+      name: string;
+      active?: number;
+      meta?: Record<string, unknown>;
+    }) => ipcRenderer.invoke('lists:save', item),
+    toggleActive: (id: number, active: boolean) =>
+      ipcRenderer.invoke('lists:toggleActive', id, active),
+    delete: (id: number) => ipcRenderer.invoke('lists:delete', id),
+  },
+  tax: {
+    listCodes: () => ipcRenderer.invoke('tax:listCodes'),
+    saveCode: (code: Record<string, unknown>) => ipcRenderer.invoke('tax:saveCode', code),
+    listScales: () => ipcRenderer.invoke('tax:listScales'),
+    saveScale: (scale: Record<string, unknown>) => ipcRenderer.invoke('tax:saveScale', scale),
+    deleteScale: (id: number) => ipcRenderer.invoke('tax:deleteScale', id),
+  },
+  holidays: {
+    list: () => ipcRenderer.invoke('holidays:list'),
+    add: (date: string, name: string) => ipcRenderer.invoke('holidays:add', date, name),
+    remove: (date: string) => ipcRenderer.invoke('holidays:remove', date),
+  },
+  contacts: {
+    list: (businessId: number, type?: ContactType) =>
+      ipcRenderer.invoke('contacts:list', businessId, type),
+    get: (id: number) => ipcRenderer.invoke('contacts:get', id),
+    save: (contact: SaveContactInput) => ipcRenderer.invoke('contacts:save', contact),
+    folio: (id: number) => ipcRenderer.invoke('contacts:folio', id),
+    archive: (id: number, archived = true) =>
+      ipcRenderer.invoke('contacts:archive', id, archived),
+    leaveBalances: (id: number) => ipcRenderer.invoke('contacts:leaveBalances', id),
+    addAttachment: (id: number, fileName: string, fileBytes: Uint8Array) =>
+      ipcRenderer.invoke('contacts:addAttachment', id, fileName, fileBytes),
+    listAttachments: (id: number) => ipcRenderer.invoke('contacts:listAttachments', id),
+    nextEmployeeNo: () => ipcRenderer.invoke('contacts:nextEmployeeNo'),
+  },
+  properties: {
+    list: (businessId: number) => ipcRenderer.invoke('properties:list', businessId),
+    save: (prop: Record<string, unknown>) => ipcRenderer.invoke('properties:save', prop),
+  },
+  leave: {
+    list: (businessId: number) => ipcRenderer.invoke('leave:list', businessId),
+    preview: (firstDay: string, lastDay: string) =>
+      ipcRenderer.invoke('leave:preview', firstDay, lastDay),
+    record: (entry: Record<string, unknown>) => ipcRenderer.invoke('leave:record', entry),
+    cancel: (id: number) => ipcRenderer.invoke('leave:cancel', id),
+  },
+  jobs: {
+    list: (businessId: number) => ipcRenderer.invoke('jobs:list', businessId),
+    get: (no: number) => ipcRenderer.invoke('jobs:get', no),
+    create: (job: Record<string, unknown>) => ipcRenderer.invoke('jobs:create', job),
+    advance: (no: number, payload: Record<string, unknown>) =>
+      ipcRenderer.invoke('jobs:advance', no, payload),
+    listPresets: (businessId: number) => ipcRenderer.invoke('jobs:listPresets', businessId),
+    savePreset: (businessId: number, name: string, payload: Record<string, unknown>) =>
+      ipcRenderer.invoke('jobs:savePreset', businessId, name, payload),
+    deletePreset: (id: number) => ipcRenderer.invoke('jobs:deletePreset', id),
+  },
+  tasks: {
+    list: (businessId: number) => ipcRenderer.invoke('tasks:list', businessId),
+    save: (task: Record<string, unknown>) => ipcRenderer.invoke('tasks:save', task),
+    setStatus: (no: number, status: number) => ipcRenderer.invoke('tasks:setStatus', no, status),
+    listPresets: (businessId: number) => ipcRenderer.invoke('tasks:listPresets', businessId),
+    savePreset: (businessId: number, name: string, payload: Record<string, unknown>) =>
+      ipcRenderer.invoke('tasks:savePreset', businessId, name, payload),
+    deletePreset: (id: number) => ipcRenderer.invoke('tasks:deletePreset', id),
+  },
+  invoices: {
+    list: (businessId: number) => ipcRenderer.invoke('invoices:list', businessId),
+    get: (number: string, businessId?: number) =>
+      ipcRenderer.invoke('invoices:get', number, businessId),
+    create: (draft: {
+      business_id: number;
+      client_id: number;
+      property_id?: number | null;
+      reference?: string;
+      issue_date?: string;
+      price_mode?: PriceMode;
+      is_draft?: boolean;
+      job_no?: number | null;
+      lines: Array<{
+        description: string;
+        quantity: number;
+        unit_price_cents: number;
+        tax_code_id?: number | null;
+      }>;
+    }) => ipcRenderer.invoke('invoices:create', draft),
+    markIssued: (number: string, businessId: number) =>
+      ipcRenderer.invoke('invoices:markIssued', number, businessId),
+    receivePayment: (number: string, businessId: number) =>
+      ipcRenderer.invoke('invoices:receivePayment', number, businessId),
+  },
+  bills: {
+    list: (businessId: number) => ipcRenderer.invoke('bills:list', businessId),
+    get: (no: number) => ipcRenderer.invoke('bills:get', no),
+    create: (bill: Record<string, unknown>) => ipcRenderer.invoke('bills:create', bill),
+    pay: (nos: number[]) => ipcRenderer.invoke('bills:pay', nos),
+    delete: (no: number) => ipcRenderer.invoke('bills:delete', no),
+  },
+  transactions: {
+    list: (businessId: number) => ipcRenderer.invoke('transactions:list', businessId),
+    addReceipt: (invoiceNumber: string, businessId: number) =>
+      ipcRenderer.invoke('transactions:addReceipt', invoiceNumber, businessId),
+    addPayment: (billNo: number) => ipcRenderer.invoke('transactions:addPayment', billNo),
+    reverse: (auditNo: number) => ipcRenderer.invoke('transactions:reverse', auditNo),
+    parseBankCsv: (businessId: number, csvText: string) =>
+      ipcRenderer.invoke('transactions:parseBankCsv', businessId, csvText),
+  },
+  payroll: {
+    defaultPeriod: (businessId: number) =>
+      ipcRenderer.invoke('payroll:defaultPeriod', businessId),
+    calculateRun: (businessId: number) => ipcRenderer.invoke('payroll:calculateRun', businessId),
+    previewPayslip: (employeeId: number, options: PayslipPreviewOptions) =>
+      ipcRenderer.invoke('payroll:previewPayslip', employeeId, options),
+    generatePayslip: (employeeId: number, options: PayslipPreviewOptions) =>
+      ipcRenderer.invoke('payroll:generatePayslip', employeeId, options),
+    listPayslips: (businessId: number) => ipcRenderer.invoke('payroll:listPayslips', businessId),
+    closePeriod: (
+      businessId: number,
+      periodStart: string,
+      periodEnd: string,
+      closed: boolean
+    ) => ipcRenderer.invoke('payroll:closePeriod', businessId, periodStart, periodEnd, closed),
+  },
+  reports: {
+    dashboard: (businessId: number) => ipcRenderer.invoke('reports:dashboard', businessId),
+    run: (reportKey: string, businessId: number, filters?: Record<string, unknown>) =>
+      ipcRenderer.invoke('reports:run', reportKey, businessId, filters),
+    listSaved: () => ipcRenderer.invoke('reports:listSaved'),
+    saveCustom: (name: string, def: Record<string, unknown>) =>
+      ipcRenderer.invoke('reports:saveCustom', name, def),
+    runCustom: (def: Record<string, unknown>, businessId: number) =>
+      ipcRenderer.invoke('reports:runCustom', def, businessId),
+  },
+  notifications: {
+    list: (businessId: number) => ipcRenderer.invoke('notifications:list', businessId),
+    dismiss: (key: string, businessId: number) =>
+      ipcRenderer.invoke('notifications:dismiss', key, businessId),
+    dismissAll: (businessId: number) => ipcRenderer.invoke('notifications:dismissAll', businessId),
+  },
+  backup: {
+    status: () => ipcRenderer.invoke('backup:status'),
+    runNow: () => ipcRenderer.invoke('backup:runNow'),
+    saveSettings: (s: Record<string, unknown>) => ipcRenderer.invoke('backup:saveSettings', s),
+    history: () => ipcRenderer.invoke('backup:history'),
+    restore: (filePath: string) => ipcRenderer.invoke('backup:restore', filePath),
+    pickFolder: () => ipcRenderer.invoke('backup:pickFolder'),
+    pickZip: () => ipcRenderer.invoke('backup:pickZip'),
+    openDriveLink: (url: string) => ipcRenderer.invoke('backup:openDriveLink', url),
+  },
+  documents: {
+    render: (
+      kind: 'invoice' | 'bill' | 'payslip' | 'contact',
+      id: string | number,
+      businessId: number,
+      templateId?: number
+    ) => ipcRenderer.invoke('documents:render', kind, id, businessId, templateId),
+    renderPayslipObj: (payslip: Payslip, templateName?: string) =>
+      ipcRenderer.invoke('documents:renderPayslipObj', payslip, templateName),
+    print: (html: string) => ipcRenderer.invoke('documents:print', html),
+    savePdf: (html: string, suggestedName: string) =>
+      ipcRenderer.invoke('documents:savePdf', html, suggestedName),
+  },
+  templates: {
+    list: (businessId: number) => ipcRenderer.invoke('templates:list', businessId),
+    upload: (
+      businessId: number,
+      kind: 'invoice' | 'bill' | 'payslip',
+      fileName: string,
+      fileBytes: Uint8Array,
+      customName?: string
+    ) => ipcRenderer.invoke('templates:upload', businessId, kind, fileName, fileBytes, customName),
+    remove: (id: number) => ipcRenderer.invoke('templates:remove', id),
+    setNextInvoiceNo: (businessId: number, nextNo: number) =>
+      ipcRenderer.invoke('templates:setNextInvoiceNo', businessId, nextNo),
+  },
+  portfolio: {
+    listFees: (businessId: number) => ipcRenderer.invoke('portfolio:listFees', businessId),
+    saveFee: (fee: Record<string, unknown>) => ipcRenderer.invoke('portfolio:saveFee', fee),
+    applyAllFees: (businessId: number) => ipcRenderer.invoke('portfolio:applyAllFees', businessId),
+    listAccounts: (businessId: number) => ipcRenderer.invoke('portfolio:listAccounts', businessId),
+    saveAccount: (acc: Record<string, unknown>) => ipcRenderer.invoke('portfolio:saveAccount', acc),
+    removeAccounts: (ids: number[], businessId: number) =>
+      ipcRenderer.invoke('portfolio:removeAccounts', ids, businessId),
+  },
+  audit: {
+    list: () => ipcRenderer.invoke('audit:list'),
+  },
+};
+
+contextBridge.exposeInMainWorld('api', api);
+
+export type WindowApi = typeof api;

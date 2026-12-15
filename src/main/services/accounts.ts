@@ -1,0 +1,598 @@
+import fs from 'fs';
+import path from 'path';
+import Database from 'better-sqlite3';
+import { getDb, getSubFilesDir } from '../db';
+import { Bill, DocumentLineInput, Invoice, PriceMode, Transaction } from '../../shared/types';
+import { addDaysISO, calcDocumentLine, getTodayISO, sumDocumentLines } from '../../shared/calc';
+import { addAudit } from './audit';
+import { getAllSettings, nextCounter } from './settings';
+import { getEffectiveTaxRate } from './tax';
+
+export function listInvoices(businessId: number, db: Database.Database = getDb()): Invoice[] {
+  const rows = db
+    .prepare(
+      `SELECT i.*,
+              c.name AS client_name,
+              p.address AS property_address,
+              p.building_name AS property_building
+       FROM invoices i
+       LEFT JOIN contacts c ON c.id = i.client_id
+       LEFT JOIN properties p ON p.id = i.property_id
+       WHERE i.business_id = ?
+       ORDER BY i.issue_date DESC, i.id DESC`
+    )
+    .all(businessId) as Invoice[];
+
+  const lineStmt = db.prepare(
+    `SELECT il.*, tc.name AS tax_code_name
+     FROM invoice_lines il
+     LEFT JOIN tax_codes tc ON tc.id = il.tax_code_id
+     WHERE il.invoice_id = ?
+     ORDER BY il.id ASC`
+  );
+  return rows.map((inv) => ({
+    ...inv,
+    lines: lineStmt.all(inv.id) as DocumentLineInput[],
+  }));
+}
+
+export function getInvoiceByNumber(
+  number: string,
+  businessId?: number,
+  db: Database.Database = getDb()
+): Invoice | null {
+  const row = businessId
+    ? (db
+        .prepare(
+          `SELECT i.*, c.name AS client_name, p.address AS property_address, p.building_name AS property_building
+           FROM invoices i
+           LEFT JOIN contacts c ON c.id = i.client_id
+           LEFT JOIN properties p ON p.id = i.property_id
+           WHERE i.number = ? AND i.business_id = ?`
+        )
+        .get(number, businessId) as Invoice | undefined)
+    : (db
+        .prepare(
+          `SELECT i.*, c.name AS client_name, p.address AS property_address, p.building_name AS property_building
+           FROM invoices i
+           LEFT JOIN contacts c ON c.id = i.client_id
+           LEFT JOIN properties p ON p.id = i.property_id
+           WHERE i.number = ?`
+        )
+        .get(number) as Invoice | undefined);
+  if (!row) return null;
+  row.lines = db
+    .prepare(
+      `SELECT il.*, tc.name AS tax_code_name
+       FROM invoice_lines il
+       LEFT JOIN tax_codes tc ON tc.id = il.tax_code_id
+       WHERE il.invoice_id = ? ORDER BY il.id ASC`
+    )
+    .all(row.id) as DocumentLineInput[];
+  return row;
+}
+
+export function createInvoice(
+  input: {
+    business_id: number;
+    client_id: number;
+    property_id?: number | null;
+    reference?: string;
+    issue_date?: string;
+    price_mode?: PriceMode;
+    is_draft?: boolean;
+    job_no?: number | null;
+    lines: Array<{
+      description: string;
+      quantity: number;
+      unit_price_cents: number;
+      tax_code_id?: number | null;
+    }>;
+  },
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string; invoice?: Invoice } {
+  if (!input.client_id) return { ok: false, error: 'Choose a client' };
+  const validLines = (input.lines || []).filter(
+    (l) => l.description.trim() && Number(l.unit_price_cents) > 0 && Number(l.quantity) > 0
+  );
+  if (validLines.length === 0) {
+    return { ok: false, error: 'Type the details and an amount' };
+  }
+
+  const settings = getAllSettings(db);
+  const priceMode: PriceMode = input.price_mode || settings.default_price_mode || 'inclusive';
+  const issueDate = input.issue_date || getTodayISO();
+  const client = db
+    .prepare('SELECT name, payment_terms_days FROM contacts WHERE id = ?')
+    .get(input.client_id) as { name: string; payment_terms_days: number | null } | undefined;
+  const terms = client?.payment_terms_days ?? Number(settings.payment_terms_days || 14);
+  const dueDate = addDaysISO(issueDate, terms);
+
+  const defaultGst = db
+    .prepare("SELECT id FROM tax_codes WHERE name = 'GST' LIMIT 1")
+    .get() as { id: number } | undefined;
+
+  const computedLines: DocumentLineInput[] = validLines.map((l) => {
+    const tcId = l.tax_code_id ?? defaultGst?.id ?? null;
+    const rate = priceMode === 'exclusive' ? 0 : getEffectiveTaxRate(tcId, db);
+    const calc = calcDocumentLine(Number(l.quantity), Math.round(l.unit_price_cents), rate, priceMode);
+    return {
+      description: l.description.trim(),
+      quantity: Number(l.quantity),
+      unit_price_cents: Math.round(l.unit_price_cents),
+      tax_code_id: tcId,
+      rate_used: rate,
+      net_cents: calc.net_cents,
+      gst_cents: calc.gst_cents,
+      total_cents: calc.total_cents,
+    };
+  });
+
+  const totals = sumDocumentLines(computedLines);
+
+  const tx = db.transaction(() => {
+    const biz = db
+      .prepare('SELECT next_invoice_no FROM businesses WHERE id = ?')
+      .get(input.business_id) as { next_invoice_no: number };
+    const invNum = String(biz.next_invoice_no).padStart(7, '0');
+    db.prepare('UPDATE businesses SET next_invoice_no = next_invoice_no + 1 WHERE id = ?').run(
+      input.business_id
+    );
+
+    const res = db
+      .prepare(
+        `INSERT INTO invoices
+         (business_id, number, client_id, property_id, reference, issue_date, due_date, is_draft, paid_date, job_no, price_mode, net_cents, gst_cents, total_cents)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        input.business_id,
+        invNum,
+        input.client_id,
+        input.property_id || null,
+        input.reference || 'General',
+        issueDate,
+        dueDate,
+        input.is_draft === false ? 0 : 1,
+        input.job_no || null,
+        priceMode,
+        totals.net_cents,
+        totals.gst_cents,
+        totals.total_cents
+      );
+    const invId = Number(res.lastInsertRowid);
+    const insLine = db.prepare(
+      `INSERT INTO invoice_lines
+       (invoice_id, description, quantity, unit_price_cents, tax_code_id, rate_used, net_cents, gst_cents, total_cents)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const cl of computedLines) {
+      insLine.run(
+        invId,
+        cl.description,
+        cl.quantity,
+        cl.unit_price_cents,
+        cl.tax_code_id,
+        cl.rate_used,
+        cl.net_cents,
+        cl.gst_cents,
+        cl.total_cents
+      );
+    }
+
+    addAudit(`Admin added invoice for ${client?.name || 'client'}`, input.business_id, db);
+    return invNum;
+  });
+
+  const invNum = tx();
+  return { ok: true, invoice: getInvoiceByNumber(invNum, input.business_id, db)! };
+}
+
+export function markInvoiceIssued(
+  invoiceNumber: string,
+  businessId: number,
+  db: Database.Database = getDb()
+): { ok: boolean } {
+  db.prepare('UPDATE invoices SET is_draft = 0 WHERE number = ? AND business_id = ?').run(
+    invoiceNumber,
+    businessId
+  );
+  addAudit(`Admin marked invoice ${invoiceNumber} sent`, businessId, db);
+  return { ok: true };
+}
+
+export function receiveInvoicePayment(
+  invoiceNumber: string,
+  businessId: number,
+  paidDate?: string,
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string } {
+  const inv = getInvoiceByNumber(invoiceNumber, businessId, db);
+  if (!inv) return { ok: false, error: 'No unpaid invoices' };
+  if (inv.paid_date) return { ok: false, error: 'Invoice already paid' };
+
+  const date = paidDate || getTodayISO();
+  const tx = db.transaction(() => {
+    db.prepare('UPDATE invoices SET paid_date = ?, is_draft = 0 WHERE id = ?').run(date, inv.id);
+    const auditNo = nextCounter('next_audit_no', db);
+    db.prepare(
+      `INSERT INTO transactions
+       (audit_no, business_id, date, ref, type, contact_id, property_id, summary, amount_cents, invoice_id, bill_no)
+       VALUES (?, ?, ?, ?, 'Receipt', ?, ?, ?, ?, ?, NULL)`
+    ).run(
+      auditNo,
+      inv.business_id,
+      date,
+      inv.number,
+      inv.client_id,
+      inv.property_id,
+      `Invoice ${inv.number} paid`,
+      inv.total_cents,
+      inv.id
+    );
+    addAudit(`Payment recorded for invoice ${inv.number}`, inv.business_id, db);
+  });
+  tx();
+  return { ok: true };
+}
+
+export function listBills(businessId: number, db: Database.Database = getDb()): Bill[] {
+  const rows = db
+    .prepare(
+      `SELECT b.*,
+              c.name AS supplier_name,
+              p.address AS property_address,
+              o.name AS owner_name
+       FROM bills b
+       LEFT JOIN contacts c ON c.id = b.supplier_id
+       LEFT JOIN properties p ON p.id = b.property_id
+       LEFT JOIN contacts o ON o.id = p.owner_contact_id
+       WHERE b.business_id = ?
+       ORDER BY b.created_date DESC, b.bill_no DESC`
+    )
+    .all(businessId) as Bill[];
+
+  const lineStmt = db.prepare(
+    `SELECT bl.*, tc.name AS tax_code_name
+     FROM bill_lines bl
+     LEFT JOIN tax_codes tc ON tc.id = bl.tax_code_id
+     WHERE bl.bill_no = ?
+     ORDER BY bl.id ASC`
+  );
+  return rows.map((b) => ({
+    ...b,
+    lines: lineStmt.all(b.bill_no) as DocumentLineInput[],
+  }));
+}
+
+export function getBill(billNo: number, db: Database.Database = getDb()): Bill | null {
+  const row = db
+    .prepare(
+      `SELECT b.*, c.name AS supplier_name, p.address AS property_address, o.name AS owner_name
+       FROM bills b
+       LEFT JOIN contacts c ON c.id = b.supplier_id
+       LEFT JOIN properties p ON p.id = b.property_id
+       LEFT JOIN contacts o ON o.id = p.owner_contact_id
+       WHERE b.bill_no = ?`
+    )
+    .get(billNo) as Bill | undefined;
+  if (!row) return null;
+  row.lines = db
+    .prepare(
+      `SELECT bl.*, tc.name AS tax_code_name
+       FROM bill_lines bl
+       LEFT JOIN tax_codes tc ON tc.id = bl.tax_code_id
+       WHERE bl.bill_no = ? ORDER BY bl.id ASC`
+    )
+    .all(billNo) as DocumentLineInput[];
+  return row;
+}
+
+export function saveBill(
+  input: {
+    replace_bill_no?: number;
+    business_id: number;
+    supplier_id: number;
+    property_id?: number | null;
+    reference?: string;
+    created_date?: string;
+    priority?: string;
+    chart_account: string;
+    job_no?: number | null;
+    price_mode?: PriceMode;
+    lines: Array<{
+      description: string;
+      quantity: number;
+      unit_price_cents: number;
+      tax_code_id?: number | null;
+    }>;
+    attachment?: { fileName: string; fileBytes: Uint8Array } | null;
+    create_client_invoice?: boolean;
+  },
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string; bill?: Bill } {
+  const validLines = (input.lines || []).filter(
+    (l) => Number(l.unit_price_cents) > 0 && Number(l.quantity) > 0
+  );
+  if (validLines.length === 0) {
+    return { ok: false, error: 'Enter an amount above 0' };
+  }
+  if (!input.supplier_id) return { ok: false, error: 'Choose a supplier' };
+
+  const settings = getAllSettings(db);
+  const priceMode: PriceMode = input.price_mode || settings.default_price_mode || 'inclusive';
+  const createdDate = input.created_date || getTodayISO();
+  const dueDays = Number(settings.bill_default_due_days || 14);
+  const dueDate = addDaysISO(createdDate, dueDays);
+
+  const defaultGst = db
+    .prepare("SELECT id FROM tax_codes WHERE name = 'GST' LIMIT 1")
+    .get() as { id: number } | undefined;
+
+  const computedLines: DocumentLineInput[] = validLines.map((l) => {
+    const tcId = l.tax_code_id ?? defaultGst?.id ?? null;
+    const rate = priceMode === 'exclusive' ? 0 : getEffectiveTaxRate(tcId, db);
+    const calc = calcDocumentLine(Number(l.quantity), Math.round(l.unit_price_cents), rate, priceMode);
+    return {
+      description: (l.description || '').trim() || '–',
+      quantity: Number(l.quantity),
+      unit_price_cents: Math.round(l.unit_price_cents),
+      tax_code_id: tcId,
+      rate_used: rate,
+      net_cents: calc.net_cents,
+      gst_cents: calc.gst_cents,
+      total_cents: calc.total_cents,
+    };
+  });
+
+  const totals = sumDocumentLines(computedLines);
+  const summaryDetails = computedLines.map((l) => l.description).join(', ');
+
+  let attachmentPath: string | null = null;
+  if (input.attachment) {
+    const dir = path.join(getSubFilesDir('attachments'), 'bills');
+    fs.mkdirSync(dir, { recursive: true });
+    const full = path.join(dir, `${Date.now()}-${path.basename(input.attachment.fileName)}`);
+    fs.writeFileSync(full, Buffer.from(input.attachment.fileBytes));
+    attachmentPath = full;
+  }
+
+  const tx = db.transaction(() => {
+    if (input.replace_bill_no) {
+      const prev = db
+        .prepare('SELECT attachment_path FROM bills WHERE bill_no = ?')
+        .get(input.replace_bill_no) as { attachment_path: string | null } | undefined;
+      if (!attachmentPath && prev?.attachment_path) attachmentPath = prev.attachment_path;
+      db.prepare('DELETE FROM bills WHERE bill_no = ?').run(input.replace_bill_no);
+    }
+
+    const billNo = input.replace_bill_no || nextCounter('next_bill_no', db);
+    db.prepare(
+      `INSERT INTO bills
+       (bill_no, business_id, supplier_id, property_id, reference, created_date, due_date, details,
+        price_mode, net_cents, gst_cents, total_cents, priority, chart_account, job_no, paid_date, processed_by, attachment_path)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'Admin', ?)`
+    ).run(
+      billNo,
+      input.business_id,
+      input.supplier_id,
+      input.property_id || null,
+      input.reference || '–',
+      createdDate,
+      dueDate,
+      summaryDetails,
+      priceMode,
+      totals.net_cents,
+      totals.gst_cents,
+      totals.total_cents,
+      input.priority || 'Normal',
+      input.chart_account || '',
+      input.job_no || null,
+      attachmentPath
+    );
+
+    const insLine = db.prepare(
+      `INSERT INTO bill_lines
+       (bill_no, description, quantity, unit_price_cents, tax_code_id, rate_used, net_cents, gst_cents, total_cents)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const cl of computedLines) {
+      insLine.run(
+        billNo,
+        cl.description,
+        cl.quantity,
+        cl.unit_price_cents,
+        cl.tax_code_id,
+        cl.rate_used,
+        cl.net_cents,
+        cl.gst_cents,
+        cl.total_cents
+      );
+    }
+
+    addAudit(`Admin added bill #${billNo}`, input.business_id, db);
+
+    if (input.create_client_invoice && input.property_id) {
+      const prop = db
+        .prepare('SELECT owner_contact_id FROM properties WHERE id = ?')
+        .get(input.property_id) as { owner_contact_id: number } | undefined;
+      if (prop) {
+        createInvoice(
+          {
+            business_id: input.business_id,
+            client_id: prop.owner_contact_id,
+            property_id: input.property_id,
+            reference: 'Recharge',
+            issue_date: createdDate,
+            price_mode: priceMode,
+            is_draft: true,
+            lines: computedLines.map((cl) => ({
+              description: cl.description || 'On-charge',
+              quantity: cl.quantity,
+              unit_price_cents: cl.unit_price_cents,
+              tax_code_id: cl.tax_code_id,
+            })),
+          },
+          db
+        );
+      }
+    }
+
+    return billNo;
+  });
+
+  const billNo = tx();
+  return { ok: true, bill: getBill(billNo, db)! };
+}
+
+export function payBills(
+  billNos: number[],
+  paidDate?: string,
+  db: Database.Database = getDb()
+): { ok: boolean; count: number; error?: string } {
+  if (!billNos.length) return { ok: false, count: 0, error: 'Tick the bills to pay first' };
+  const date = paidDate || getTodayISO();
+  let count = 0;
+
+  const tx = db.transaction(() => {
+    for (const no of billNos) {
+      const b = getBill(no, db);
+      if (!b || b.paid_date) continue;
+      db.prepare('UPDATE bills SET paid_date = ? WHERE bill_no = ?').run(date, no);
+      const auditNo = nextCounter('next_audit_no', db);
+      db.prepare(
+        `INSERT INTO transactions
+         (audit_no, business_id, date, ref, type, contact_id, property_id, summary, amount_cents, invoice_id, bill_no)
+         VALUES (?, ?, ?, ?, 'Payment', ?, ?, ?, ?, NULL, ?)`
+      ).run(
+        auditNo,
+        b.business_id,
+        date,
+        String(b.bill_no),
+        b.supplier_id,
+        b.property_id,
+        `Bill #${b.bill_no} paid`,
+        b.total_cents,
+        b.bill_no
+      );
+      addAudit(`Bill #${b.bill_no} paid`, b.business_id, db);
+      count++;
+    }
+  });
+  tx();
+
+  if (count === 0) return { ok: false, count: 0, error: 'No unpaid bills' };
+  return { ok: true, count };
+}
+
+export function deleteBill(billNo: number, db: Database.Database = getDb()): { ok: boolean } {
+  const b = getBill(billNo, db);
+  if (!b) return { ok: false };
+  const tx = db.transaction(() => {
+    db.prepare('UPDATE transactions SET bill_no = NULL WHERE bill_no = ?').run(billNo);
+    db.prepare('DELETE FROM bills WHERE bill_no = ?').run(billNo);
+    addAudit(`Admin deleted bill #${billNo}`, b.business_id, db);
+  });
+  tx();
+  return { ok: true };
+}
+
+export function listTransactions(
+  businessId: number,
+  db: Database.Database = getDb()
+): Transaction[] {
+  return db
+    .prepare(
+      `SELECT t.*,
+              c.name AS contact_name,
+              p.address AS property_address
+       FROM transactions t
+       LEFT JOIN contacts c ON c.id = t.contact_id
+       LEFT JOIN properties p ON p.id = t.property_id
+       WHERE t.business_id = ?
+       ORDER BY t.date DESC, t.audit_no DESC`
+    )
+    .all(businessId) as Transaction[];
+}
+
+export function reverseTransaction(
+  auditNo: number,
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string } {
+  const tr = db.prepare('SELECT * FROM transactions WHERE audit_no = ?').get(auditNo) as
+    | Transaction
+    | undefined;
+  if (!tr) return { ok: false, error: 'Transaction not found' };
+
+  const tx = db.transaction(() => {
+    if (tr.invoice_id) {
+      db.prepare('UPDATE invoices SET paid_date = NULL WHERE id = ?').run(tr.invoice_id);
+    }
+    if (tr.bill_no) {
+      db.prepare('UPDATE bills SET paid_date = NULL WHERE bill_no = ?').run(tr.bill_no);
+    }
+    db.prepare('DELETE FROM transactions WHERE audit_no = ?').run(auditNo);
+    addAudit(`Admin reversed transaction #${auditNo} (${tr.summary})`, tr.business_id, db);
+  });
+  tx();
+  return { ok: true };
+}
+
+export function parseBankCsvAndMatch(
+  businessId: number,
+  csvText: string,
+  db: Database.Database = getDb()
+): Array<{
+  date: string;
+  description: string;
+  amount_cents: number;
+  matched_invoice_number: string | null;
+  matched_label: string;
+}> {
+  const unpaid = db
+    .prepare(
+      `SELECT i.number, i.total_cents, c.name AS client_name
+       FROM invoices i
+       JOIN contacts c ON c.id = i.client_id
+       WHERE i.business_id = ? AND i.is_draft = 0 AND i.paid_date IS NULL`
+    )
+    .all(businessId) as Array<{ number: string; total_cents: number; client_name: string }>;
+
+  const lines = csvText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const out: Array<{
+    date: string;
+    description: string;
+    amount_cents: number;
+    matched_invoice_number: string | null;
+    matched_label: string;
+  }> = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const parts = lines[i].split(',').map((p) => p.trim().replace(/^"|"$/g, ''));
+    if (i === 0 && parts[0].toLowerCase() === 'date') continue;
+    if (parts.length < 3) continue;
+    const [dateStr, desc, amtStr] = parts;
+    const amt = Math.round(parseFloat(amtStr.replace(/[^0-9.-]/g, '')) * 100);
+    if (!Number.isFinite(amt) || amt <= 0) continue;
+
+    const exactMatches = unpaid.filter((u) => u.total_cents === amt);
+    let matched: { number: string; client_name: string } | undefined;
+    if (exactMatches.length === 1) {
+      matched = exactMatches[0];
+    } else if (exactMatches.length > 1) {
+      matched = exactMatches.find((u) => desc.includes(u.number));
+    }
+
+    out.push({
+      date: dateStr,
+      description: desc,
+      amount_cents: amt,
+      matched_invoice_number: matched ? matched.number : null,
+      matched_label: matched ? `${matched.number} - ${matched.client_name}` : '',
+    });
+  }
+  return out;
+}
