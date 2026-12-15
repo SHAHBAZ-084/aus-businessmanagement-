@@ -29,5 +29,6 @@ Thumbs.db
 # Test / tooling output
 playwright-report/
 test-results/
+e2e/.runtime.json
 .cursor/
 *.tsbuildinfo
