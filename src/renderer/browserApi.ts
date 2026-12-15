@@ -1,0 +1,71 @@
+/**
+ * Fallback API when running in a normal browser (no Electron preload).
+ * Talks to the desktop app's local HTTP bridge on 127.0.0.1:17865.
+ */
+
+const BRIDGE = 'http://127.0.0.1:17865';
+
+async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
+  const res = await fetch(`${BRIDGE}/invoke`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel, args }),
+  });
+  const data = (await res.json()) as { ok?: boolean; result?: T; error?: string };
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.error || `Bridge call failed: ${channel}`);
+  }
+  return data.result as T;
+}
+
+function channelProxy(prefix: string): Record<string, (...args: unknown[]) => Promise<unknown>> {
+  return new Proxy(
+    {},
+    {
+      get(_t, prop: string) {
+        return (...args: unknown[]) => invoke(`${prefix}:${prop}`, ...args);
+      },
+    }
+  );
+}
+
+export function installBrowserApi(): void {
+  if ((window as unknown as { api?: unknown }).api) return;
+
+  const api = {
+    auth: channelProxy('auth'),
+    settings: channelProxy('settings'),
+    businesses: channelProxy('businesses'),
+    lists: channelProxy('lists'),
+    tax: channelProxy('tax'),
+    holidays: channelProxy('holidays'),
+    contacts: channelProxy('contacts'),
+    properties: channelProxy('properties'),
+    leave: channelProxy('leave'),
+    jobs: channelProxy('jobs'),
+    tasks: channelProxy('tasks'),
+    invoices: channelProxy('invoices'),
+    bills: channelProxy('bills'),
+    transactions: channelProxy('transactions'),
+    payroll: channelProxy('payroll'),
+    search: channelProxy('search'),
+    reports: channelProxy('reports'),
+    notifications: channelProxy('notifications'),
+    backup: channelProxy('backup'),
+    documents: channelProxy('documents'),
+    templates: channelProxy('templates'),
+    portfolio: channelProxy('portfolio'),
+    audit: channelProxy('audit'),
+  };
+
+  (window as unknown as { api: typeof api }).api = api;
+}
+
+export async function bridgeAvailable(): Promise<boolean> {
+  try {
+    const res = await fetch(`${BRIDGE}/health`, { method: 'GET' });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}

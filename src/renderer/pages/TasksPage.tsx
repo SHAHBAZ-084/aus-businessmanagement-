@@ -1,0 +1,663 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { addDaysISO, formatDateAU, getTodayISO } from '../../shared/calc';
+import { TASK_STATUSES, WEEKDAY_NAMES } from '../../shared/constants';
+import { Contact, LeaveEntry, Property, Task } from '../../shared/types';
+import { DataTable } from '../components/DataTable';
+import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components/UI';
+import { useAppStore } from '../store/useAppStore';
+
+function leaveFirstName(name: string): string {
+  return name.trim().split(/\s+/)[0] || name;
+}
+
+function isWorkingCalendarDay(
+  iso: string,
+  workingDaysList: string[],
+  excludesHolidays: boolean,
+  holidays: Set<string>
+): boolean {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  const dayName = WEEKDAY_NAMES[dow];
+  if (!workingDaysList.includes(dayName)) return false;
+  if (excludesHolidays && holidays.has(iso)) return false;
+  return true;
+}
+
+export function TasksPage() {
+  const activeBusinessId = useAppStore((s) => s.activeBusinessId);
+  const refreshTick = useAppStore((s) => s.refreshTick);
+  const tabs = useAppStore((s) => s.tabs);
+  const setTab = useAppStore((s) => s.setTab);
+  const taskView = useAppStore((s) => s.taskView);
+  const setTaskView = useAppStore((s) => s.setTaskView);
+  const settings = useAppStore((s) => s.settings);
+  const showToast = useAppStore((s) => s.showToast);
+  const bumpRefresh = useAppStore((s) => s.bumpRefresh);
+
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [filter, setFilter] = useState('');
+  const [newOpen, setNewOpen] = useState(false);
+  const [viewTask, setViewTask] = useState<Task | null>(null);
+  const [statusEdit, setStatusEdit] = useState('To Do');
+  const [weekStart, setWeekStart] = useState(getTodayISO());
+  const [contacts, setContacts] = useState<Contact[]>([]);
+  const [properties, setProperties] = useState<Property[]>([]);
+  const [employees, setEmployees] = useState<Contact[]>([]);
+  const [leaveEntries, setLeaveEntries] = useState<LeaveEntry[]>([]);
+  const [holidayDates, setHolidayDates] = useState<Set<string>>(new Set());
+  const [presets, setPresets] = useState<
+    Array<{ id: number; name: string; payload: Record<string, unknown> }>
+  >([]);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [templateName, setTemplateName] = useState('');
+  const [selectedPreset, setSelectedPreset] = useState(0);
+  const [form, setForm] = useState({
+    summary: '',
+    property_id: null as number | null,
+    contact_id: null as number | null,
+    assignee: 'Admin',
+    due_date: getTodayISO(),
+    due_hour: 0,
+    status: 'To Do',
+    priority: settings?.default_task_priority || 'Medium',
+  });
+
+  const tab = tabs.tk || 'Active';
+  const today = getTodayISO();
+  const firstHour = Number(settings?.calendar_first_hour ?? 8);
+  const lastHour = Number(settings?.calendar_last_hour ?? 16);
+
+  useEffect(() => {
+    void (async () => {
+      const [t, c, p, e, leave, hols, presetList] = await Promise.all([
+        window.api.tasks.list(activeBusinessId),
+        window.api.contacts.list(activeBusinessId),
+        window.api.properties.list(activeBusinessId),
+        window.api.contacts.list(activeBusinessId, 'Employee'),
+        window.api.leave.list(activeBusinessId),
+        window.api.holidays.list(),
+        window.api.tasks.listPresets(activeBusinessId),
+      ]);
+      setTasks(t);
+      setContacts(c);
+      setProperties(p);
+      setEmployees(e);
+      setLeaveEntries(leave);
+      setHolidayDates(new Set((hols as Array<{ date: string }>).map((h) => h.date)));
+      setPresets(
+        presetList as Array<{ id: number; name: string; payload: Record<string, unknown> }>
+      );
+    })();
+  }, [activeBusinessId, refreshTick]);
+
+  const workingDaysList = settings?.working_days || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+  const leaveExcludesHolidays = Boolean(settings?.leave_excludes_holidays);
+
+  const leaveByDay = useMemo(() => {
+    const map = new Map<string, Array<{ key: string; label: string }>>();
+    for (const entry of leaveEntries) {
+      let cur = entry.first_day;
+      while (cur <= entry.last_day) {
+        if (isWorkingCalendarDay(cur, workingDaysList, leaveExcludesHolidays, holidayDates)) {
+          const label = `${leaveFirstName(entry.employee_name || '')} off on`;
+          const list = map.get(cur) || [];
+          list.push({ key: `leave-${entry.id}-${cur}`, label });
+          map.set(cur, list);
+        }
+        cur = addDaysISO(cur, 1);
+      }
+    }
+    return map;
+  }, [leaveEntries, workingDaysList, leaveExcludesHolidays, holidayDates]);
+
+  const active = tasks.filter((t) => t.status < 3);
+  const overdue = active.filter((t) => t.due_date && t.due_date < today).length;
+  const dueToday = active.filter((t) => t.due_date === today).length;
+
+  const filtered = useMemo(() => {
+    let list = [...tasks];
+    if (tab === 'Active') list = list.filter((t) => t.status < 3);
+    else if (tab === 'Completed') list = list.filter((t) => t.status === 3);
+    else {
+      const idx = TASK_STATUSES.indexOf(tab as (typeof TASK_STATUSES)[number]);
+      if (idx >= 0) list = list.filter((t) => t.status === idx);
+    }
+    if (filter) {
+      const q = filter.toLowerCase();
+      list = list.filter((t) => t.summary.toLowerCase().includes(q));
+    }
+    return list.sort((a, b) => (a.due_date || '').localeCompare(b.due_date || ''));
+  }, [tasks, tab, filter]);
+
+  const days = Array.from({ length: 7 }, (_, i) => addDaysISO(weekStart, i));
+  const hours = Array.from({ length: lastHour - firstHour + 1 }, (_, i) => firstHour + i);
+
+  const saveTask = async () => {
+    if (!form.summary.trim()) {
+      showToast('Type a summary');
+      return;
+    }
+    const res = await window.api.tasks.save({
+      business_id: activeBusinessId,
+      summary: form.summary,
+      property_id: form.property_id,
+      contact_id: form.contact_id,
+      assignee: form.assignee,
+      due_date: form.due_date,
+      due_hour: form.due_hour || null,
+      status: TASK_STATUSES.indexOf(form.status as (typeof TASK_STATUSES)[number]),
+      priority: form.priority,
+    });
+    if (!res.ok) {
+      showToast(res.error || 'Could not save');
+      return;
+    }
+    setNewOpen(false);
+    bumpRefresh();
+    showToast('Task saved');
+  };
+
+  const applyPreset = (presetId: number) => {
+    setSelectedPreset(presetId);
+    if (!presetId) return;
+    const p = presets.find((x) => x.id === presetId);
+    if (!p) return;
+    const pl = p.payload;
+    setForm((f) => ({
+      ...f,
+      summary: String(pl.summary || f.summary),
+      property_id: pl.property_id != null ? Number(pl.property_id) : f.property_id,
+      contact_id: pl.contact_id != null ? Number(pl.contact_id) : f.contact_id,
+      assignee: String(pl.assignee || f.assignee),
+      due_date: String(pl.due_date || f.due_date),
+      due_hour: pl.due_hour != null ? Number(pl.due_hour) : f.due_hour,
+      status: String(pl.status || f.status),
+      priority: String(pl.priority || f.priority),
+    }));
+  };
+
+  const saveAsTemplate = async () => {
+    if (!templateName.trim()) {
+      showToast('Type a template name');
+      return;
+    }
+    const res = await window.api.tasks.savePreset(activeBusinessId, templateName.trim(), {
+      ...form,
+    });
+    if (!res.ok) {
+      showToast('Could not save template');
+      return;
+    }
+    setTemplateName('');
+    setPresets(
+      (await window.api.tasks.listPresets(activeBusinessId)) as Array<{
+        id: number;
+        name: string;
+        payload: Record<string, unknown>;
+      }>
+    );
+    showToast('Template saved');
+  };
+
+  return (
+    <>
+      <div className="row">
+        <h1 className="ti" style={{ margin: 0 }}>
+          Tasks
+        </h1>
+        <StatBoxes
+          items={[
+            {
+              value: overdue,
+              label: 'overdue',
+              colour: 'r',
+              onClick: () => {
+                setTab('tk', 'Active');
+                setTaskView('list');
+              },
+            },
+            { value: dueToday, label: 'due today', colour: 'o' },
+            {
+              value: tasks.filter((t) => t.status === 1).length,
+              label: 'in progress',
+              colour: 'b',
+              onClick: () => {
+                setTab('tk', 'In Progress');
+                setTaskView('list');
+              },
+            },
+            {
+              value: tasks.filter((t) => t.status === 3).length,
+              label: 'completed',
+              colour: 'g',
+              onClick: () => {
+                setTab('tk', 'Completed');
+                setTaskView('list');
+              },
+            },
+          ]}
+        />
+      </div>
+      <div className="row">
+        <button type="button" className="b pl" onClick={() => setNewOpen(true)}>
+          + New Task
+        </button>
+        <button type="button" className="b ol" onClick={() => setTemplatesOpen(true)}>
+          Templates
+        </button>
+      </div>
+      <Tabs
+        items={['Active', 'To Do', 'In Progress', 'Pending', 'Completed']}
+        active={tab}
+        onChange={(v) => setTab('tk', v)}
+      />
+      <div className="row">
+        <div className="sg" style={{ width: 230, margin: 0 }}>
+          {(
+            [
+              ['list', 'List'],
+              ['board', 'Board'],
+              ['cal', 'Calendar'],
+            ] as const
+          ).map(([k, l]) => (
+            <button
+              key={k}
+              type="button"
+              className={taskView === k ? 'on' : ''}
+              onClick={() => setTaskView(k)}
+            >
+              {l}
+            </button>
+          ))}
+        </div>
+        <span className="sp" />
+        <input
+          className="in"
+          style={{ width: 200 }}
+          placeholder="Filter..."
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+      </div>
+
+      {taskView === 'board' ? (
+        <div className="tw">
+          <div className="bd">
+            {TASK_STATUSES.map((s, i) => (
+              <div className="bc" key={s}>
+                <b>
+                  <Pill label={s} />
+                </b>
+                <br />
+                <br />
+                {tasks
+                  .filter((t) => t.status === i)
+                  .map((t) => (
+                    <div
+                      className="tk"
+                      key={t.task_no}
+                      onClick={() => {
+                        setViewTask(t);
+                        setStatusEdit(TASK_STATUSES[t.status]);
+                      }}
+                    >
+                      {t.summary}
+                      <br />
+                      <Pill label={t.priority} />{' '}
+                      <span className="mu">
+                        {t.assignee} · {formatDateAU(t.due_date)}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : taskView === 'cal' ? (
+        <>
+          <div className="row">
+            <button
+              type="button"
+              className="b ol"
+              onClick={() => setWeekStart(addDaysISO(weekStart, -7))}
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              className="b ol"
+              onClick={() => setWeekStart(getTodayISO())}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              className="b ol"
+              onClick={() => setWeekStart(addDaysISO(weekStart, 7))}
+            >
+              ›
+            </button>
+            <b>
+              {formatDateAU(weekStart)} – {formatDateAU(addDaysISO(weekStart, 6))}
+            </b>
+          </div>
+          <div className="tw">
+            <div className="cal">
+              <div className="hd" />
+              {days.map((d, i) => (
+                <div key={d} className={`hd ${d === today ? 'td' : ''}`}>
+                  {WEEKDAY_NAMES[new Date(d + 'T12:00:00').getDay()]}
+                  <br />
+                  {d.slice(8)}
+                </div>
+              ))}
+              <div>all day</div>
+              {days.map((d) => (
+                <div key={`all-${d}`}>
+                  {(leaveByDay.get(d) || []).map((lv) => (
+                    <div className="ev" key={lv.key} title={lv.label}>
+                      {lv.label}
+                    </div>
+                  ))}
+                  {active
+                    .filter((t) => t.due_date === d && !t.due_hour)
+                    .map((t) => (
+                      <div
+                        className="ev"
+                        key={t.task_no}
+                        onClick={() => {
+                          setViewTask(t);
+                          setStatusEdit(TASK_STATUSES[t.status]);
+                        }}
+                      >
+                        {t.summary.slice(0, 22)}
+                      </div>
+                    ))}
+                </div>
+              ))}
+              {hours.map((h) => (
+                <React.Fragment key={h}>
+                  <div className="mu">
+                    {h > 12 ? h - 12 : h} {h < 12 ? 'AM' : 'PM'}
+                  </div>
+                  {days.map((d) => (
+                    <div key={`${d}-${h}`}>
+                      {active
+                        .filter((t) => t.due_date === d && t.due_hour === h)
+                        .map((t) => (
+                          <div
+                            className="ev"
+                            key={t.task_no}
+                            onClick={() => {
+                              setViewTask(t);
+                              setStatusEdit(TASK_STATUSES[t.status]);
+                            }}
+                          >
+                            {t.summary.slice(0, 22)}
+                          </div>
+                        ))}
+                    </div>
+                  ))}
+                </React.Fragment>
+              ))}
+            </div>
+          </div>
+        </>
+      ) : filtered.length ? (
+        <DataTable
+          headers={[
+            'Task #',
+            'Summary',
+            'Property',
+            'Contact',
+            'Assigned',
+            'Due',
+            'Priority',
+            'Status',
+          ]}
+          rows={filtered.map((t) => ({
+            key: t.task_no,
+            onClick: () => {
+              setViewTask(t);
+              setStatusEdit(TASK_STATUSES[t.status]);
+            },
+            cells: [
+              t.task_no,
+              t.summary,
+              t.property_address?.split(',')[0] || '–',
+              t.contact_name || '–',
+              t.assignee,
+              <>
+                {formatDateAU(t.due_date)}
+                {t.due_hour ? ` ${t.due_hour}:00` : ''}
+                {t.due_date && t.due_date < today && t.status < 3 ? (
+                  <>
+                    {' '}
+                    <Pill label="Overdue" />
+                  </>
+                ) : null}
+              </>,
+              <Pill key="p" label={t.priority} />,
+              <Pill key="s" label={TASK_STATUSES[t.status]} />,
+            ],
+          }))}
+        />
+      ) : (
+        <div className="em">
+          Select a different filter or reset
+          <br />
+          <small>Select filters to see your {tab.toLowerCase()} tasks</small>
+        </div>
+      )}
+
+      {newOpen ? (
+        <Modal
+          title="New Task"
+          onClose={() => setNewOpen(false)}
+          width={560}
+          footer={
+            <>
+              <button type="button" className="b ol" onClick={() => setNewOpen(false)}>
+                Don’t Save
+              </button>
+              <button type="button" className="b bl" onClick={() => void saveTask()}>
+                Save
+              </button>
+            </>
+          }
+        >
+          <FieldRow label="Template">
+            <select
+              className="in"
+              value={selectedPreset || ''}
+              onChange={(e) => applyPreset(Number(e.target.value))}
+            >
+              <option value="">None</option>
+              {presets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </FieldRow>
+          <b>Relates to *</b>
+          <FieldRow label="Property">
+            <select
+              className="in"
+              value={form.property_id || ''}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  property_id: e.target.value ? Number(e.target.value) : null,
+                })
+              }
+            >
+              <option value="">Select or search...</option>
+              {properties.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.address}
+                </option>
+              ))}
+            </select>
+          </FieldRow>
+          <FieldRow label="Contact">
+            <select
+              className="in"
+              value={form.contact_id || ''}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  contact_id: e.target.value ? Number(e.target.value) : null,
+                })
+              }
+            >
+              <option value="">Select or search...</option>
+              {contacts.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </FieldRow>
+          <FieldRow label="Assign to *">
+            <select
+              className="in"
+              value={form.assignee}
+              onChange={(e) => setForm({ ...form, assignee: e.target.value })}
+            >
+              <option>Admin</option>
+              {employees.map((e) => (
+                <option key={e.id}>{e.name}</option>
+              ))}
+            </select>
+          </FieldRow>
+          <FieldRow label="Due">
+            <input
+              className="in"
+              type="date"
+              value={form.due_date}
+              onChange={(e) => setForm({ ...form, due_date: e.target.value })}
+            />
+          </FieldRow>
+          <b>Status *</b>
+          <Segmented
+            options={[...TASK_STATUSES]}
+            value={form.status}
+            onChange={(v) => setForm({ ...form, status: v })}
+          />
+          <b>Priority *</b>
+          <Segmented
+            options={['High', 'Medium', 'Low']}
+            value={form.priority}
+            onChange={(v) => setForm({ ...form, priority: v })}
+          />
+          <FieldRow label="Summary *">
+            <input
+              className="in"
+              value={form.summary}
+              onChange={(e) => setForm({ ...form, summary: e.target.value })}
+            />
+          </FieldRow>
+          <div className="row">
+            <input
+              className="in"
+              style={{ flex: 1 }}
+              placeholder="Save current as template…"
+              value={templateName}
+              onChange={(e) => setTemplateName(e.target.value)}
+            />
+            <button type="button" className="b ol" onClick={() => void saveAsTemplate()}>
+              Save template
+            </button>
+          </div>
+        </Modal>
+      ) : null}
+
+      {templatesOpen ? (
+        <Modal
+          title="Task templates"
+          onClose={() => setTemplatesOpen(false)}
+          width={480}
+          footer={
+            <button type="button" className="b ol" onClick={() => setTemplatesOpen(false)}>
+              Close
+            </button>
+          }
+        >
+          {presets.length ? (
+            presets.map((p) => (
+              <div className="row" key={p.id} style={{ marginBottom: 8 }}>
+                <b>{p.name}</b>
+                <span className="sp" />
+                <button
+                  type="button"
+                  className="b ol"
+                  onClick={async () => {
+                    await window.api.tasks.deletePreset(p.id);
+                    setPresets(
+                      (await window.api.tasks.listPresets(activeBusinessId)) as Array<{
+                        id: number;
+                        name: string;
+                        payload: Record<string, unknown>;
+                      }>
+                    );
+                    showToast('Template deleted');
+                  }}
+                >
+                  Delete
+                </button>
+              </div>
+            ))
+          ) : (
+            <p className="mu">No saved templates yet. Use Save template in New Task.</p>
+          )}
+        </Modal>
+      ) : null}
+
+      {viewTask ? (
+        <Modal
+          title={`Task #${viewTask.task_no}`}
+          onClose={() => setViewTask(null)}
+          width={520}
+          footer={
+            <>
+              <button type="button" className="b ol" onClick={() => setViewTask(null)}>
+                Close
+              </button>
+              <button
+                type="button"
+                className="b bl"
+                onClick={async () => {
+                  await window.api.tasks.setStatus(
+                    viewTask.task_no,
+                    TASK_STATUSES.indexOf(statusEdit as (typeof TASK_STATUSES)[number])
+                  );
+                  setViewTask(null);
+                  bumpRefresh();
+                }}
+              >
+                Save
+              </button>
+            </>
+          }
+        >
+          <p>
+            <b>{viewTask.summary}</b>
+          </p>
+          <p className="mu">
+            Assigned to {viewTask.assignee} · Due {formatDateAU(viewTask.due_date)} ·{' '}
+            {viewTask.priority} priority
+            {viewTask.job_no ? ` · Job #${viewTask.job_no}` : ''}
+          </p>
+          <b>Status</b>
+          <Segmented
+            options={[...TASK_STATUSES]}
+            value={statusEdit}
+            onChange={setStatusEdit}
+          />
+        </Modal>
+      ) : null}
+    </>
+  );
+}

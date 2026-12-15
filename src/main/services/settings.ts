@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { getDb } from '../db';
+import { getDb, withImmediateTransaction } from '../db';
 import { DEFAULT_SETTINGS } from '../../seed/defaults';
 import { SettingsMap } from '../../shared/types';
 
@@ -42,21 +42,54 @@ export function saveSettings(
     `INSERT INTO settings (key, value) VALUES (?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`
   );
-  const tx = db.transaction(() => {
+  const run = () => {
     for (const [k, v] of Object.entries(partial)) {
       if (v === undefined) continue;
       upsert.run(k, JSON.stringify(v));
     }
-  });
-  tx();
+  };
+  // If already inside a transaction, nested savepoint is fine
+  db.transaction(run)();
   return getAllSettings(db);
 }
 
+/**
+ * Atomically allocate the next counter value.
+ * Read + increment happen in one IMMEDIATE transaction (or nested savepoint
+ * if the caller already opened a transaction).
+ */
 export function nextCounter(
   key: 'next_job_no' | 'next_bill_no' | 'next_task_no' | 'next_audit_no',
   db: Database.Database = getDb()
 ): number {
-  const cur = Number(getSetting(key, db) ?? DEFAULT_SETTINGS[key]);
-  saveSettings({ [key]: cur + 1 } as Partial<SettingsMap>, db);
-  return cur;
+  const allocate = () => {
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as
+      | { value: string }
+      | undefined;
+    let cur = Number(DEFAULT_SETTINGS[key]);
+    if (row) {
+      try {
+        cur = Number(JSON.parse(row.value));
+      } catch {
+        cur = Number(row.value);
+      }
+    }
+    if (!Number.isFinite(cur) || cur < 1) cur = 1;
+    db.prepare(
+      `INSERT INTO settings (key, value) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+    ).run(key, JSON.stringify(cur + 1));
+    return cur;
+  };
+
+  // When already in a transaction, better-sqlite3 uses a savepoint.
+  // When not, use IMMEDIATE so concurrent writers cannot race the counter.
+  try {
+    return db.transaction(allocate).immediate();
+  } catch {
+    // Nested transaction: fall back to savepoint (caller holds the lock)
+    return db.transaction(allocate)();
+  }
 }
+
+export { withImmediateTransaction };

@@ -4,36 +4,83 @@ import Database from 'better-sqlite3';
 import { getDb, getSubFilesDir } from '../db';
 import { Bill, DocumentLineInput, Invoice, PriceMode, Transaction } from '../../shared/types';
 import { addDaysISO, calcDocumentLine, getTodayISO, sumDocumentLines } from '../../shared/calc';
+import {
+  clampLimit,
+  decodeCursor,
+  encodeCursor,
+  MAX_PAGE_SIZE,
+  PageQuery,
+  PageResult,
+} from '../../shared/paging';
 import { addAudit } from './audit';
 import { getAllSettings, nextCounter } from './settings';
 import { getEffectiveTaxRate } from './tax';
 
 export function listInvoices(businessId: number, db: Database.Database = getDb()): Invoice[] {
-  const rows = db
-    .prepare(
-      `SELECT i.*,
-              c.name AS client_name,
-              p.address AS property_address,
-              p.building_name AS property_building
-       FROM invoices i
-       LEFT JOIN contacts c ON c.id = i.client_id
-       LEFT JOIN properties p ON p.id = i.property_id
-       WHERE i.business_id = ?
-       ORDER BY i.issue_date DESC, i.id DESC`
-    )
-    .all(businessId) as Invoice[];
+  return listInvoicesPage(businessId, { limit: MAX_PAGE_SIZE }, db).rows;
+}
 
-  const lineStmt = db.prepare(
-    `SELECT il.*, tc.name AS tax_code_name
-     FROM invoice_lines il
-     LEFT JOIN tax_codes tc ON tc.id = il.tax_code_id
-     WHERE il.invoice_id = ?
-     ORDER BY il.id ASC`
-  );
-  return rows.map((inv) => ({
-    ...inv,
-    lines: lineStmt.all(inv.id) as DocumentLineInput[],
-  }));
+export function listInvoicesPage(
+  businessId: number,
+  query: PageQuery = {},
+  db: Database.Database = getDb()
+): PageResult<Invoice> {
+  const limit = clampLimit(query.limit);
+  const cursor = decodeCursor(query.cursor);
+  const params: unknown[] = [businessId];
+  let sql = `SELECT i.id, i.business_id, i.number, i.client_id, i.property_id, i.reference,
+                    i.issue_date, i.due_date, i.is_draft, i.paid_date, i.job_no, i.price_mode,
+                    i.net_cents, i.gst_cents, i.total_cents,
+                    c.name AS client_name,
+                    p.address AS property_address,
+                    p.building_name AS property_building
+             FROM invoices i
+             LEFT JOIN contacts c ON c.id = i.client_id
+             LEFT JOIN properties p ON p.id = i.property_id
+             WHERE i.business_id = ?`;
+  if (cursor && cursor[0] != null && cursor[1] != null) {
+    sql += ` AND (i.issue_date < ? OR (i.issue_date = ? AND i.id < ?))`;
+    params.push(String(cursor[0]), String(cursor[0]), Number(cursor[1]));
+  }
+  sql += ` ORDER BY i.issue_date DESC, i.id DESC LIMIT ?`;
+  params.push(limit + 1);
+
+  const rows = db.prepare(sql).all(...params) as Invoice[];
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  attachInvoiceLines(page, db);
+  return {
+    rows: page,
+    nextCursor:
+      hasMore && page.length
+        ? encodeCursor([page[page.length - 1].issue_date, page[page.length - 1].id])
+        : null,
+  };
+}
+
+function attachInvoiceLines(invoices: Invoice[], db: Database.Database): void {
+  if (!invoices.length) return;
+  const ids = invoices.map((i) => i.id);
+  const placeholders = ids.map(() => '?').join(',');
+  const lines = db
+    .prepare(
+      `SELECT il.invoice_id, il.description, il.quantity, il.unit_price_cents, il.tax_code_id,
+              il.rate_used, il.net_cents, il.gst_cents, il.total_cents, tc.name AS tax_code_name
+       FROM invoice_lines il
+       LEFT JOIN tax_codes tc ON tc.id = il.tax_code_id
+       WHERE il.invoice_id IN (${placeholders})
+       ORDER BY il.id ASC`
+    )
+    .all(...ids) as Array<DocumentLineInput & { invoice_id: number }>;
+  const byInv = new Map<number, DocumentLineInput[]>();
+  for (const l of lines) {
+    const list = byInv.get(l.invoice_id) || [];
+    list.push(l);
+    byInv.set(l.invoice_id, list);
+  }
+  for (const inv of invoices) {
+    inv.lines = byInv.get(inv.id) || [];
+  }
 }
 
 export function getInvoiceByNumber(
@@ -193,11 +240,13 @@ export function markInvoiceIssued(
   businessId: number,
   db: Database.Database = getDb()
 ): { ok: boolean } {
-  db.prepare('UPDATE invoices SET is_draft = 0 WHERE number = ? AND business_id = ?').run(
-    invoiceNumber,
-    businessId
-  );
-  addAudit(`Admin marked invoice ${invoiceNumber} sent`, businessId, db);
+  db.transaction(() => {
+    db.prepare('UPDATE invoices SET is_draft = 0 WHERE number = ? AND business_id = ?').run(
+      invoiceNumber,
+      businessId
+    );
+    addAudit(`Admin marked invoice ${invoiceNumber} sent`, businessId, db);
+  })();
   return { ok: true };
 }
 
@@ -237,32 +286,72 @@ export function receiveInvoicePayment(
 }
 
 export function listBills(businessId: number, db: Database.Database = getDb()): Bill[] {
-  const rows = db
-    .prepare(
-      `SELECT b.*,
-              c.name AS supplier_name,
-              p.address AS property_address,
-              o.name AS owner_name
-       FROM bills b
-       LEFT JOIN contacts c ON c.id = b.supplier_id
-       LEFT JOIN properties p ON p.id = b.property_id
-       LEFT JOIN contacts o ON o.id = p.owner_contact_id
-       WHERE b.business_id = ?
-       ORDER BY b.created_date DESC, b.bill_no DESC`
-    )
-    .all(businessId) as Bill[];
+  return listBillsPage(businessId, { limit: MAX_PAGE_SIZE }, db).rows;
+}
 
-  const lineStmt = db.prepare(
-    `SELECT bl.*, tc.name AS tax_code_name
-     FROM bill_lines bl
-     LEFT JOIN tax_codes tc ON tc.id = bl.tax_code_id
-     WHERE bl.bill_no = ?
-     ORDER BY bl.id ASC`
-  );
-  return rows.map((b) => ({
-    ...b,
-    lines: lineStmt.all(b.bill_no) as DocumentLineInput[],
-  }));
+export function listBillsPage(
+  businessId: number,
+  query: PageQuery = {},
+  db: Database.Database = getDb()
+): PageResult<Bill> {
+  const limit = clampLimit(query.limit);
+  const cursor = decodeCursor(query.cursor);
+  const params: unknown[] = [businessId];
+  let sql = `SELECT b.bill_no, b.business_id, b.supplier_id, b.property_id, b.reference,
+                    b.created_date, b.due_date, b.details, b.price_mode, b.net_cents, b.gst_cents,
+                    b.total_cents, b.priority, b.chart_account, b.job_no, b.paid_date,
+                    b.processed_by, b.attachment_path,
+                    c.name AS supplier_name,
+                    p.address AS property_address,
+                    o.name AS owner_name
+             FROM bills b
+             LEFT JOIN contacts c ON c.id = b.supplier_id
+             LEFT JOIN properties p ON p.id = b.property_id
+             LEFT JOIN contacts o ON o.id = p.owner_contact_id
+             WHERE b.business_id = ?`;
+  if (cursor && cursor[0] != null && cursor[1] != null) {
+    sql += ` AND (b.due_date < ? OR (b.due_date = ? AND b.bill_no < ?))`;
+    params.push(String(cursor[0]), String(cursor[0]), Number(cursor[1]));
+  }
+  sql += ` ORDER BY b.due_date DESC, b.bill_no DESC LIMIT ?`;
+  params.push(limit + 1);
+
+  const rows = db.prepare(sql).all(...params) as Bill[];
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  attachBillLines(page, db);
+  return {
+    rows: page,
+    nextCursor:
+      hasMore && page.length
+        ? encodeCursor([page[page.length - 1].due_date, page[page.length - 1].bill_no])
+        : null,
+  };
+}
+
+function attachBillLines(bills: Bill[], db: Database.Database): void {
+  if (!bills.length) return;
+  const nos = bills.map((b) => b.bill_no);
+  const placeholders = nos.map(() => '?').join(',');
+  const lines = db
+    .prepare(
+      `SELECT bl.bill_no, bl.description, bl.quantity, bl.unit_price_cents, bl.tax_code_id,
+              bl.rate_used, bl.net_cents, bl.gst_cents, bl.total_cents, tc.name AS tax_code_name
+       FROM bill_lines bl
+       LEFT JOIN tax_codes tc ON tc.id = bl.tax_code_id
+       WHERE bl.bill_no IN (${placeholders})
+       ORDER BY bl.id ASC`
+    )
+    .all(...nos) as Array<DocumentLineInput & { bill_no: number }>;
+  const byBill = new Map<number, DocumentLineInput[]>();
+  for (const l of lines) {
+    const list = byBill.get(l.bill_no) || [];
+    list.push(l);
+    byBill.set(l.bill_no, list);
+  }
+  for (const b of bills) {
+    b.lines = byBill.get(b.bill_no) || [];
+  }
 }
 
 export function getBill(billNo: number, db: Database.Database = getDb()): Bill | null {
@@ -501,18 +590,42 @@ export function listTransactions(
   businessId: number,
   db: Database.Database = getDb()
 ): Transaction[] {
-  return db
-    .prepare(
-      `SELECT t.*,
-              c.name AS contact_name,
-              p.address AS property_address
-       FROM transactions t
-       LEFT JOIN contacts c ON c.id = t.contact_id
-       LEFT JOIN properties p ON p.id = t.property_id
-       WHERE t.business_id = ?
-       ORDER BY t.date DESC, t.audit_no DESC`
-    )
-    .all(businessId) as Transaction[];
+  return listTransactionsPage(businessId, { limit: MAX_PAGE_SIZE }, db).rows;
+}
+
+export function listTransactionsPage(
+  businessId: number,
+  query: PageQuery = {},
+  db: Database.Database = getDb()
+): PageResult<Transaction> {
+  const limit = clampLimit(query.limit);
+  const cursor = decodeCursor(query.cursor);
+  const params: unknown[] = [businessId];
+  let sql = `SELECT t.audit_no, t.business_id, t.date, t.ref, t.type, t.contact_id, t.property_id,
+                    t.summary, t.amount_cents, t.invoice_id, t.bill_no,
+                    c.name AS contact_name,
+                    p.address AS property_address
+             FROM transactions t
+             LEFT JOIN contacts c ON c.id = t.contact_id
+             LEFT JOIN properties p ON p.id = t.property_id
+             WHERE t.business_id = ?`;
+  if (cursor && cursor[0] != null && cursor[1] != null) {
+    sql += ` AND (t.date < ? OR (t.date = ? AND t.audit_no < ?))`;
+    params.push(String(cursor[0]), String(cursor[0]), Number(cursor[1]));
+  }
+  sql += ` ORDER BY t.date DESC, t.audit_no DESC LIMIT ?`;
+  params.push(limit + 1);
+
+  const rows = db.prepare(sql).all(...params) as Transaction[];
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  return {
+    rows: page,
+    nextCursor:
+      hasMore && page.length
+        ? encodeCursor([page[page.length - 1].date, page[page.length - 1].audit_no])
+        : null,
+  };
 }
 
 export function reverseTransaction(

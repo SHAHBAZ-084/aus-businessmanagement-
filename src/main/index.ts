@@ -1,6 +1,7 @@
 import path from 'path';
-import { app, BrowserWindow, session } from 'electron';
+import { app, BrowserWindow, dialog, session } from 'electron';
 import { initDatabase, closeDb } from './db';
+import { startHttpBridge } from './httpBridge';
 import { registerIpcHandlers } from './ipc';
 import { startBackupScheduler, stopBackupScheduler } from './services/backup';
 import { APP_TITLE } from '../shared/constants';
@@ -21,7 +22,7 @@ function createMainWindow(): void {
       preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true,
+      sandbox: false,
     },
   });
 
@@ -34,9 +35,18 @@ function createMainWindow(): void {
     }
   });
 
+  mainWindow.webContents.on('preload-error', (_event, _path, error) => {
+    console.error('Preload failed:', error);
+  });
+
   const devUrl = process.env.VITE_DEV_SERVER_URL || (!app.isPackaged ? 'http://localhost:5173' : '');
   if (devUrl && process.env.ELECTRON_LOAD_DIST !== '1') {
-    void mainWindow.loadURL(devUrl);
+    void mainWindow.loadURL(devUrl).catch((err) => {
+      console.error('Failed to load Vite URL:', err);
+    });
+    if (!app.isPackaged) {
+      mainWindow.webContents.openDevTools({ mode: 'detach' });
+    }
   } else {
     const distHtml = path.join(__dirname, '..', '..', '..', 'dist', 'index.html');
     void mainWindow.loadFile(distHtml);
@@ -53,18 +63,29 @@ app.whenReady().then(() => {
       responseHeaders: {
         ...details.responseHeaders,
         'Content-Security-Policy': [
-          "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'none'",
+          app.isPackaged
+            ? "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'"
+            : "default-src 'self' http://localhost:5173 ws://localhost:5173 ws://127.0.0.1:5173; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' http://localhost:5173; connect-src 'self' http://localhost:5173 ws://localhost:5173 ws://127.0.0.1:5173 http://127.0.0.1:17865",
         ],
       },
     });
   });
 
-  initDatabase();
+  try {
+    initDatabase();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error('Database init failed:', err);
+    dialog.showErrorBox(APP_TITLE, `Database failed to start:\n${message}`);
+    app.quit();
+    return;
+  }
   registerIpcHandlers(() => {
     if (mainWindow) {
       mainWindow.webContents.reload();
     }
   });
+  startHttpBridge();
   startBackupScheduler();
   createMainWindow();
 });

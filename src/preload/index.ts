@@ -60,6 +60,8 @@ const api = {
   contacts: {
     list: (businessId: number, type?: ContactType) =>
       ipcRenderer.invoke('contacts:list', businessId, type),
+    listPage: (businessId: number, query?: Record<string, unknown>) =>
+      ipcRenderer.invoke('contacts:listPage', businessId, query),
     get: (id: number) => ipcRenderer.invoke('contacts:get', id),
     save: (contact: SaveContactInput) => ipcRenderer.invoke('contacts:save', contact),
     folio: (id: number) => ipcRenderer.invoke('contacts:folio', id),
@@ -84,6 +86,8 @@ const api = {
   },
   jobs: {
     list: (businessId: number) => ipcRenderer.invoke('jobs:list', businessId),
+    listPage: (businessId: number, query?: Record<string, unknown>) =>
+      ipcRenderer.invoke('jobs:listPage', businessId, query),
     get: (no: number) => ipcRenderer.invoke('jobs:get', no),
     create: (job: Record<string, unknown>) => ipcRenderer.invoke('jobs:create', job),
     advance: (no: number, payload: Record<string, unknown>) =>
@@ -95,6 +99,8 @@ const api = {
   },
   tasks: {
     list: (businessId: number) => ipcRenderer.invoke('tasks:list', businessId),
+    listPage: (businessId: number, query?: Record<string, unknown>) =>
+      ipcRenderer.invoke('tasks:listPage', businessId, query),
     save: (task: Record<string, unknown>) => ipcRenderer.invoke('tasks:save', task),
     setStatus: (no: number, status: number) => ipcRenderer.invoke('tasks:setStatus', no, status),
     listPresets: (businessId: number) => ipcRenderer.invoke('tasks:listPresets', businessId),
@@ -104,6 +110,8 @@ const api = {
   },
   invoices: {
     list: (businessId: number) => ipcRenderer.invoke('invoices:list', businessId),
+    listPage: (businessId: number, query?: Record<string, unknown>) =>
+      ipcRenderer.invoke('invoices:listPage', businessId, query),
     get: (number: string, businessId?: number) =>
       ipcRenderer.invoke('invoices:get', number, businessId),
     create: (draft: {
@@ -124,11 +132,13 @@ const api = {
     }) => ipcRenderer.invoke('invoices:create', draft),
     markIssued: (number: string, businessId: number) =>
       ipcRenderer.invoke('invoices:markIssued', number, businessId),
-    receivePayment: (number: string, businessId: number) =>
-      ipcRenderer.invoke('invoices:receivePayment', number, businessId),
+    receivePayment: (number: string, businessId: number, paidDate?: string) =>
+      ipcRenderer.invoke('invoices:receivePayment', number, businessId, paidDate),
   },
   bills: {
     list: (businessId: number) => ipcRenderer.invoke('bills:list', businessId),
+    listPage: (businessId: number, query?: Record<string, unknown>) =>
+      ipcRenderer.invoke('bills:listPage', businessId, query),
     get: (no: number) => ipcRenderer.invoke('bills:get', no),
     create: (bill: Record<string, unknown>) => ipcRenderer.invoke('bills:create', bill),
     pay: (nos: number[]) => ipcRenderer.invoke('bills:pay', nos),
@@ -136,6 +146,8 @@ const api = {
   },
   transactions: {
     list: (businessId: number) => ipcRenderer.invoke('transactions:list', businessId),
+    listPage: (businessId: number, query?: Record<string, unknown>) =>
+      ipcRenderer.invoke('transactions:listPage', businessId, query),
     addReceipt: (invoiceNumber: string, businessId: number) =>
       ipcRenderer.invoke('transactions:addReceipt', invoiceNumber, businessId),
     addPayment: (billNo: number) => ipcRenderer.invoke('transactions:addPayment', billNo),
@@ -152,6 +164,8 @@ const api = {
     generatePayslip: (employeeId: number, options: PayslipPreviewOptions) =>
       ipcRenderer.invoke('payroll:generatePayslip', employeeId, options),
     listPayslips: (businessId: number) => ipcRenderer.invoke('payroll:listPayslips', businessId),
+    listPayslipsPage: (businessId: number, query?: Record<string, unknown>) =>
+      ipcRenderer.invoke('payroll:listPayslipsPage', businessId, query),
     closePeriod: (
       businessId: number,
       periodStart: string,
@@ -159,8 +173,13 @@ const api = {
       closed: boolean
     ) => ipcRenderer.invoke('payroll:closePeriod', businessId, periodStart, periodEnd, closed),
   },
+  search: {
+    query: (businessId: number, q: string, limit?: number) =>
+      ipcRenderer.invoke('search:query', businessId, q, limit),
+  },
   reports: {
-    dashboard: (businessId: number) => ipcRenderer.invoke('reports:dashboard', businessId),
+    dashboard: (businessId: number, staffContactId?: number | null) =>
+      ipcRenderer.invoke('reports:dashboard', businessId, staffContactId ?? null),
     run: (reportKey: string, businessId: number, filters?: Record<string, unknown>) =>
       ipcRenderer.invoke('reports:run', reportKey, businessId, filters),
     listSaved: () => ipcRenderer.invoke('reports:listSaved'),
@@ -222,6 +241,7 @@ const api = {
   },
   audit: {
     list: () => ipcRenderer.invoke('audit:list'),
+    listPage: (query?: Record<string, unknown>) => ipcRenderer.invoke('audit:listPage', query),
   },
 };
 

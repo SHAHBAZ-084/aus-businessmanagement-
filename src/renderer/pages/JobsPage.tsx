@@ -1,0 +1,687 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { formatDateAU, formatMoney, getTodayISO } from '../../shared/calc';
+import { JOB_STATUSES, PRIORITIES_JOB } from '../../shared/constants';
+import { Contact, Job, Property } from '../../shared/types';
+import { DataTable } from '../components/DataTable';
+import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components/UI';
+import { useAppStore } from '../store/useAppStore';
+
+export function JobsPage() {
+  const activeBusinessId = useAppStore((s) => s.activeBusinessId);
+  const refreshTick = useAppStore((s) => s.refreshTick);
+  const tabs = useAppStore((s) => s.tabs);
+  const setTab = useAppStore((s) => s.setTab);
+  const settings = useAppStore((s) => s.settings);
+  const showToast = useAppStore((s) => s.showToast);
+  const bumpRefresh = useAppStore((s) => s.bumpRefresh);
+  const businesses = useAppStore((s) => s.businesses);
+
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [filter, setFilter] = useState('');
+  const [newOpen, setNewOpen] = useState(false);
+  const [activeJob, setActiveJob] = useState<Job | null>(null);
+  const [properties, setProperties] = useState<Property[]>([]);
+  const [employees, setEmployees] = useState<Contact[]>([]);
+  const [contractors, setContractors] = useState<Contact[]>([]);
+  const [quote, setQuote] = useState('');
+  const [taxInc, setTaxInc] = useState(true);
+  const [assignId, setAssignId] = useState(0);
+  const [jobDate, setJobDate] = useState(getTodayISO());
+  const [report, setReport] = useState('');
+  const [cost, setCost] = useState('');
+  const [presets, setPresets] = useState<
+    Array<{ id: number; name: string; payload: Record<string, unknown> }>
+  >([]);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [templateName, setTemplateName] = useState('');
+  const [selectedPreset, setSelectedPreset] = useState(0);
+  const [pendingPhotos, setPendingPhotos] = useState<
+    Array<{ fileName: string; fileBytes: Uint8Array }>
+  >([]);
+  const [form, setForm] = useState({
+    property_id: 0,
+    assigned_contact_id: null as number | null,
+    due_date: '',
+    priority: settings?.default_job_priority || 'Medium',
+    summary: '',
+    description: '',
+    reported_by: 'Client',
+    access: 'Client',
+    work_order_notes: '',
+  });
+
+  const tab = tabs.jb || 'Active';
+  const biz = businesses.find((b) => b.id === activeBusinessId);
+
+  useEffect(() => {
+    void (async () => {
+      const [j, p, e, c] = await Promise.all([
+        window.api.jobs.list(activeBusinessId),
+        window.api.properties.list(activeBusinessId),
+        window.api.contacts.list(activeBusinessId, 'Employee'),
+        window.api.contacts.list(activeBusinessId, 'Contractor'),
+      ]);
+      setJobs(j);
+      setProperties(p);
+      setEmployees(e);
+      setContractors(c);
+      setPresets(await window.api.jobs.listPresets(activeBusinessId) as Array<{
+        id: number;
+        name: string;
+        payload: Record<string, unknown>;
+      }>);
+    })();
+  }, [activeBusinessId, refreshTick]);
+
+  const filtered = useMemo(() => {
+    let list = [...jobs];
+    if (tab === 'Active') list = list.filter((j) => j.status < 4);
+    else {
+      const idx = JOB_STATUSES.indexOf(tab as (typeof JOB_STATUSES)[number]);
+      if (idx >= 0) list = list.filter((j) => j.status === idx);
+    }
+    if (filter) {
+      const q = filter.toLowerCase();
+      list = list.filter(
+        (j) => j.summary.toLowerCase().includes(q) || String(j.job_no).includes(q)
+      );
+    }
+    return list.sort((a, b) => b.job_no - a.job_no);
+  }, [jobs, tab, filter]);
+
+  const count = (s: number) => jobs.filter((j) => j.status === s).length;
+
+  const openJob = async (no: number) => {
+    const j = await window.api.jobs.get(no);
+    setActiveJob(j);
+    setQuote(j?.quote_total_cents ? String(j.quote_total_cents / 100) : '');
+    setTaxInc(j?.quote_price_mode !== 'exclusive');
+    setAssignId(j?.assigned_contact_id || 0);
+    setJobDate(j?.due_date || getTodayISO());
+    setReport(j?.completion_report || '');
+    const billTotal = (j as { linked_bills_total_cents?: number })?.linked_bills_total_cents ?? 0;
+    setCost(billTotal ? String(billTotal / 100) : '');
+  };
+
+  const advance = async () => {
+    if (!activeJob) return;
+    const s = activeJob.status;
+    const payload: Record<string, unknown> = {};
+    if (s === 0) {
+      const cents = Math.round(Number(quote || 0) * 100);
+      if (!(cents > 0)) {
+        showToast('Type the quote amount');
+        return;
+      }
+      payload.quote_amount_cents = cents;
+      payload.quote_price_mode = taxInc ? 'inclusive' : 'exclusive';
+    }
+    if (s === 2) {
+      if (!assignId) {
+        showToast('Choose who does the job');
+        return;
+      }
+      payload.assigned_contact_id = assignId;
+      payload.due_date = jobDate;
+    }
+    if (s === 3) {
+      payload.completion_report = report;
+      const cents = Math.round(Number(cost || 0) * 100);
+      if (Number.isFinite(cents) && cents >= 0) {
+        payload.cost_cents = cents;
+      }
+    }
+    const res = await window.api.jobs.advance(activeJob.job_no, payload);
+    if (!res.ok) {
+      showToast(res.error || 'Could not advance');
+      return;
+    }
+    setActiveJob(null);
+    bumpRefresh();
+    showToast(s === 4 ? 'Draft invoice created in Accounts' : 'Step updated');
+  };
+
+  const createJob = async () => {
+    if (!form.summary.trim() || !form.property_id) {
+      showToast('Choose a property and type a summary');
+      return;
+    }
+    const res = await window.api.jobs.create({
+      ...form,
+      template_name: selectedPreset
+        ? presets.find((p) => p.id === selectedPreset)?.name || ''
+        : '',
+      photos: pendingPhotos.length ? pendingPhotos : undefined,
+    });
+    if (!res.ok) {
+      showToast(res.error || 'Could not create');
+      return;
+    }
+    setNewOpen(false);
+    setPendingPhotos([]);
+    setSelectedPreset(0);
+    bumpRefresh();
+    showToast('Job created as Reported');
+  };
+
+  const applyPreset = (presetId: number) => {
+    setSelectedPreset(presetId);
+    if (!presetId) return;
+    const p = presets.find((x) => x.id === presetId);
+    if (!p) return;
+    const pl = p.payload;
+    setForm((f) => ({
+      ...f,
+      property_id: Number(pl.property_id) || f.property_id,
+      assigned_contact_id:
+        pl.assigned_contact_id != null ? Number(pl.assigned_contact_id) : f.assigned_contact_id,
+      due_date: String(pl.due_date || f.due_date),
+      priority: String(pl.priority || f.priority),
+      summary: String(pl.summary || f.summary),
+      description: String(pl.description || f.description),
+      reported_by: String(pl.reported_by || f.reported_by),
+      access: String(pl.access || f.access),
+      work_order_notes: String(pl.work_order_notes || f.work_order_notes),
+    }));
+  };
+
+  const saveAsTemplate = async () => {
+    if (!templateName.trim()) {
+      showToast('Type a template name');
+      return;
+    }
+    const res = await window.api.jobs.savePreset(activeBusinessId, templateName.trim(), { ...form });
+    if (!res.ok) {
+      showToast('Could not save template');
+      return;
+    }
+    setTemplateName('');
+    setPresets(
+      (await window.api.jobs.listPresets(activeBusinessId)) as Array<{
+        id: number;
+        name: string;
+        payload: Record<string, unknown>;
+      }>
+    );
+    showToast('Template saved');
+  };
+
+  const assignees = [...employees, ...contractors];
+
+  return (
+    <>
+      <div className="row">
+        <h1 className="ti" style={{ margin: 0 }}>
+          Jobs
+        </h1>
+        <StatBoxes
+          items={[
+            {
+              value: count(0),
+              label: 'reported',
+              colour: 'o',
+              onClick: () => setTab('jb', 'Reported'),
+            },
+            {
+              value: count(1),
+              label: 'quoted',
+              colour: 'b',
+              onClick: () => setTab('jb', 'Quoted'),
+            },
+            {
+              value: count(2),
+              label: 'approved',
+              colour: 't',
+              onClick: () => setTab('jb', 'Approved'),
+            },
+            {
+              value: count(3),
+              label: 'assigned',
+              colour: 'p',
+              onClick: () => setTab('jb', 'Assigned'),
+            },
+            {
+              value: count(4),
+              label: 'finished',
+              colour: 'g',
+              onClick: () => setTab('jb', 'Finished'),
+            },
+          ]}
+        />
+      </div>
+      <div className="row">
+        <button type="button" className="b pl" onClick={() => setNewOpen(true)}>
+          + New Job
+        </button>
+        <button type="button" className="b ol" onClick={() => setTemplatesOpen(true)}>
+          Templates
+        </button>
+      </div>
+      <Tabs
+        items={['Active', 'Reported', 'Quoted', 'Approved', 'Assigned', 'Finished', 'Closed']}
+        active={tab}
+        onChange={(v) => setTab('jb', v)}
+      />
+      <div className="row">
+        <span className="sp" />
+        <input
+          className="in"
+          style={{ width: 200 }}
+          placeholder="Filter..."
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+      </div>
+      {filtered.length ? (
+        <DataTable
+          headers={[
+            'Job #',
+            'Summary',
+            'Property',
+            'Client',
+            'Assigned',
+            'Due',
+            'Priority',
+            'Status',
+            '>Quote',
+          ]}
+          rows={filtered.map((j) => ({
+            key: j.job_no,
+            onClick: () => void openJob(j.job_no),
+            cells: [
+              j.job_no,
+              j.summary,
+              j.property_address?.split(',')[0] || '–',
+              j.client_name || '–',
+              j.assigned_name || <span className="mu">Unassigned</span>,
+              formatDateAU(j.due_date),
+              <Pill key="p" label={j.priority} />,
+              <Pill key="s" label={JOB_STATUSES[j.status]} />,
+              j.quote_total_cents ? formatMoney(j.quote_total_cents) : '–',
+            ],
+          }))}
+        />
+      ) : (
+        <div className="em">
+          No {tab} jobs
+          <br />
+          <small>Select a different filter or reset your filters to see your {tab} jobs</small>
+        </div>
+      )}
+
+      {newOpen ? (
+        <Modal
+          title="New Job"
+          onClose={() => setNewOpen(false)}
+          width={860}
+          footer={
+            <>
+              <button type="button" className="b ol" onClick={() => setNewOpen(false)}>
+                Don’t Save
+              </button>
+              <button type="button" className="b bl" onClick={() => void createJob()}>
+                Save
+              </button>
+            </>
+          }
+        >
+          <FieldRow label="Template">
+            <select
+              className="in"
+              value={selectedPreset || ''}
+              onChange={(e) => applyPreset(Number(e.target.value))}
+            >
+              <option value="">None</option>
+              {presets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </FieldRow>
+          <div className="cl" style={{ gridTemplateColumns: '1fr 1fr' }}>
+            <div>
+              <FieldRow label="Property *">
+                <select
+                  className="in"
+                  value={form.property_id || ''}
+                  onChange={(e) =>
+                    setForm({ ...form, property_id: Number(e.target.value) })
+                  }
+                >
+                  <option value="">Select or search...</option>
+                  {properties.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.address}
+                    </option>
+                  ))}
+                </select>
+              </FieldRow>
+              <FieldRow label="Assign to">
+                <select
+                  className="in"
+                  value={form.assigned_contact_id || ''}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      assigned_contact_id: e.target.value ? Number(e.target.value) : null,
+                    })
+                  }
+                >
+                  <option value="">Unassigned</option>
+                  {assignees.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </FieldRow>
+              <FieldRow label="Due by">
+                <input
+                  className="in"
+                  type="date"
+                  value={form.due_date}
+                  onChange={(e) => setForm({ ...form, due_date: e.target.value })}
+                />
+              </FieldRow>
+              <b>Priority *</b>
+              <Segmented
+                options={[...PRIORITIES_JOB]}
+                value={form.priority}
+                onChange={(v) => setForm({ ...form, priority: v })}
+              />
+              <FieldRow label="Summary *">
+                <input
+                  className="in"
+                  value={form.summary}
+                  onChange={(e) => setForm({ ...form, summary: e.target.value })}
+                />
+              </FieldRow>
+              <textarea
+                className="in"
+                placeholder="Description"
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+              />
+            </div>
+            <div>
+              <FieldRow label="Reported by *">
+                <select
+                  className="in"
+                  value={form.reported_by}
+                  onChange={(e) => setForm({ ...form, reported_by: e.target.value })}
+                >
+                  <option>Client</option>
+                  <option>Owner</option>
+                  <option>Staff</option>
+                </select>
+              </FieldRow>
+              <FieldRow label="Access *">
+                <select
+                  className="in"
+                  value={form.access}
+                  onChange={(e) => setForm({ ...form, access: e.target.value })}
+                >
+                  <option>Client</option>
+                  <option>Key held</option>
+                  <option>Tenant</option>
+                </select>
+              </FieldRow>
+              <b>Work order notes</b>
+              <textarea
+                className="in"
+                placeholder="Contractor instructions"
+                value={form.work_order_notes}
+                onChange={(e) => setForm({ ...form, work_order_notes: e.target.value })}
+              />
+            </div>
+          </div>
+          <FieldRow label="Photos">
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              onChange={async (e) => {
+                const files = e.target.files;
+                if (!files?.length) return;
+                const next: Array<{ fileName: string; fileBytes: Uint8Array }> = [];
+                for (const f of Array.from(files)) {
+                  next.push({
+                    fileName: f.name,
+                    fileBytes: new Uint8Array(await f.arrayBuffer()),
+                  });
+                }
+                setPendingPhotos((prev) => [...prev, ...next]);
+                e.target.value = '';
+              }}
+            />
+            {pendingPhotos.length ? (
+              <p className="mu">{pendingPhotos.length} photo(s) attached</p>
+            ) : null}
+          </FieldRow>
+          <div className="row">
+            <input
+              className="in"
+              style={{ flex: 1 }}
+              placeholder="Save current as template…"
+              value={templateName}
+              onChange={(e) => setTemplateName(e.target.value)}
+            />
+            <button type="button" className="b ol" onClick={() => void saveAsTemplate()}>
+              Save template
+            </button>
+          </div>
+        </Modal>
+      ) : null}
+
+      {templatesOpen ? (
+        <Modal
+          title="Job templates"
+          onClose={() => setTemplatesOpen(false)}
+          width={480}
+          footer={
+            <button type="button" className="b ol" onClick={() => setTemplatesOpen(false)}>
+              Close
+            </button>
+          }
+        >
+          {presets.length ? (
+            presets.map((p) => (
+              <div className="row" key={p.id} style={{ marginBottom: 8 }}>
+                <b>{p.name}</b>
+                <span className="sp" />
+                <button
+                  type="button"
+                  className="b ol"
+                  onClick={async () => {
+                    await window.api.jobs.deletePreset(p.id);
+                    setPresets(
+                      (await window.api.jobs.listPresets(activeBusinessId)) as Array<{
+                        id: number;
+                        name: string;
+                        payload: Record<string, unknown>;
+                      }>
+                    );
+                    showToast('Template deleted');
+                  }}
+                >
+                  Delete
+                </button>
+              </div>
+            ))
+          ) : (
+            <p className="mu">No saved templates yet. Use Save template in New Job.</p>
+          )}
+        </Modal>
+      ) : null}
+
+      {activeJob ? (
+        <Modal
+          title={`Job #${activeJob.job_no} – ${activeJob.summary}`}
+          onClose={() => setActiveJob(null)}
+          width={640}
+          footer={
+            <button type="button" className="b ol" onClick={() => setActiveJob(null)}>
+              Close
+            </button>
+          }
+        >
+          <p>
+            {JOB_STATUSES.map((x, i) => (
+              <span
+                key={x}
+                className={`b ${i <= activeJob.status ? 'bl' : 'ol'}`}
+                style={{ cursor: 'default', marginRight: 4 }}
+              >
+                {x}
+              </span>
+            ))}
+          </p>
+          <table className="kv">
+            <tbody>
+              <tr>
+                <td>Property</td>
+                <td>{activeJob.property_address}</td>
+              </tr>
+              <tr>
+                <td>Client</td>
+                <td>{activeJob.client_name}</td>
+              </tr>
+              <tr>
+                <td>Priority</td>
+                <td>{activeJob.priority}</td>
+              </tr>
+              <tr>
+                <td>Branch</td>
+                <td>{biz?.name}</td>
+              </tr>
+              <tr>
+                <td>Quote</td>
+                <td>
+                  {activeJob.quote_total_cents
+                    ? formatMoney(activeJob.quote_total_cents)
+                    : '–'}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          {(activeJob as Job & { photos?: string[] }).photos?.length ? (
+            <>
+              <h2 className="sc">Photos</h2>
+              <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                {(activeJob as Job & { photos: string[] }).photos.map((p) => (
+                  <span key={p} className="mu" style={{ fontSize: 12 }}>
+                    {p.split(/[/\\]/).pop()}
+                  </span>
+                ))}
+              </div>
+            </>
+          ) : null}
+          <h2 className="sc">Next step</h2>
+          {activeJob.status === 0 ? (
+            <>
+              <FieldRow label="Quote amount">
+                <input
+                  className="in"
+                  type="number"
+                  value={quote}
+                  onChange={(e) => setQuote(e.target.value)}
+                />
+              </FieldRow>
+              <p>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={taxInc}
+                    onChange={(e) => setTaxInc(e.target.checked)}
+                  />{' '}
+                  Tax inc
+                </label>
+              </p>
+              <button type="button" className="b bl" onClick={() => void advance()}>
+                Send quote
+              </button>
+            </>
+          ) : null}
+          {activeJob.status === 1 ? (
+            <>
+              <p className="mu">
+                Waiting for the client to answer the quote of{' '}
+                {formatMoney(activeJob.quote_total_cents)}.
+              </p>
+              <button type="button" className="b bl" onClick={() => void advance()}>
+                Mark approved
+              </button>
+            </>
+          ) : null}
+          {activeJob.status === 2 ? (
+            <>
+              <FieldRow label="Assign to">
+                <select
+                  className="in"
+                  value={assignId || ''}
+                  onChange={(e) => setAssignId(Number(e.target.value))}
+                >
+                  <option value="">Choose who does the job</option>
+                  {assignees.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </FieldRow>
+              <FieldRow label="Job date">
+                <input
+                  className="in"
+                  type="date"
+                  value={jobDate}
+                  onChange={(e) => setJobDate(e.target.value)}
+                />
+              </FieldRow>
+              <button type="button" className="b bl" onClick={() => void advance()}>
+                Assign
+              </button>
+              <p className="mu">Assigning creates a task and puts the job on the calendar.</p>
+            </>
+          ) : null}
+          {activeJob.status === 3 ? (
+            <>
+              <p>
+                Assigned to <b>{activeJob.assigned_name}</b>, due{' '}
+                {formatDateAU(activeJob.due_date)}.
+              </p>
+              <textarea
+                className="in"
+                placeholder="Completion report (what was done)"
+                value={report}
+                onChange={(e) => setReport(e.target.value)}
+              />
+              <FieldRow label="Job cost ($)">
+                <input
+                  className="in"
+                  type="number"
+                  value={cost}
+                  onChange={(e) => setCost(e.target.value)}
+                />
+              </FieldRow>
+              <p className="mu">Defaults to the total of bills linked to this job.</p>
+              <br />
+              <button type="button" className="b bl" onClick={() => void advance()}>
+                Mark finished
+              </button>
+            </>
+          ) : null}
+          {activeJob.status === 4 ? (
+            <>
+              <p>Finished. Ready to invoice {formatMoney(activeJob.quote_total_cents)}.</p>
+              <button type="button" className="b bl" onClick={() => void advance()}>
+                Close and create invoice
+              </button>
+            </>
+          ) : null}
+          {activeJob.status >= 5 ? <p className="mu">This job is closed.</p> : null}
+        </Modal>
+      ) : null}
+    </>
+  );
+}

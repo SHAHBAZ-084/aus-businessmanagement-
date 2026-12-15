@@ -11,6 +11,14 @@ import {
   Property,
 } from '../../shared/types';
 import { diffDaysISO, getTodayISO } from '../../shared/calc';
+import {
+  clampLimit,
+  decodeCursor,
+  encodeCursor,
+  MAX_PAGE_SIZE,
+  PageQuery,
+  PageResult,
+} from '../../shared/paging';
 import { addAudit } from './audit';
 import { getAllSettings } from './settings';
 import { listItemsByKey } from './lists';
@@ -28,28 +36,23 @@ export interface FolioRow {
 
 function getNextFolioCode(type: ContactType, db: Database.Database): string {
   const prefix = type === 'Client' ? 'CLI' : type === 'Contractor' ? 'CON' : 'EMP';
-  const rows = db
-    .prepare('SELECT folio_code FROM contacts WHERE folio_code LIKE ?')
-    .all(`${prefix}%`) as Array<{ folio_code: string }>;
-  let maxN = 0;
-  for (const r of rows) {
-    const n = parseInt(r.folio_code.slice(3), 10);
-    if (Number.isFinite(n) && n > maxN) maxN = n;
-  }
+  const row = db
+    .prepare(
+      `SELECT MAX(CAST(SUBSTR(folio_code, 4) AS INTEGER)) AS m
+       FROM contacts WHERE folio_code LIKE ?`
+    )
+    .get(`${prefix}%`) as { m: number | null };
+  const maxN = Number(row?.m || 0);
   return `${prefix}${String(maxN + 1).padStart(4, '0')}`;
 }
 
 export function getNextEmployeeNo(db: Database.Database = getDb()): string {
   const settings = getAllSettings(db);
   const start = Number(settings.employee_id_start || 14849201);
-  const rows = db.prepare('SELECT employee_no FROM employee_profiles').all() as Array<{
-    employee_no: string;
-  }>;
-  let maxNo = start - 1;
-  for (const r of rows) {
-    const n = parseInt(r.employee_no, 10);
-    if (Number.isFinite(n) && n > maxNo) maxNo = n;
-  }
+  const row = db
+    .prepare(`SELECT MAX(CAST(employee_no AS INTEGER)) AS m FROM employee_profiles`)
+    .get() as { m: number | null };
+  const maxNo = Math.max(start - 1, Number(row?.m || 0));
   return String(maxNo + 1);
 }
 
@@ -126,21 +129,258 @@ export function listContacts(
   includeArchived = false,
   db: Database.Database = getDb()
 ): Contact[] {
+  // Backward-compatible: first page with a safe cap (use listContactsPage for cursors).
+  return listContactsPage(businessId, {
+    type,
+    includeArchived,
+    limit: MAX_PAGE_SIZE,
+  }, db).rows;
+}
+
+export function listContactsPage(
+  businessId: number,
+  query: PageQuery & { type?: ContactType; includeArchived?: boolean } = {},
+  db: Database.Database = getDb()
+): PageResult<Contact> {
   const settings = getAllSettings(db);
   const today = getTodayISO();
   const alertDays = Number(settings.doc_expiry_alert_days || 90);
+  const limit = clampLimit(query.limit);
+  const cursor = decodeCursor(query.cursor);
+  const type = query.type;
+  const includeArchived = Boolean(query.includeArchived);
 
-  let sql = 'SELECT * FROM contacts WHERE business_id = ?';
+  let sql = `SELECT c.id, c.folio_code, c.business_id, c.type, c.name, c.first_name, c.last_name,
+                    c.salutation, c.company, c.mobile, c.work_phone, c.home_phone, c.email,
+                    c.additional_email, c.abn, c.billing_address, c.payment_terms_days,
+                    c.price_mode_default, c.gst_registered, c.website, c.trade_item_id,
+                    c.bill_account, c.bill_priority, c.label_item_ids, c.notes, c.payee,
+                    c.pay_bsb, c.pay_account, c.archived, li.name AS trade_name
+             FROM contacts c
+             LEFT JOIN list_items li ON li.id = c.trade_item_id
+             WHERE c.business_id = ?`;
   const params: unknown[] = [businessId];
-  if (!includeArchived) sql += ' AND archived = 0';
+  if (!includeArchived) sql += ' AND c.archived = 0';
   if (type) {
-    sql += ' AND type = ?';
+    sql += ' AND c.type = ?';
     params.push(type);
   }
-  sql += ' ORDER BY id ASC';
+  if (cursor && cursor[0] != null) {
+    sql += ' AND c.id > ?';
+    params.push(Number(cursor[0]));
+  }
+  sql += ' ORDER BY c.id ASC LIMIT ?';
+  params.push(limit + 1);
 
   const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
-  return rows.map((r) => hydrateContactSummary(r, alertDays, today, db));
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  const hydrated = hydrateContactSummariesBatch(page, alertDays, today, db);
+  return {
+    rows: hydrated,
+    nextCursor: hasMore && page.length
+      ? encodeCursor([Number(page[page.length - 1].id)])
+      : null,
+  };
+}
+
+function hydrateContactSummariesBatch(
+  rows: Array<Record<string, unknown>>,
+  alertDays: number,
+  today: string,
+  db: Database.Database
+): Contact[] {
+  if (!rows.length) return [];
+  const ids = rows.map((r) => Number(r.id));
+  const placeholders = ids.map(() => '?').join(',');
+
+  // Balances in two aggregate queries (clients + contractors)
+  const clientBal = new Map<number, number>();
+  const contractorBal = new Map<number, number>();
+  (
+    db
+      .prepare(
+        `SELECT client_id AS id, COALESCE(SUM(total_cents),0) AS s
+         FROM invoices
+         WHERE client_id IN (${placeholders}) AND is_draft = 0 AND paid_date IS NULL
+         GROUP BY client_id`
+      )
+      .all(...ids) as Array<{ id: number; s: number }>
+  ).forEach((r) => clientBal.set(r.id, r.s));
+  (
+    db
+      .prepare(
+        `SELECT supplier_id AS id, COALESCE(SUM(total_cents),0) AS s
+         FROM bills
+         WHERE supplier_id IN (${placeholders}) AND paid_date IS NULL
+         GROUP BY supplier_id`
+      )
+      .all(...ids) as Array<{ id: number; s: number }>
+  ).forEach((r) => contractorBal.set(r.id, r.s));
+
+  // Document expiry (one query for the page)
+  const docsByContact = new Map<
+    number,
+    Array<{ expires: string; doc_type_name: string; meta_json: string }>
+  >();
+  (
+    db
+      .prepare(
+        `SELECT d.contact_id, d.expires, li.name AS doc_type_name, li.meta_json
+         FROM contact_documents d
+         JOIN list_items li ON li.id = d.doc_type_item_id
+         WHERE d.contact_id IN (${placeholders}) AND d.expires != ''`
+      )
+      .all(...ids) as Array<{
+      contact_id: number;
+      expires: string;
+      doc_type_name: string;
+      meta_json: string;
+    }>
+  ).forEach((d) => {
+    const list = docsByContact.get(d.contact_id) || [];
+    list.push(d);
+    docsByContact.set(d.contact_id, list);
+  });
+
+  // Employee profiles for the page
+  const empById = new Map<number, EmployeeProfile>();
+  (
+    db
+      .prepare(
+        `SELECT ep.*,
+                rl.name AS role_name,
+                pt.name AS pay_type_name,
+                pt.meta_json AS pay_type_meta,
+                ts.name AS tax_scale_name
+         FROM employee_profiles ep
+         LEFT JOIN list_items rl ON rl.id = ep.role_item_id
+         LEFT JOIN list_items pt ON pt.id = ep.pay_type_item_id
+         LEFT JOIN tax_scales ts ON ts.id = ep.tax_scale_id
+         WHERE ep.contact_id IN (${placeholders})`
+      )
+      .all(...ids) as Array<Record<string, unknown>>
+  ).forEach((ep) => {
+    let basis: 'Hourly' | 'Salary' = 'Hourly';
+    let loading = 0;
+    let leaveEntitled = true;
+    try {
+      const m = JSON.parse(String(ep.pay_type_meta || '{}'));
+      if (m.basis === 'Salary') basis = 'Salary';
+      loading = Number(m.loading || 0);
+      leaveEntitled = m.leave_entitled !== false;
+    } catch {
+      // ignore
+    }
+    empById.set(Number(ep.contact_id), {
+      contact_id: Number(ep.contact_id),
+      employee_no: String(ep.employee_no),
+      role_item_id: ep.role_item_id != null ? Number(ep.role_item_id) : null,
+      role_name: String(ep.role_name || ''),
+      pay_type_item_id: ep.pay_type_item_id != null ? Number(ep.pay_type_item_id) : null,
+      pay_type_name: String(ep.pay_type_name || ''),
+      pay_type_basis: basis,
+      pay_type_loading: loading,
+      pay_type_leave_entitled: leaveEntitled,
+      rate_cents: Number(ep.rate_cents || 0),
+      default_hours: Number(ep.default_hours || 0),
+      start_date: String(ep.start_date || ''),
+      address1: String(ep.address1 || ''),
+      address2: String(ep.address2 || ''),
+      tax_free_threshold: Number(ep.tax_free_threshold ?? 1),
+      tax_scale_id: ep.tax_scale_id != null ? Number(ep.tax_scale_id) : null,
+      tax_scale_name: String(ep.tax_scale_name || ''),
+      extra_withholding_cents: Number(ep.extra_withholding_cents || 0),
+      super_fund: String(ep.super_fund || ''),
+      super_member_no: String(ep.super_member_no || ''),
+      opening_date: String(ep.opening_date || ''),
+      opening_ytd_gross_cents: Number(ep.opening_ytd_gross_cents || 0),
+      opening_ytd_tax_cents: Number(ep.opening_ytd_tax_cents || 0),
+      opening_ytd_super_cents: Number(ep.opening_ytd_super_cents || 0),
+    });
+  });
+
+  return rows.map((r) => {
+    const id = Number(r.id);
+    const type = r.type as ContactType;
+    let labels: number[] = [];
+    try {
+      labels = JSON.parse(String(r.label_item_ids || '[]'));
+    } catch {
+      labels = [];
+    }
+
+    let docs_expiring = false;
+    let expiring_text = '';
+    let expired_count = 0;
+    for (const doc of docsByContact.get(id) || []) {
+      let windowDays = alertDays;
+      try {
+        const meta = JSON.parse(doc.meta_json || '{}');
+        if (meta.alert_days !== null && meta.alert_days !== undefined && meta.alert_days !== '') {
+          windowDays = Number(meta.alert_days);
+        }
+      } catch {
+        // ignore
+      }
+      const dl = diffDaysISO(doc.expires, today);
+      if (dl < 0) expired_count++;
+      if (dl <= windowDays) {
+        docs_expiring = true;
+        if (!expiring_text) {
+          expiring_text =
+            dl < 0
+              ? `${doc.doc_type_name} expired`
+              : `${doc.doc_type_name} expires in ${dl} days`;
+        }
+      }
+    }
+
+    const balance_cents =
+      type === 'Client'
+        ? clientBal.get(id) || 0
+        : type === 'Contractor'
+          ? contractorBal.get(id) || 0
+          : 0;
+
+    return {
+      id,
+      folio_code: String(r.folio_code),
+      business_id: Number(r.business_id),
+      type,
+      name: String(r.name),
+      first_name: String(r.first_name || ''),
+      last_name: String(r.last_name || ''),
+      salutation: String(r.salutation || ''),
+      company: String(r.company || ''),
+      mobile: String(r.mobile || ''),
+      work_phone: String(r.work_phone || ''),
+      home_phone: String(r.home_phone || ''),
+      email: String(r.email || ''),
+      additional_email: String(r.additional_email || ''),
+      abn: String(r.abn || ''),
+      billing_address: String(r.billing_address || ''),
+      payment_terms_days: r.payment_terms_days != null ? Number(r.payment_terms_days) : null,
+      price_mode_default: (r.price_mode_default as 'inclusive' | 'exclusive' | null) || null,
+      gst_registered: Number(r.gst_registered ?? 1),
+      website: String(r.website || ''),
+      trade_item_id: r.trade_item_id != null ? Number(r.trade_item_id) : null,
+      trade_name: String(r.trade_name || ''),
+      bill_account: String(r.bill_account || ''),
+      bill_priority: String(r.bill_priority || 'Normal'),
+      label_item_ids: labels,
+      notes: String(r.notes || ''),
+      payee: String(r.payee || ''),
+      pay_bsb: String(r.pay_bsb || ''),
+      pay_account: String(r.pay_account || ''),
+      archived: Number(r.archived || 0),
+      balance_cents,
+      docs_expiring,
+      expiring_text,
+      expired_count,
+      employee: empById.get(id) || null,
+    };
+  });
 }
 
 function hydrateContactSummary(

@@ -1,0 +1,339 @@
+import type {
+  BackupRow,
+  BackupStatus,
+  Bill,
+  Business,
+  Contact,
+  ContactType,
+  Invoice,
+  Job,
+  LeaveEntry,
+  ListItem,
+  Payslip,
+  PriceMode,
+  Property,
+  SettingsMap,
+  Task,
+  TaxCode,
+  TaxScale,
+  Transaction,
+  NotificationItem,
+  Fee,
+  ChartAccount,
+  TemplateRecord,
+  AuditEntry,
+} from '../shared/types';
+
+type OkResult<T = unknown> = { ok: boolean; error?: string } & T;
+
+interface WindowApi {
+  auth: {
+    login: (username: string, password: string) => Promise<{ ok: boolean; username?: string }>;
+    changeCredentials: (
+      current: string,
+      newUser: string,
+      newPass: string
+    ) => Promise<OkResult>;
+    lock: () => Promise<{ ok: boolean }>;
+    getUsername: () => Promise<string>;
+  };
+  settings: {
+    getAll: () => Promise<SettingsMap>;
+    save: (partial: Partial<SettingsMap>) => Promise<SettingsMap>;
+  };
+  businesses: {
+    list: () => Promise<Business[]>;
+    save: (business: Partial<Business>) => Promise<OkResult<{ business?: Business }>>;
+    delete: (id: number) => Promise<OkResult>;
+    setLogo: (id: number, fileBytes: Uint8Array, fileName: string) => Promise<OkResult>;
+    removeLogo: (id: number) => Promise<OkResult>;
+  };
+  lists: {
+    list: (listKey?: string, includeInactive?: boolean) => Promise<ListItem[]>;
+    save: (item: {
+      id?: number;
+      list_key: string;
+      name: string;
+      active?: number;
+      meta?: Record<string, unknown>;
+    }) => Promise<OkResult<{ item?: ListItem }>>;
+    toggleActive: (id: number, active: boolean) => Promise<OkResult>;
+    delete: (id: number) => Promise<OkResult>;
+  };
+  tax: {
+    listCodes: () => Promise<TaxCode[]>;
+    saveCode: (code: Record<string, unknown>) => Promise<OkResult>;
+    listScales: () => Promise<TaxScale[]>;
+    saveScale: (scale: Record<string, unknown>) => Promise<OkResult>;
+    deleteScale: (id: number) => Promise<OkResult>;
+  };
+  holidays: {
+    list: () => Promise<Array<{ date: string; name: string }>>;
+    add: (date: string, name: string) => Promise<OkResult>;
+    remove: (date: string) => Promise<OkResult>;
+  };
+  contacts: {
+    list: (businessId: number, type?: ContactType) => Promise<Contact[]>;
+    get: (id: number) => Promise<Contact | null>;
+    save: (contact: Record<string, unknown>) => Promise<OkResult<{ contact?: Contact }>>;
+    folio: (id: number) => Promise<{
+      contact: Contact;
+      rows: Array<{
+        audit_no: string;
+        date: string;
+        ref: string;
+        type: string;
+        property: string;
+        summary: string;
+        debit_cents: number;
+        credit_cents: number;
+      }>;
+      summary: {
+        opening_cents: number;
+        money_in_cents: number;
+        money_out_cents: number;
+        payments_pending_cents: number;
+        uncleared_cents: number;
+        balance_cents: number;
+      };
+    } | null>;
+    archive: (id: number, archived?: boolean) => Promise<OkResult>;
+    leaveBalances: (
+      id: number
+    ) => Promise<Array<{ leave_type_name: string; hours: number }>>;
+    addAttachment: (
+      id: number,
+      fileName: string,
+      fileBytes: Uint8Array
+    ) => Promise<{ id: number; file_name: string; file_path: string }>;
+    listAttachments: (id: number) => Promise<Array<{ id: number; file_name: string }>>;
+    nextEmployeeNo: () => Promise<string>;
+  };
+  properties: {
+    list: (businessId: number) => Promise<Property[]>;
+    save: (prop: Record<string, unknown>) => Promise<OkResult>;
+  };
+  leave: {
+    list: (businessId: number) => Promise<LeaveEntry[]>;
+    preview: (
+      firstDay: string,
+      lastDay: string
+    ) => Promise<{ working_days: number; hours: number }>;
+    record: (entry: Record<string, unknown>) => Promise<OkResult<{ entry?: LeaveEntry }>>;
+    cancel: (id: number) => Promise<OkResult>;
+  };
+  jobs: {
+    list: (businessId: number) => Promise<Job[]>;
+    get: (no: number) => Promise<Job | null>;
+    create: (job: Record<string, unknown>) => Promise<OkResult<{ job?: Job }>>;
+    advance: (no: number, payload: Record<string, unknown>) => Promise<OkResult>;
+    listPresets: (businessId: number) => Promise<unknown[]>;
+    savePreset: (
+      businessId: number,
+      name: string,
+      payload: Record<string, unknown>
+    ) => Promise<OkResult>;
+    deletePreset: (id: number) => Promise<OkResult>;
+  };
+  tasks: {
+    list: (businessId: number) => Promise<Task[]>;
+    save: (task: Record<string, unknown>) => Promise<OkResult<{ task?: Task }>>;
+    setStatus: (no: number, status: number) => Promise<OkResult>;
+    listPresets: (businessId: number) => Promise<unknown[]>;
+    savePreset: (
+      businessId: number,
+      name: string,
+      payload: Record<string, unknown>
+    ) => Promise<OkResult>;
+    deletePreset: (id: number) => Promise<OkResult>;
+  };
+  invoices: {
+    list: (businessId: number) => Promise<Invoice[]>;
+    get: (number: string, businessId?: number) => Promise<Invoice | null>;
+    create: (draft: {
+      business_id: number;
+      client_id: number;
+      property_id?: number | null;
+      reference?: string;
+      issue_date?: string;
+      price_mode?: PriceMode;
+      is_draft?: boolean;
+      job_no?: number | null;
+      lines: Array<{
+        description: string;
+        quantity: number;
+        unit_price_cents: number;
+        tax_code_id?: number | null;
+      }>;
+    }) => Promise<OkResult<{ invoice?: Invoice }>>;
+    markIssued: (number: string, businessId: number) => Promise<OkResult>;
+    receivePayment: (
+      number: string,
+      businessId: number,
+      paidDate?: string
+    ) => Promise<OkResult>;
+  };
+  bills: {
+    list: (businessId: number) => Promise<Bill[]>;
+    get: (no: number) => Promise<Bill | null>;
+    create: (bill: Record<string, unknown>) => Promise<OkResult<{ bill?: Bill }>>;
+    pay: (nos: number[]) => Promise<OkResult>;
+    delete: (no: number) => Promise<OkResult>;
+  };
+  transactions: {
+    list: (businessId: number) => Promise<Transaction[]>;
+    addReceipt: (invoiceNumber: string, businessId: number) => Promise<OkResult>;
+    addPayment: (billNo: number) => Promise<OkResult>;
+    reverse: (auditNo: number) => Promise<OkResult>;
+    parseBankCsv: (businessId: number, csvText: string) => Promise<unknown>;
+  };
+  payroll: {
+    defaultPeriod: (businessId: number) => Promise<{
+      period_start: string;
+      period_end: string;
+      date_paid: string;
+      closed: boolean;
+    }>;
+    calculateRun: (businessId: number) => Promise<{
+      period: {
+        period_start: string;
+        period_end: string;
+        date_paid: string;
+        closed: boolean;
+      };
+      rows: Array<{
+        employee_id: number;
+        employee_name: string;
+        hours_label: string;
+        gross_cents: number;
+        tax_cents: number;
+        tax_method: string;
+        super_cents: number;
+        net_cents: number;
+        payslip: Payslip;
+      }>;
+      totals: {
+        gross_cents: number;
+        tax_cents: number;
+        super_cents: number;
+        net_cents: number;
+        any_fallback: boolean;
+        fallback_count: number;
+      };
+    }>;
+    previewPayslip: (
+      employeeId: number,
+      options: Record<string, unknown>
+    ) => Promise<Payslip>;
+    generatePayslip: (
+      employeeId: number,
+      options: Record<string, unknown>
+    ) => Promise<OkResult<{ payslip?: Payslip }>>;
+    listPayslips: (businessId: number) => Promise<Payslip[]>;
+    closePeriod: (
+      businessId: number,
+      periodStart: string,
+      periodEnd: string,
+      closed: boolean
+    ) => Promise<OkResult>;
+  };
+  search: {
+    query: (
+      businessId: number,
+      q: string,
+      limit?: number
+    ) => Promise<{
+      rows: Array<{
+        entity_type: 'contact' | 'job' | 'invoice' | 'bill';
+        entity_id: number;
+        business_id: number;
+        label: string;
+      }>;
+      nextCursor: string | null;
+    }>;
+  };
+  reports: {
+    dashboard: (businessId: number, staffContactId?: number | null) => Promise<any>;
+    run: (
+      reportKey: string,
+      businessId: number,
+      filters?: Record<string, unknown>
+    ) => Promise<{
+      key: string;
+      title: string;
+      columns: string[];
+      rows: Array<{ cells: Array<string | number> }>;
+    }>;
+    listSaved: () => Promise<unknown[]>;
+    saveCustom: (name: string, def: Record<string, unknown>) => Promise<OkResult>;
+    runCustom: (
+      def: Record<string, unknown>,
+      businessId: number
+    ) => Promise<{
+      title: string;
+      columns: string[];
+      rows: Array<{ cells: Array<string | number> }>;
+    }>;
+  };
+  notifications: {
+    list: (
+      businessId: number
+    ) => Promise<
+      NotificationItem[] | { items: NotificationItem[]; otherBusinessesCount: number }
+    >;
+    dismiss: (key: string, businessId: number) => Promise<OkResult>;
+    dismissAll: (businessId: number) => Promise<OkResult>;
+  };
+  backup: {
+    status: () => Promise<BackupStatus>;
+    runNow: () => Promise<OkResult>;
+    saveSettings: (s: Record<string, unknown>) => Promise<OkResult>;
+    history: () => Promise<BackupRow[]>;
+    restore: (filePath: string) => Promise<OkResult>;
+    pickFolder: () => Promise<string | null>;
+    pickZip: () => Promise<string | null>;
+    openDriveLink: (url: string) => Promise<OkResult>;
+  };
+  documents: {
+    render: (
+      kind: 'invoice' | 'bill' | 'payslip' | 'contact',
+      id: string | number,
+      businessId: number,
+      templateId?: number
+    ) => Promise<string>;
+    renderPayslipObj: (payslip: Payslip, templateName?: string) => Promise<string>;
+    print: (html: string) => Promise<OkResult>;
+    savePdf: (html: string, suggestedName: string) => Promise<OkResult>;
+  };
+  templates: {
+    list: (businessId: number) => Promise<TemplateRecord[]>;
+    upload: (
+      businessId: number,
+      kind: 'invoice' | 'bill' | 'payslip',
+      fileName: string,
+      fileBytes: Uint8Array,
+      customName?: string
+    ) => Promise<OkResult>;
+    remove: (id: number) => Promise<OkResult>;
+    setNextInvoiceNo: (businessId: number, nextNo: number) => Promise<OkResult>;
+  };
+  portfolio: {
+    listFees: (businessId: number) => Promise<Fee[]>;
+    saveFee: (fee: Record<string, unknown>) => Promise<OkResult>;
+    applyAllFees: (businessId: number) => Promise<OkResult>;
+    listAccounts: (businessId: number) => Promise<ChartAccount[]>;
+    saveAccount: (acc: Record<string, unknown>) => Promise<OkResult>;
+    removeAccounts: (ids: number[], businessId: number) => Promise<OkResult>;
+  };
+  audit: {
+    list: () => Promise<AuditEntry[]>;
+  };
+}
+
+declare global {
+  interface Window {
+    api: WindowApi;
+  }
+}
+
+export {};

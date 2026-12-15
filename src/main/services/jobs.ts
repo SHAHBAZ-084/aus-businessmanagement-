@@ -5,26 +5,62 @@ import { getDb, getSubFilesDir } from '../db';
 import { Job, PriceMode, Task } from '../../shared/types';
 import { JOB_STATUSES } from '../../shared/constants';
 import { addDaysISO, calcDocumentLine, getTodayISO } from '../../shared/calc';
+import {
+  clampLimit,
+  decodeCursor,
+  encodeCursor,
+  MAX_PAGE_SIZE,
+  PageQuery,
+  PageResult,
+} from '../../shared/paging';
 import { addAudit } from './audit';
 import { getAllSettings, nextCounter } from './settings';
 import { getEffectiveTaxRate } from './tax';
 
+const JOB_LIST_COLS = `j.job_no, j.business_id, j.summary, j.property_id, j.client_id,
+  j.assigned_contact_id, j.created_date, j.due_date, j.status, j.priority,
+  j.notes, j.quoted_cents, j.invoiced_cents,
+  p.address AS property_address,
+  p.building_name AS property_building,
+  c.name AS client_name,
+  a.name AS assigned_name`;
+
 export function listJobs(businessId: number, db: Database.Database = getDb()): Job[] {
-  return db
-    .prepare(
-      `SELECT j.*,
-              p.address AS property_address,
-              p.building_name AS property_building,
-              c.name AS client_name,
-              a.name AS assigned_name
+  return listJobsPage(businessId, { limit: MAX_PAGE_SIZE }, db).rows;
+}
+
+export function listJobsPage(
+  businessId: number,
+  query: PageQuery & { status?: number } = {},
+  db: Database.Database = getDb()
+): PageResult<Job> {
+  const limit = clampLimit(query.limit);
+  const cursor = decodeCursor(query.cursor);
+  const params: unknown[] = [businessId];
+  let sql = `SELECT ${JOB_LIST_COLS}
        FROM jobs j
        LEFT JOIN properties p ON p.id = j.property_id
        LEFT JOIN contacts c ON c.id = j.client_id
        LEFT JOIN contacts a ON a.id = j.assigned_contact_id
-       WHERE j.business_id = ?
-       ORDER BY j.job_no DESC`
-    )
-    .all(businessId) as Job[];
+       WHERE j.business_id = ?`;
+  if (query.status != null) {
+    sql += ' AND j.status = ?';
+    params.push(Number(query.status));
+  }
+  if (cursor && cursor[0] != null) {
+    sql += ' AND j.job_no < ?';
+    params.push(Number(cursor[0]));
+  }
+  sql += ' ORDER BY j.job_no DESC LIMIT ?';
+  params.push(limit + 1);
+  const rows = db.prepare(sql).all(...params) as Job[];
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  return {
+    rows: page,
+    nextCursor:
+      hasMore && page.length ? encodeCursor([page[page.length - 1].job_no]) : null,
+  };
 }
 
 export function getJob(jobNo: number, db: Database.Database = getDb()): (Job & { photos: string[]; linked_bills_total_cents: number }) | null {
@@ -84,44 +120,54 @@ export function createJob(
   if (!prop) return { ok: false, error: 'Choose a property and type a summary' };
 
   const settings = getAllSettings(db);
-  const jobNo = nextCounter('next_job_no', db);
   const priority = input.priority || settings.default_job_priority || 'Medium';
 
-  db.prepare(
-    `INSERT INTO jobs
-     (job_no, business_id, summary, description, property_id, client_id, assigned_contact_id,
-      due_date, priority, status, quote_price_mode, quote_net_cents, quote_gst_cents,
-      quote_total_cents, cost_cents, reported_by, access, work_order_notes, completion_report, template_name)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, 0, ?, ?, ?, '', ?)`
-  ).run(
-    jobNo,
-    prop.business_id,
-    summary,
-    input.description || '',
-    prop.id,
-    prop.owner_contact_id,
-    input.assigned_contact_id || null,
-    input.due_date || null,
-    priority,
-    settings.default_price_mode || 'inclusive',
-    input.reported_by || 'Client',
-    input.access || 'Client',
-    input.work_order_notes || '',
-    input.template_name || ''
-  );
-
+  // File I/O outside the DB transaction
+  const pendingPhotos: string[] = [];
   if (input.photos && input.photos.length > 0) {
-    const dir = path.join(getSubFilesDir('photos'), '..', 'jobs', String(jobNo));
+    const dir = path.join(getSubFilesDir('photos'), '..', 'jobs', `pending-${Date.now()}`);
     fs.mkdirSync(dir, { recursive: true });
-    const insPhoto = db.prepare('INSERT INTO job_photos (job_no, file_path) VALUES (?, ?)');
     for (const ph of input.photos) {
       const fullPath = path.join(dir, `${Date.now()}-${path.basename(ph.fileName)}`);
       fs.writeFileSync(fullPath, Buffer.from(ph.fileBytes));
-      insPhoto.run(jobNo, fullPath);
+      pendingPhotos.push(fullPath);
     }
   }
 
-  addAudit(`Admin created job #${jobNo}`, prop.business_id, db);
+  const jobNo = db.transaction(() => {
+    const no = nextCounter('next_job_no', db);
+    db.prepare(
+      `INSERT INTO jobs
+       (job_no, business_id, summary, description, property_id, client_id, assigned_contact_id,
+        due_date, priority, status, quote_price_mode, quote_net_cents, quote_gst_cents,
+        quote_total_cents, cost_cents, reported_by, access, work_order_notes, completion_report, template_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0, 0, 0, ?, ?, ?, '', ?)`
+    ).run(
+      no,
+      prop.business_id,
+      summary,
+      input.description || '',
+      prop.id,
+      prop.owner_contact_id,
+      input.assigned_contact_id || null,
+      input.due_date || null,
+      priority,
+      settings.default_price_mode || 'inclusive',
+      input.reported_by || 'Client',
+      input.access || 'Client',
+      input.work_order_notes || '',
+      input.template_name || ''
+    );
+    if (pendingPhotos.length) {
+      const insPhoto = db.prepare('INSERT INTO job_photos (job_no, file_path) VALUES (?, ?)');
+      for (const fullPath of pendingPhotos) {
+        insPhoto.run(no, fullPath);
+      }
+    }
+    addAudit(`Admin created job #${no}`, prop.business_id, db);
+    return no;
+  }).immediate();
+
   return { ok: true, job: getJob(jobNo, db)! };
 }
 
@@ -299,19 +345,62 @@ export function advanceJob(
   return { ok: false, error: 'This job is closed.' };
 }
 
+const TASK_LIST_COLS = `t.task_no, t.business_id, t.summary, t.property_id, t.contact_id,
+  t.assignee, t.due_date, t.due_hour, t.status, t.priority, t.job_no,
+  p.address AS property_address,
+  c.name AS contact_name`;
+
 export function listTasks(businessId: number, db: Database.Database = getDb()): Task[] {
-  return db
-    .prepare(
-      `SELECT t.*,
-              p.address AS property_address,
-              c.name AS contact_name
+  return listTasksPage(businessId, { limit: MAX_PAGE_SIZE }, db).rows;
+}
+
+export function listTasksPage(
+  businessId: number,
+  query: PageQuery & { status?: number } = {},
+  db: Database.Database = getDb()
+): PageResult<Task> {
+  const limit = clampLimit(query.limit);
+  const cursor = decodeCursor(query.cursor);
+  const params: unknown[] = [businessId];
+  let sql = `SELECT ${TASK_LIST_COLS}
        FROM tasks t
        LEFT JOIN properties p ON p.id = t.property_id
        LEFT JOIN contacts c ON c.id = t.contact_id
-       WHERE t.business_id = ?
-       ORDER BY CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date ASC, t.task_no ASC`
-    )
-    .all(businessId) as Task[];
+       WHERE t.business_id = ?`;
+  if (query.status != null) {
+    sql += ' AND t.status = ?';
+    params.push(Number(query.status));
+  }
+  // Keyset on (due_date ASC NULLS LAST, task_no ASC)
+  if (cursor && cursor.length >= 2) {
+    const due = cursor[0] == null ? null : String(cursor[0]);
+    const no = Number(cursor[1]);
+    if (due == null) {
+      sql += ` AND t.due_date IS NULL AND t.task_no > ?`;
+      params.push(no);
+    } else {
+      sql += ` AND (
+        (t.due_date IS NOT NULL AND t.due_date > ?)
+        OR (t.due_date = ? AND t.task_no > ?)
+        OR t.due_date IS NULL
+      )`;
+      params.push(due, due, no);
+    }
+  }
+  sql += ` ORDER BY CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date ASC, t.task_no ASC
+           LIMIT ?`;
+  params.push(limit + 1);
+  const rows = db.prepare(sql).all(...params) as Task[];
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  const last = page[page.length - 1];
+  return {
+    rows: page,
+    nextCursor:
+      hasMore && last
+        ? encodeCursor([last.due_date ?? null, last.task_no])
+        : null,
+  };
 }
 
 export function saveTask(

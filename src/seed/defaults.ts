@@ -233,20 +233,76 @@ export function seedFirstRunDefaults(db: Database.Database): void {
     ]);
     seedList('fee_charging', [['Per hour'], ['Per job'], ['Per month']]);
 
-    // 5. One clean setup business (editable in Admin > Businesses)
-    const res = db
-      .prepare(
-        `INSERT INTO businesses (name, legal_name, abn, address, licence_no, bank_account_name, bank_name, bsb, account_no, eft_enabled, logo_path, color_name, next_invoice_no, sort)
-         VALUES (?, ?, '', '', '', '', '', '', '', 1, NULL, 'Blue', 1, 1)`
-      )
-      .run('My Business', 'My Business');
-    const bizId = Number(res.lastInsertRowid);
+    // 5. Businesses (section 17.1)
+    const insBiz = db.prepare(
+      `INSERT INTO businesses (name, legal_name, abn, address, licence_no, bank_account_name, bank_name, bsb, account_no, eft_enabled, logo_path, color_name, next_invoice_no, sort)
+       VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, 1, NULL, ?, ?, ?)`
+    );
+    const cns = insBiz.run(
+      'City Nest Services',
+      'City Nest Services Pty Ltd',
+      '00 000 000 000',
+      'South Brisbane, QLD-4101',
+      'City Nest Services Pty Ltd',
+      'Your Bank',
+      '000-000',
+      '00000000',
+      'Blue',
+      3033,
+      1
+    );
+    const cnsId = Number(cns.lastInsertRowid);
+    const rhs = insBiz.run(
+      'RHS',
+      'RHS',
+      '00 000 000 001',
+      'Brisbane, QLD',
+      'RHS',
+      'Your Bank',
+      '000-000',
+      '00000001',
+      'Green',
+      1004,
+      2
+    );
+    const rhsId = Number(rhs.lastInsertRowid);
 
-    seedDefaultAccountsForBusiness(db, bizId);
-    seedDefaultTemplates(db, bizId);
+    seedDefaultAccountsForBusiness(db, cnsId);
+    seedDefaultAccountsForBusiness(db, rhsId);
+    seedDefaultTemplates(db, cnsId);
+    seedDefaultTemplates(db, rhsId);
+
+    // Fees for each business (section 17.1)
+    for (const bizId of [cnsId, rhsId]) {
+      for (const [name, charging, feeType, valueCents, account] of DEFAULT_FEES) {
+        db.prepare(
+          `INSERT INTO fees (business_id, name, charging, type, value_cents, price_mode, account_name, active)
+           VALUES (?, ?, ?, ?, ?, 'inclusive', ?, 1)`
+        ).run(bizId, name, charging, feeType, valueCents, account);
+      }
+    }
+
+    // Public holidays (section 17.1)
+    db.prepare(`INSERT OR IGNORE INTO public_holidays (date, name) VALUES (?, ?)`).run(
+      '2026-12-25',
+      'Christmas Day'
+    );
+    db.prepare(`INSERT OR IGNORE INTO public_holidays (date, name) VALUES (?, ?)`).run(
+      '2026-12-28',
+      'Boxing Day (observed)'
+    );
+
+    // Backup defaults (section 17.1)
+    db.prepare(`UPDATE settings SET value = ? WHERE key = 'backup_folder'`).run(
+      JSON.stringify('D:\\CityNest Backups')
+    );
+    db.prepare(`UPDATE settings SET value = ? WHERE key = 'backup_auto'`).run(JSON.stringify(true));
+    db.prepare(`UPDATE settings SET value = ? WHERE key = 'backup_freq'`).run(JSON.stringify('Daily'));
+    db.prepare(`UPDATE settings SET value = ? WHERE key = 'backup_time'`).run(JSON.stringify('18:00'));
+    db.prepare(`UPDATE settings SET value = ? WHERE key = 'backup_keep'`).run(JSON.stringify(7));
 
     db.prepare(`UPDATE settings SET value = ? WHERE key = 'last_business_id'`).run(
-      JSON.stringify(bizId)
+      JSON.stringify(cnsId)
     );
   });
 

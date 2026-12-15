@@ -22,14 +22,30 @@ export interface ReportResult {
   rows: Array<{ cells: Array<string | number>; raw?: Record<string, unknown> }>;
 }
 
-export function getDashboardData(businessId: number, db: Database.Database = getDb()) {
+export function getDashboardData(
+  businessId: number,
+  db: Database.Database = getDb(),
+  staffContactId?: number | null
+) {
   const settings = getAllSettings(db);
   const today = getTodayISO();
 
-  const jobs = db.prepare('SELECT * FROM jobs WHERE business_id = ?').all(businessId) as Array<{
+  let staffName: string | null = null;
+  if (staffContactId) {
+    const staff = db
+      .prepare('SELECT name FROM contacts WHERE id = ? AND business_id = ?')
+      .get(staffContactId, businessId) as { name: string } | undefined;
+    staffName = staff?.name ?? null;
+  }
+
+  let jobs = db.prepare('SELECT * FROM jobs WHERE business_id = ?').all(businessId) as Array<{
     job_no: number;
     status: number;
+    assigned_contact_id: number | null;
   }>;
+  if (staffContactId) {
+    jobs = jobs.filter((j) => j.assigned_contact_id === staffContactId);
+  }
   const invs = db.prepare('SELECT * FROM invoices WHERE business_id = ?').all(businessId) as Array<{
     id: number;
     issue_date: string;
@@ -45,9 +61,12 @@ export function getDashboardData(businessId: number, db: Database.Database = get
     paid_date: string | null;
     total_cents: number;
   }>;
-  const tasks = db
-    .prepare('SELECT status, due_date FROM tasks WHERE business_id = ?')
-    .all(businessId) as Array<{ status: number; due_date: string | null }>;
+  let tasks = db
+    .prepare('SELECT status, due_date, assignee FROM tasks WHERE business_id = ?')
+    .all(businessId) as Array<{ status: number; due_date: string | null; assignee: string }>;
+  if (staffName) {
+    tasks = tasks.filter((t) => t.assignee === staffName);
+  }
 
   const activeJobs = jobs.filter((j) => j.status < 4);
   const unpaidIssued = invs.filter((i) => !i.paid_date && !i.is_draft);
@@ -56,7 +75,10 @@ export function getDashboardData(businessId: number, db: Database.Database = get
   const overdueBills = unpaidBills.filter((b) => b.due_date < today);
 
   const payRun = calculatePayRun(businessId, db);
-  const leaves = listLeaveEntries(businessId, db);
+  let leaves = listLeaveEntries(businessId, db);
+  if (staffContactId) {
+    leaves = leaves.filter((l) => l.contact_id === staffContactId);
+  }
   const onLeaveToday = leaves.filter((l) => l.first_day <= today && l.last_day >= today).length;
 
   const openTasks = tasks.filter((t) => t.status < 3);
@@ -121,7 +143,9 @@ export function getDashboardData(businessId: number, db: Database.Database = get
       invoices_due_cents: unpaidIssued.reduce((s, i) => s + i.total_cents, 0),
       bills_due_cents: unpaidBills.reduce((s, b) => s + b.total_cents, 0),
       bills_overdue: overdueBills.length,
-      payroll_due_cents: payRun.totals.net_cents,
+      payroll_due_cents: staffContactId
+        ? payRun.rows.find((r) => r.employee_id === staffContactId)?.net_cents ?? 0
+        : payRun.totals.net_cents,
       on_leave_today: onLeaveToday,
     },
     jobs_to_move: {
@@ -156,17 +180,40 @@ export function getDashboardData(businessId: number, db: Database.Database = get
   };
 }
 
+function periodToRange(period?: string): { from?: string; to?: string } {
+  if (!period) return {};
+  const today = getTodayISO();
+  const [y, m] = today.split('-').map(Number);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (period === 'This Month') {
+    return { from: `${y}-${pad(m)}-01`, to: today };
+  }
+  if (period === 'Last Month') {
+    const lm = m === 1 ? 12 : m - 1;
+    const ly = m === 1 ? y - 1 : y;
+    const lastDay = new Date(ly, lm, 0).getDate();
+    return { from: `${ly}-${pad(lm)}-01`, to: `${ly}-${pad(lm)}-${pad(lastDay)}` };
+  }
+  if (period === 'This Year') {
+    return { from: `${y}-01-01`, to: today };
+  }
+  return {};
+}
+
 export function runReport(
   reportKey: string,
   businessId: number,
-  filters: { from?: string; to?: string; contactId?: number } = {},
+  filters: { from?: string; to?: string; contactId?: number; period?: string } = {},
   db: Database.Database = getDb()
 ): ReportResult {
   const today = getTodayISO();
+  const range = periodToRange(filters.period);
+  const from = filters.from || range.from;
+  const to = filters.to || range.to;
   const inRange = (d: string | null | undefined) => {
     if (!d) return true;
-    if (filters.from && d < filters.from) return false;
-    if (filters.to && d > filters.to) return false;
+    if (from && d < from) return false;
+    if (to && d > to) return false;
     return true;
   };
 

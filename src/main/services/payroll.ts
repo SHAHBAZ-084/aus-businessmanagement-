@@ -11,6 +11,14 @@ import {
   getTodayISO,
   splitLeaveHoursInPeriod,
 } from '../../shared/calc';
+import {
+  clampLimit,
+  decodeCursor,
+  encodeCursor,
+  MAX_PAGE_SIZE,
+  PageQuery,
+  PageResult,
+} from '../../shared/paging';
 import { addAudit } from './audit';
 import { getContact, computeEmployeeLeaveBalances } from './contacts';
 import { listItemsByKey } from './lists';
@@ -414,18 +422,8 @@ export function calculatePayRun(
   };
 }
 
-export function listPayslips(businessId: number, db: Database.Database = getDb()): Payslip[] {
-  const rows = db
-    .prepare(
-      `SELECT p.*, c.name AS employee_name
-       FROM payslips p
-       JOIN contacts c ON c.id = p.employee_id
-       WHERE p.business_id = ?
-       ORDER BY p.id DESC`
-    )
-    .all(businessId) as Array<Record<string, unknown>>;
-
-  return rows.map((r) => ({
+function mapPayslipRow(r: Record<string, unknown>): Payslip {
+  return {
     id: Number(r.id),
     business_id: Number(r.business_id),
     employee_id: Number(r.employee_id),
@@ -447,7 +445,44 @@ export function listPayslips(businessId: number, db: Database.Database = getDb()
     ytd_tax_cents: Number(r.ytd_tax_cents),
     ytd_super_cents: Number(r.ytd_super_cents),
     leave: JSON.parse(String(r.leave_json || '[]')) as PayslipLeaveRow[],
-  }));
+  };
+}
+
+export function listPayslips(businessId: number, db: Database.Database = getDb()): Payslip[] {
+  return listPayslipsPage(businessId, { limit: MAX_PAGE_SIZE }, db).rows;
+}
+
+export function listPayslipsPage(
+  businessId: number,
+  query: PageQuery = {},
+  db: Database.Database = getDb()
+): PageResult<Payslip> {
+  const limit = clampLimit(query.limit);
+  const cursor = decodeCursor(query.cursor);
+  const params: unknown[] = [businessId];
+  let sql = `SELECT p.id, p.business_id, p.employee_id, p.template_name, p.period_start, p.period_end,
+                    p.date_paid, p.lines_json, p.gross_cents, p.ote_cents, p.tax_cents, p.tax_method,
+                    p.scale_id, p.super_cents, p.net_cents, p.hours, p.ytd_gross_cents, p.ytd_tax_cents,
+                    p.ytd_super_cents, p.leave_json, c.name AS employee_name
+             FROM payslips p
+             JOIN contacts c ON c.id = p.employee_id
+             WHERE p.business_id = ?`;
+  if (cursor && cursor[0] != null && cursor[1] != null) {
+    sql += ` AND (p.date_paid < ? OR (p.date_paid = ? AND p.id < ?))`;
+    params.push(String(cursor[0]), String(cursor[0]), Number(cursor[1]));
+  }
+  sql += ` ORDER BY p.date_paid DESC, p.id DESC LIMIT ?`;
+  params.push(limit + 1);
+  const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  const mapped = page.map(mapPayslipRow);
+  const last = mapped[mapped.length - 1];
+  return {
+    rows: mapped,
+    nextCursor:
+      hasMore && last ? encodeCursor([last.date_paid, last.id]) : null,
+  };
 }
 
 export function getPayslip(id: number, db: Database.Database = getDb()): Payslip | null {

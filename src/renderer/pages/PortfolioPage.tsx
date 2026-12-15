@@ -1,0 +1,553 @@
+import React, { useEffect, useState } from 'react';
+import { formatMoney } from '../../shared/calc';
+import { Business } from '../../shared/types';
+import { DataTable } from '../components/DataTable';
+import { FieldRow, Modal, Pill, Segmented } from '../components/UI';
+import { useAppStore } from '../store/useAppStore';
+
+export function PortfolioPage() {
+  const portSub = useAppStore((s) => s.portSub);
+  const businesses = useAppStore((s) => s.businesses);
+  const activeBusinessId = useAppStore((s) => s.activeBusinessId);
+  const biz = businesses.find((b) => b.id === activeBusinessId);
+
+  return (
+    <>
+      <p className="mu" style={{ margin: '0 0 6px' }}>
+        Portfolio settings for <b>{biz?.name}</b> only. Use the top bar to switch to another
+        business.
+      </p>
+      {portSub === 'fe' ? <FeesView /> : null}
+      {portSub === 'ca' ? <ChartView /> : null}
+      {portSub === 'ti' ? <TemplateView kind="invoice" /> : null}
+      {portSub === 'tb' ? <TemplateView kind="bill" /> : null}
+      {portSub === 'tp' ? <PayslipTemplatesView /> : null}
+      {portSub === 'ur' ? <UserRolesView biz={biz} /> : null}
+    </>
+  );
+}
+
+function FeesView() {
+  const activeBusinessId = useAppStore((s) => s.activeBusinessId);
+  const refreshTick = useAppStore((s) => s.refreshTick);
+  const showToast = useAppStore((s) => s.showToast);
+  const bumpRefresh = useAppStore((s) => s.bumpRefresh);
+  const [fees, setFees] = useState<
+    Array<{
+      id: number;
+      name: string;
+      charging: string;
+      type: string;
+      value_cents: number;
+      account_name: string;
+      active: number;
+    }>
+  >([]);
+  const [accounts, setAccounts] = useState<Array<{ name: string; type: string }>>([]);
+  const [edit, setEdit] = useState<{
+    id?: number;
+    name: string;
+    charging: string;
+    value: string;
+    account_name: string;
+  } | null>(null);
+
+  useEffect(() => {
+    void (async () => {
+      setFees(await window.api.portfolio.listFees(activeBusinessId));
+      setAccounts(await window.api.portfolio.listAccounts(activeBusinessId));
+    })();
+  }, [activeBusinessId, refreshTick]);
+
+  return (
+    <>
+      <h1 className="ti">Rates & Fees</h1>
+      <div className="row">
+        <button
+          type="button"
+          className="b st"
+          onClick={() =>
+            setEdit({
+              name: '',
+              charging: 'Per hour',
+              value: '',
+              account_name: accounts.find((a) => a.type === 'Income')?.name || '',
+            })
+          }
+        >
+          New Fee
+        </button>
+        <button
+          type="button"
+          className="b ol"
+          onClick={async () => {
+            await window.api.portfolio.applyAllFees(activeBusinessId);
+            bumpRefresh();
+            showToast('Fees applied');
+          }}
+        >
+          Apply All
+        </button>
+      </div>
+      <DataTable
+        headers={['Display Name', 'Charging', 'Type', '>Value', 'Account', 'Status']}
+        rows={fees.map((f) => ({
+          key: f.id,
+          onClick: () =>
+            setEdit({
+              id: f.id,
+              name: f.name,
+              charging: f.charging,
+              value: String((f.value_cents || 0) / 100),
+              account_name: f.account_name,
+            }),
+          cells: [
+            f.name,
+            f.charging,
+            f.type || 'Manual',
+            formatMoney(f.value_cents),
+            f.account_name,
+            <Pill key="s" label={f.active ? 'On' : 'Off'} />,
+          ],
+        }))}
+      />
+
+      {edit ? (
+        <Modal
+          title={edit.id ? 'Edit Fee' : 'New Fee'}
+          onClose={() => setEdit(null)}
+          width={480}
+          footer={
+            <>
+              <button type="button" className="b ol" onClick={() => setEdit(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="b bl"
+                onClick={async () => {
+                  await window.api.portfolio.saveFee({
+                    id: edit.id,
+                    business_id: activeBusinessId,
+                    name: edit.name,
+                    charging: edit.charging,
+                    type: 'Manual',
+                    value_cents: Math.round(Number(edit.value || 0) * 100),
+                    account_name: edit.account_name,
+                    active: 1,
+                  });
+                  setEdit(null);
+                  bumpRefresh();
+                }}
+              >
+                Save
+              </button>
+            </>
+          }
+        >
+          <FieldRow label="Display name">
+            <input
+              className="in"
+              value={edit.name}
+              onChange={(e) => setEdit({ ...edit, name: e.target.value })}
+            />
+          </FieldRow>
+          <FieldRow label="Charging">
+            <select
+              className="in"
+              value={edit.charging}
+              onChange={(e) => setEdit({ ...edit, charging: e.target.value })}
+            >
+              <option>Per hour</option>
+              <option>Per job</option>
+              <option>Per month</option>
+            </select>
+          </FieldRow>
+          <FieldRow label="Value ($)">
+            <input
+              className="in"
+              type="number"
+              value={edit.value}
+              onChange={(e) => setEdit({ ...edit, value: e.target.value })}
+            />
+          </FieldRow>
+          <FieldRow label="Account">
+            <select
+              className="in"
+              value={edit.account_name}
+              onChange={(e) => setEdit({ ...edit, account_name: e.target.value })}
+            >
+              {accounts
+                .filter((a) => a.type === 'Income')
+                .map((a) => (
+                  <option key={a.name}>{a.name}</option>
+                ))}
+            </select>
+          </FieldRow>
+        </Modal>
+      ) : null}
+    </>
+  );
+}
+
+function ChartView() {
+  const activeBusinessId = useAppStore((s) => s.activeBusinessId);
+  const refreshTick = useAppStore((s) => s.refreshTick);
+  const bumpRefresh = useAppStore((s) => s.bumpRefresh);
+  const showToast = useAppStore((s) => s.showToast);
+  const [rows, setRows] = useState<
+    Array<{
+      id: number;
+      number: number;
+      name: string;
+      type: string;
+      tax_mode: string;
+      category: string;
+      system: number;
+    }>
+  >([]);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({
+    number: 0,
+    name: '',
+    type: 'Expense',
+    tax_mode: 'Inclusive',
+    category: 'Services',
+  });
+
+  useEffect(() => {
+    void window.api.portfolio.listAccounts(activeBusinessId).then(setRows);
+  }, [activeBusinessId, refreshTick]);
+
+  return (
+    <>
+      <h1 className="ti">Chart of Accounts</h1>
+      <div className="row">
+        <button type="button" className="b st" onClick={() => setOpen(true)}>
+          🏷 Add Account
+        </button>
+        <button
+          type="button"
+          className="b ol"
+          onClick={() => showToast('System accounts cannot be removed')}
+        >
+          Remove
+        </button>
+      </div>
+      <DataTable
+        headers={['No.', 'Name', 'Type', 'Tax', 'Category', 'System Account']}
+        rows={rows.map((a) => ({
+          key: a.id,
+          cells: [a.number, a.name, a.type, a.tax_mode, a.category, a.system ? '✔' : ''],
+        }))}
+      />
+
+      {open ? (
+        <Modal
+          title="Add Account"
+          onClose={() => setOpen(false)}
+          width={520}
+          footer={
+            <>
+              <button type="button" className="b" onClick={() => setOpen(false)}>
+                ✖ Cancel
+              </button>
+              <button
+                type="button"
+                className="b bl"
+                onClick={async () => {
+                  await window.api.portfolio.saveAccount({
+                    business_id: activeBusinessId,
+                    number: form.number,
+                    name: form.name,
+                    type: form.type,
+                    tax_mode: form.tax_mode,
+                    category: form.category,
+                    system: 0,
+                  });
+                  setOpen(false);
+                  bumpRefresh();
+                }}
+              >
+                Save
+              </button>
+            </>
+          }
+        >
+          <FieldRow label="Account number">
+            <input
+              className="in"
+              type="number"
+              value={form.number}
+              onChange={(e) => setForm({ ...form, number: Number(e.target.value) })}
+            />
+          </FieldRow>
+          <b>Account type</b>
+          <Segmented
+            options={['Income', 'Expense']}
+            value={form.type}
+            onChange={(v) => setForm({ ...form, type: v })}
+          />
+          <FieldRow label="Name">
+            <input
+              className="in"
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+            />
+          </FieldRow>
+          <b>Tax</b>
+          <Segmented
+            options={['Inclusive', 'Exclusive']}
+            value={form.tax_mode}
+            onChange={(v) => setForm({ ...form, tax_mode: v })}
+          />
+          <FieldRow label="Category">
+            <select
+              className="in"
+              value={form.category}
+              onChange={(e) => setForm({ ...form, category: e.target.value })}
+            >
+              <option>(none)</option>
+              <option>Fees</option>
+              <option>Services</option>
+              <option>Contractors</option>
+              <option>Materials</option>
+              <option>Vehicles</option>
+              <option>Payroll</option>
+            </select>
+          </FieldRow>
+        </Modal>
+      ) : null}
+    </>
+  );
+}
+
+function TemplateView({ kind }: { kind: 'invoice' | 'bill' }) {
+  const activeBusinessId = useAppStore((s) => s.activeBusinessId);
+  const businesses = useAppStore((s) => s.businesses);
+  const refresh = useAppStore((s) => s.refresh);
+  const showToast = useAppStore((s) => s.showToast);
+  const biz = businesses.find((b) => b.id === activeBusinessId);
+  const [templates, setTemplates] = useState<
+    Array<{ id: number; name: string; file_name: string; updated_on?: string }>
+  >([]);
+  const [nextNo, setNextNo] = useState(biz?.next_invoice_no || 1);
+
+  useEffect(() => {
+    void window.api.templates.list(activeBusinessId).then((t) =>
+      setTemplates(t.filter((x: { kind: string }) => x.kind === kind))
+    );
+    setNextNo(biz?.next_invoice_no || 1);
+  }, [activeBusinessId, kind, biz?.next_invoice_no]);
+
+  const inv = kind === 'invoice';
+  const tpl = templates[0];
+
+  return (
+    <>
+      <h1 className="ti">{inv ? 'Invoice' : 'Bill'} template</h1>
+      <p>
+        {inv
+          ? 'Every business uses the same invoice layout. Only the business name, logo, ABN, address and bank details change. These come from Admin → Businesses.'
+          : 'Every business uses the same bill layout. Only the business details change.'}
+      </p>
+      <FieldRow label="Template file">
+        <b>
+          {tpl?.file_name || 'Built-in template'}{' '}
+          {tpl?.updated_on ? `(updated ${tpl.updated_on})` : ''}
+        </b>
+      </FieldRow>
+      {inv ? (
+        <FieldRow label="Next invoice number">
+          <input
+            className="in"
+            type="number"
+            value={nextNo}
+            onChange={(e) => setNextNo(Number(e.target.value))}
+          />
+        </FieldRow>
+      ) : null}
+      <div className="row">
+        <input
+          type="file"
+          id="tf"
+          hidden
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            if (!f) return;
+            const buf = new Uint8Array(await f.arrayBuffer());
+            await window.api.templates.upload(activeBusinessId, kind, f.name, buf);
+            showToast('Template saved');
+            await refresh();
+          }}
+        />
+        <button
+          type="button"
+          className="b pl"
+          onClick={() => document.getElementById('tf')?.click()}
+        >
+          Upload new template
+        </button>
+        {inv ? (
+          <button
+            type="button"
+            className="b bl"
+            onClick={async () => {
+              await window.api.templates.setNextInvoiceNo(activeBusinessId, nextNo);
+              await refresh();
+              showToast('Saved');
+            }}
+          >
+            Save number
+          </button>
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+function PayslipTemplatesView() {
+  const activeBusinessId = useAppStore((s) => s.activeBusinessId);
+  const setAccSub = useAppStore((s) => s.setAccSub);
+  const showToast = useAppStore((s) => s.showToast);
+  const bumpRefresh = useAppStore((s) => s.bumpRefresh);
+  const [templates, setTemplates] = useState<
+    Array<{ id: number; name: string; file_name: string; updated_on?: string }>
+  >([]);
+
+  useEffect(() => {
+    void window.api.templates.list(activeBusinessId).then((t) =>
+      setTemplates(t.filter((x: { kind: string }) => x.kind === 'payslip'))
+    );
+  }, [activeBusinessId]);
+
+  return (
+    <>
+      <h1 className="ti">Payslip templates</h1>
+      <p>
+        These templates appear in the drop-down when you press <b>Generate Payslip</b> in Accounts →
+        Payroll. The system fills the layout with the figures it calculates.
+      </p>
+      <div className="row">
+        <input
+          type="file"
+          id="tfp"
+          hidden
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            if (!f) return;
+            const buf = new Uint8Array(await f.arrayBuffer());
+            await window.api.templates.upload(
+              activeBusinessId,
+              'payslip',
+              f.name,
+              buf,
+              f.name.replace(/\.[^.]+$/, '')
+            );
+            bumpRefresh();
+            showToast('Template saved');
+            setTemplates(
+              (await window.api.templates.list(activeBusinessId)).filter(
+                (x: { kind: string }) => x.kind === 'payslip'
+              )
+            );
+          }}
+        />
+        <button
+          type="button"
+          className="b pl"
+          onClick={() => document.getElementById('tfp')?.click()}
+        >
+          Upload new template
+        </button>
+        <button type="button" className="b st" onClick={() => setAccSub('pay')}>
+          Generate Payslip
+        </button>
+      </div>
+      <DataTable
+        headers={['Template', 'File', 'Updated', '', '']}
+        rows={templates.map((x, i) => ({
+          key: x.id,
+          cells: [
+            <>
+              <b>{x.name}</b>
+              {i === 0 ? (
+                <>
+                  {' '}
+                  <Pill label="Default" colour="b" />
+                </>
+              ) : null}
+            </>,
+            x.file_name,
+            x.updated_on || '–',
+            <button key="p" type="button" className="b ol" onClick={() => setAccSub('pay')}>
+              Preview
+            </button>,
+            i ? (
+              <button
+                key="r"
+                type="button"
+                className="b ol"
+                onClick={async () => {
+                  await window.api.templates.remove(x.id);
+                  bumpRefresh();
+                  setTemplates(
+                    (await window.api.templates.list(activeBusinessId)).filter(
+                      (t: { kind: string }) => t.kind === 'payslip'
+                    )
+                  );
+                }}
+              >
+                Remove
+              </button>
+            ) : (
+              ''
+            ),
+          ],
+        }))}
+      />
+      <p className="mu">
+        Layout fields: company box (name, ABN, period, date paid, employee id), pay summary, wages,
+        taxes, super, bank payments, super contributions and leave details.
+      </p>
+    </>
+  );
+}
+
+function UserRolesView({ biz }: { biz?: Business }) {
+  const showToast = useAppStore((s) => s.showToast);
+  return (
+    <>
+      <h1 className="ti">User roles</h1>
+      <p>
+        Right now only you (Admin) use the software, with full access. Roles let you later give each
+        person only what they need for <b>{biz?.name}</b>. These examples are switched off.
+      </p>
+      <DataTable
+        headers={['Example role', `Could do in ${biz?.name || 'business'}`, 'Status']}
+        rows={[
+          {
+            cells: ['Operator', 'Jobs, tasks, invoices', <Pill key="s" label="Off" />],
+          },
+          {
+            cells: ['Supervisor', 'Jobs and tasks only', <Pill key="s" label="Off" />],
+          },
+          {
+            cells: ['Accountant', 'View reports only', <Pill key="s" label="Off" />],
+          },
+        ]}
+      />
+      <button
+        type="button"
+        className="b ol"
+        onClick={() =>
+          showToast(
+            'Switched off for now. Admin can turn this on later without losing data.'
+          )
+        }
+      >
+        Add a user
+      </button>
+    </>
+  );
+}

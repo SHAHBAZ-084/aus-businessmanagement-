@@ -69,15 +69,11 @@ export function diffDaysISO(a: string, b: string): number {
 }
 
 /**
- * Line tax calculation per user's specification:
- * - priceMode === 'inclusive' (Tax included):
- *   Net = roundHalfUp(qty * unit_price_cents)
- *   Tax = roundHalfUp(Net * ratePct / 100)
- *   Total = Net + Tax
- * - priceMode === 'exclusive' (Tax excluded) OR ratePct <= 0:
- *   Net = roundHalfUp(qty * unit_price_cents)
- *   Tax = 0
- *   Total = Net
+ * Line tax calculation (R.4):
+ * E = roundHalfUp(qty * unit_price_cents)
+ * Tax inclusive: GST = round(E * r / (100 + r)), Net = E - GST, Total = E
+ * Tax exclusive: Net = E, GST = round(E * r / 100), Total = E + GST
+ * GST free / rate 0: Net = E, GST = 0, Total = E
  */
 export function calcDocumentLine(
   quantity: number,
@@ -85,15 +81,24 @@ export function calcDocumentLine(
   ratePct: number,
   priceMode: PriceMode
 ): { net_cents: number; gst_cents: number; total_cents: number } {
-  const net_cents = roundHalfUp((quantity || 0) * (unitPriceCents || 0));
-  if (priceMode === 'exclusive' || !ratePct || ratePct <= 0) {
-    return { net_cents, gst_cents: 0, total_cents: net_cents };
+  const E = roundHalfUp((quantity || 0) * (unitPriceCents || 0));
+  const r = Number(ratePct) || 0;
+  if (!r || r <= 0) {
+    return { net_cents: E, gst_cents: 0, total_cents: E };
   }
-  const gst_cents = roundHalfUp((net_cents * ratePct) / 100);
+  if (priceMode === 'inclusive') {
+    const gst_cents = roundHalfUp((E * r) / (100 + r));
+    return {
+      net_cents: E - gst_cents,
+      gst_cents,
+      total_cents: E,
+    };
+  }
+  const gst_cents = roundHalfUp((E * r) / 100);
   return {
-    net_cents,
+    net_cents: E,
     gst_cents,
-    total_cents: net_cents + gst_cents,
+    total_cents: E + gst_cents,
   };
 }
 

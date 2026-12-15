@@ -2,11 +2,20 @@ import fs from 'fs';
 import path from 'path';
 import AdmZip from 'adm-zip';
 import Database from 'better-sqlite3';
-import { getDataDir, getDb, getDbPath, getFilesDir, closeDb, initDatabase } from '../db';
+import {
+  closeDb,
+  getDataDir,
+  getDb,
+  getDbPath,
+  getFilesDir,
+  initDatabase,
+  integrityCheck,
+} from '../db';
 import { BackupRow, BackupStatus } from '../../shared/types';
 import { addAudit } from './audit';
 import { getAllSettings, saveSettings } from './settings';
 import { formatDateAU } from '../../shared/calc';
+import { clampLimit, decodeCursor, encodeCursor, PageQuery, PageResult } from '../../shared/paging';
 
 const INTERVAL_HOURS: Record<string, number> = {
   Daily: 24,
@@ -34,7 +43,30 @@ function formatStamp(d = new Date()): string {
 }
 
 export function listBackupHistory(db: Database.Database = getDb()): BackupRow[] {
-  return db.prepare('SELECT * FROM backups ORDER BY id DESC').all() as BackupRow[];
+  return listBackupHistoryPage({ limit: 50 }, db).rows;
+}
+
+export function listBackupHistoryPage(
+  query: PageQuery = {},
+  db: Database.Database = getDb()
+): PageResult<BackupRow> {
+  const limit = clampLimit(query.limit);
+  const cursor = decodeCursor(query.cursor);
+  const params: unknown[] = [];
+  let sql = `SELECT id, at, size_bytes, result, file_path FROM backups`;
+  if (cursor && cursor[0] != null) {
+    sql += ` WHERE id < ?`;
+    params.push(Number(cursor[0]));
+  }
+  sql += ` ORDER BY id DESC LIMIT ?`;
+  params.push(limit + 1);
+  const rows = db.prepare(sql).all(...params) as BackupRow[];
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  return {
+    rows: page,
+    nextCursor: hasMore && page.length ? encodeCursor([page[page.length - 1].id]) : null,
+  };
 }
 
 export function getBackupStatus(db: Database.Database = getDb()): BackupStatus {
@@ -149,8 +181,10 @@ export async function runBackupNow(
   const at = formatNowLocal();
   try {
     fs.mkdirSync(folder, { recursive: true });
+    // Online backup API (does not block writers for long)
     const tempDb = path.join(getDataDir(), `backup-tmp-${Date.now()}.db`);
     await db.backup(tempDb);
+    db.pragma('wal_checkpoint(PASSIVE)');
 
     const zip = new AdmZip();
     zip.addLocalFile(tempDb, '', 'data.db');
@@ -170,13 +204,12 @@ export async function runBackupNow(
     }
 
     const sizeBytes = fs.statSync(zipPath).size;
-    db.prepare('INSERT INTO backups (at, size_bytes, result, file_path) VALUES (?, ?, ?, ?)').run(
-      at,
-      sizeBytes,
-      'Success',
-      zipPath
-    );
-    addAudit(manual ? 'Admin made a backup (manual)' : 'Automatic backup made', null, db);
+    db.transaction(() => {
+      db.prepare(
+        'INSERT INTO backups (at, size_bytes, result, file_path) VALUES (?, ?, ?, ?)'
+      ).run(at, sizeBytes, 'Success', zipPath);
+      addAudit(manual ? 'Admin made a backup (manual)' : 'Automatic backup made', null, db);
+    })();
 
     // Enforce retention
     const keep = Math.max(1, Number(settings.backup_keep || 7));
@@ -237,6 +270,11 @@ export async function restoreBackupFromZip(
     return { ok: false, error: 'Invalid backup archive (missing data.db)' };
   }
 
+  try {
+    db.pragma('wal_checkpoint(TRUNCATE)');
+  } catch {
+    // ignore
+  }
   closeDb();
 
   // Remove WAL/SHM files before replacing data.db
@@ -264,6 +302,13 @@ export async function restoreBackupFromZip(
   }
 
   const restoredDb = initDatabase();
+  const check = integrityCheck(restoredDb);
+  if (!check.ok) {
+    return {
+      ok: false,
+      error: `Restored database failed integrity check: ${check.detail}`,
+    };
+  }
   addAudit('Admin restored a backup', null, restoredDb);
   return { ok: true };
 }

@@ -16,6 +16,7 @@ import * as notifSvc from './services/notifications';
 import * as backupSvc from './services/backup';
 import * as docSvc from './services/documents';
 import * as auditSvc from './services/audit';
+import * as searchSvc from './services/search';
 
 export function registerIpcHandlers(onRestartRequested?: () => void): void {
   // Auth
@@ -71,6 +72,9 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   ipcMain.handle('contacts:list', (_e, businessId: number, type?) =>
     contactSvc.listContacts(businessId, type)
   );
+  ipcMain.handle('contacts:listPage', (_e, businessId: number, query?) =>
+    contactSvc.listContactsPage(businessId, query || {})
+  );
   ipcMain.handle('contacts:get', (_e, id: number) => contactSvc.getContact(id));
   ipcMain.handle('contacts:save', (_e, contact) => contactSvc.saveContact(contact));
   ipcMain.handle('contacts:folio', (_e, id: number) => contactSvc.getContactFolio(id));
@@ -105,6 +109,9 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
 
   // Jobs & Tasks
   ipcMain.handle('jobs:list', (_e, businessId: number) => jobSvc.listJobs(businessId));
+  ipcMain.handle('jobs:listPage', (_e, businessId: number, query?) =>
+    jobSvc.listJobsPage(businessId, query || {})
+  );
   ipcMain.handle('jobs:get', (_e, no: number) => jobSvc.getJob(no));
   ipcMain.handle('jobs:create', (_e, job) => jobSvc.createJob(job));
   ipcMain.handle('jobs:advance', (_e, no: number, payload) => jobSvc.advanceJob(no, payload));
@@ -117,6 +124,9 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   ipcMain.handle('jobs:deletePreset', (_e, id: number) => jobSvc.deletePresetTemplate(id));
 
   ipcMain.handle('tasks:list', (_e, businessId: number) => jobSvc.listTasks(businessId));
+  ipcMain.handle('tasks:listPage', (_e, businessId: number, query?) =>
+    jobSvc.listTasksPage(businessId, query || {})
+  );
   ipcMain.handle('tasks:save', (_e, task) => jobSvc.saveTask(task));
   ipcMain.handle('tasks:setStatus', (_e, no: number, status: number) =>
     jobSvc.setTaskStatus(no, status)
@@ -131,6 +141,9 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
 
   // Accounts (Invoices, Bills, Transactions)
   ipcMain.handle('invoices:list', (_e, businessId: number) => accSvc.listInvoices(businessId));
+  ipcMain.handle('invoices:listPage', (_e, businessId: number, query?) =>
+    accSvc.listInvoicesPage(businessId, query || {})
+  );
   ipcMain.handle('invoices:get', (_e, number: string, businessId?: number) =>
     accSvc.getInvoiceByNumber(number, businessId)
   );
@@ -138,11 +151,16 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   ipcMain.handle('invoices:markIssued', (_e, number: string, businessId: number) =>
     accSvc.markInvoiceIssued(number, businessId)
   );
-  ipcMain.handle('invoices:receivePayment', (_e, number: string, businessId: number) =>
-    accSvc.receiveInvoicePayment(number, businessId)
+  ipcMain.handle(
+    'invoices:receivePayment',
+    (_e, number: string, businessId: number, paidDate?: string) =>
+      accSvc.receiveInvoicePayment(number, businessId, paidDate)
   );
 
   ipcMain.handle('bills:list', (_e, businessId: number) => accSvc.listBills(businessId));
+  ipcMain.handle('bills:listPage', (_e, businessId: number, query?) =>
+    accSvc.listBillsPage(businessId, query || {})
+  );
   ipcMain.handle('bills:get', (_e, no: number) => accSvc.getBill(no));
   ipcMain.handle('bills:create', (_e, bill) => accSvc.saveBill(bill));
   ipcMain.handle('bills:pay', (_e, nos: number[]) => accSvc.payBills(nos));
@@ -150,6 +168,9 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
 
   ipcMain.handle('transactions:list', (_e, businessId: number) =>
     accSvc.listTransactions(businessId)
+  );
+  ipcMain.handle('transactions:listPage', (_e, businessId: number, query?) =>
+    accSvc.listTransactionsPage(businessId, query || {})
   );
   ipcMain.handle('transactions:addReceipt', (_e, invoiceNumber: string, businessId: number) =>
     accSvc.receiveInvoicePayment(invoiceNumber, businessId)
@@ -178,15 +199,23 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   ipcMain.handle('payroll:listPayslips', (_e, businessId: number) =>
     paySvc.listPayslips(businessId)
   );
+  ipcMain.handle('payroll:listPayslipsPage', (_e, businessId: number, query?) =>
+    paySvc.listPayslipsPage(businessId, query || {})
+  );
   ipcMain.handle(
     'payroll:closePeriod',
     (_e, businessId: number, periodStart: string, periodEnd: string, closed: boolean) =>
       paySvc.closePayPeriod(businessId, periodStart, periodEnd, closed)
   );
 
+  // Search (FTS5)
+  ipcMain.handle('search:query', (_e, businessId: number, q: string, limit?: number) =>
+    searchSvc.searchBusiness(businessId, q, limit)
+  );
+
   // Reports & Dashboard
-  ipcMain.handle('reports:dashboard', (_e, businessId: number) =>
-    reportSvc.getDashboardData(businessId)
+  ipcMain.handle('reports:dashboard', (_e, businessId: number, staffContactId?: number) =>
+    reportSvc.getDashboardData(businessId, undefined, staffContactId ?? null)
   );
   ipcMain.handle('reports:run', (_e, reportKey: string, businessId: number, filters) =>
     reportSvc.runReport(reportKey, businessId, filters)
@@ -300,4 +329,5 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
 
   // Audit
   ipcMain.handle('audit:list', () => auditSvc.listAudit());
+  ipcMain.handle('audit:listPage', (_e, query?) => auditSvc.listAuditPage(query || {}));
 }

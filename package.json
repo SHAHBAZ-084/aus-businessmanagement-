@@ -9,8 +9,11 @@
     "preview": "vite preview",
     "package": "npm run build && electron-builder --win nsis",
     "seed:demo": "tsx src/seed/run-demo.ts",
+    "seed:stress": "node scripts/seed-stress.mjs",
+    "seed:stress:full": "node scripts/seed-stress.mjs --full",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "explain": "node scripts/explain-before-after.mjs"
   },
   "dependencies": {
     "adm-zip": "^0.5.16",
@@ -54,7 +57,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "assets/icon.png"
