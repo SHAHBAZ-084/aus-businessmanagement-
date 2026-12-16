@@ -44,6 +44,14 @@ function createMainWindow(): void {
     console.error('Preload failed:', error);
   });
 
+  mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
+    console.error('Window failed to load:', code, desc, url);
+    dialog.showErrorBox(
+      APP_TITLE,
+      `The app UI failed to load.\n\n${desc}\n${url || ''}\n(code ${code})`
+    );
+  });
+
   const devUrl = process.env.VITE_DEV_SERVER_URL || (!app.isPackaged ? 'http://localhost:5173' : '');
   if (devUrl && process.env.ELECTRON_LOAD_DIST !== '1') {
     void mainWindow.loadURL(devUrl).catch((err) => {
@@ -53,8 +61,12 @@ function createMainWindow(): void {
       mainWindow.webContents.openDevTools({ mode: 'detach' });
     }
   } else {
-    const distHtml = path.join(__dirname, '..', '..', '..', 'dist', 'index.html');
-    void mainWindow.loadFile(distHtml);
+    // Packaged: files live inside app.asar at dist/index.html (next to dist-electron/)
+    const distHtml = path.join(app.getAppPath(), 'dist', 'index.html');
+    void mainWindow.loadFile(distHtml).catch((err) => {
+      console.error('Failed to load dist HTML:', distHtml, err);
+      dialog.showErrorBox(APP_TITLE, `Could not open the app UI:\n${distHtml}\n\n${err}`);
+    });
   }
 
   mainWindow.on('closed', () => {
@@ -69,7 +81,7 @@ app.whenReady().then(() => {
         ...details.responseHeaders,
         'Content-Security-Policy': [
           app.isPackaged
-            ? "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'"
+            ? "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' http://127.0.0.1:17865"
             : "default-src 'self' http://localhost:5173 ws://localhost:5173 ws://127.0.0.1:5173; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' http://localhost:5173; connect-src 'self' http://localhost:5173 ws://localhost:5173 ws://127.0.0.1:5173 http://127.0.0.1:17865",
         ],
       },

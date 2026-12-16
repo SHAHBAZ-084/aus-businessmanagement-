@@ -29,8 +29,9 @@ export function getDbPath(): string {
 
 export function getMigrationsDir(): string {
   const candidates = [
+    path.join(app.getAppPath(), 'migrations'),
+    path.join(__dirname, '..', '..', 'migrations'),
     path.join(process.cwd(), 'migrations'),
-    path.join(__dirname, '..', '..', '..', 'migrations'),
     path.join(process.resourcesPath || '', 'migrations'),
   ];
   for (const c of candidates) {

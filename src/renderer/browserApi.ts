@@ -64,7 +64,10 @@ export function installBrowserApi(): void {
 
 export async function bridgeAvailable(): Promise<boolean> {
   try {
-    const res = await fetch(`${BRIDGE}/health`, { method: 'GET' });
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 800);
+    const res = await fetch(`${BRIDGE}/health`, { method: 'GET', signal: ctrl.signal });
+    clearTimeout(timer);
     return res.ok;
   } catch {
     return false;
