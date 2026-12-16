@@ -45,6 +45,7 @@
   "build": {
     "appId": "com.propertybusinessmanagement.app",
     "productName": "Property Business Management",
+    "npmRebuild": false,
     "directories": {
       "output": "release"
     },
