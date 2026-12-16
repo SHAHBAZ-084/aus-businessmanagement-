@@ -9,16 +9,19 @@ export interface DataTableRow {
 export function DataTable({
   headers,
   rows,
+  fit,
 }: {
   headers: string[];
   rows: DataTableRow[];
+  /** Drop the forced min-width so form line tables don't need a horizontal scrollbar. */
+  fit?: boolean;
 }) {
   const isRight = (h: string) => h.startsWith('>');
   const label = (h: string) => (isRight(h) ? h.slice(1) : h);
 
   return (
-    <div className="tw">
-      <table className="tb">
+    <div className={fit ? 'tw tw-fit' : 'tw'}>
+      <table className={fit ? 'tb tb-fit' : 'tb'}>
         <thead>
           <tr>
             {headers.map((h) => (

@@ -351,10 +351,64 @@ h2.sc {
   overflow-x: auto;
 }
 
+.tw-fit {
+  overflow-x: visible;
+}
+
 .tb {
   width: 100%;
   border-collapse: collapse;
   min-width: 640px;
+}
+
+.tb-fit {
+  min-width: 0;
+  table-layout: fixed;
+}
+
+.tb-fit .in {
+  min-width: 0;
+}
+
+.form-wide {
+  width: 100%;
+  max-width: 1100px;
+}
+
+.form-wide .fl {
+  grid-template-columns: minmax(120px, 190px) minmax(0, 1fr);
+}
+
+.form-wide .tw-fit {
+  margin-top: 4px;
+}
+
+.tb-fit col.desc,
+.tb-fit th:first-child,
+.tb-fit td:first-child {
+  width: 36%;
+}
+
+.tb-fit th:nth-child(2),
+.tb-fit td:nth-child(2) {
+  width: 9%;
+}
+
+.tb-fit th:nth-child(3),
+.tb-fit td:nth-child(3),
+.tb-fit th:nth-child(4),
+.tb-fit td:nth-child(4) {
+  width: 16%;
+}
+
+.tb-fit th:nth-child(5),
+.tb-fit td:nth-child(5) {
+  width: 14%;
+}
+
+.tb-fit th:last-child,
+.tb-fit td:last-child {
+  width: 48px;
 }
 
 .tb th {

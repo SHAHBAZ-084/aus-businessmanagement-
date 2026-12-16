@@ -998,7 +998,7 @@ function AddInvoiceForm({ onBack }: { onBack: () => void }) {
     <>
       <h1 className="ti">Add Invoice</h1>
       <p className="mu">Invoices</p>
-      <div style={{ maxWidth: 520 }}>
+      <div className="form-wide">
         <FieldRow label="Date">
           <input className="in" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </FieldRow>
@@ -1036,6 +1036,7 @@ function AddInvoiceForm({ onBack }: { onBack: () => void }) {
           </label>
         </p>
         <DataTable
+          fit
           headers={['Description', 'Qty', 'Unit price', 'Tax', '>Amount', '']}
           rows={lines.map((l, i) => ({
             key: i,
@@ -1504,8 +1505,8 @@ function AddBillForm({
     <>
       <h1 className="ti">Add Bills</h1>
       <p className="mu">Bills</p>
-      <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
-      <div style={{ maxWidth: 420, flex: 1 }}>
+      <div className="form-wide" style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
+      <div style={{ flex: '1 1 420px', minWidth: 280, maxWidth: 640 }}>
         <FieldRow label="Date">
           <input className="in" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </FieldRow>
@@ -1626,8 +1627,8 @@ function AddBillForm({
       <div
         style={{
           minWidth: 220,
-          flex: 1,
-          maxWidth: 320,
+          flex: '1 1 240px',
+          maxWidth: 380,
           border: '2px dashed var(--bd)',
           borderRadius: 8,
           padding: 16,
