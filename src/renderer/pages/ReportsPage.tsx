@@ -41,6 +41,7 @@ type CustomDef = {
   columns: string[];
   filters?: Array<{ column: string; op: 'is' | 'contains' | 'gt' | 'lt'; value: string }>;
   sortColumn?: string;
+  groupByColumn?: string;
 };
 
 const DATASET_COLUMNS: Record<ReportDataset, string[]> = {
@@ -105,6 +106,8 @@ export function ReportsPage() {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [folioId, setFolioId] = useState(0);
   const [period, setPeriod] = useState('This Month');
+  const [groupByColumn, setGroupByColumn] = useState<string | null>(null);
+  const [dragCol, setDragCol] = useState<string | null>(null);
   const [savedReports, setSavedReports] = useState<
     Array<{ id: number; name: string; definition_json: string }>
   >([]);
@@ -191,6 +194,39 @@ export function ReportsPage() {
     const meta = STANDARD.find((s) => s.key === reportView.key);
     const displayTitle =
       customTitle || (reportView.kind === 'custom' ? result.title : meta?.title || result.title);
+    const cols = result.columns.map((c) => c.replace(/^>/, ''));
+    const moneyish = (c: string) =>
+      /amount|total|gross|net|tax|super|debit|credit|balance|quote|revenue|price|cost|profit/i.test(
+        c
+      );
+    const groupIdx = groupByColumn ? cols.indexOf(groupByColumn) : -1;
+
+    type OutRow =
+      | { kind: 'group'; key: string; label: string; count: number }
+      | { kind: 'data'; key: string; cells: Array<string | number> };
+
+    const displayRows: OutRow[] = [];
+    if (groupIdx >= 0) {
+      const buckets = new Map<string, Array<Array<string | number>>>();
+      for (const r of result.rows) {
+        const g = String(r.cells[groupIdx] ?? '–');
+        if (!buckets.has(g)) buckets.set(g, []);
+        buckets.get(g)!.push(r.cells);
+      }
+      const keys = [...buckets.keys()].sort((a, b) => a.localeCompare(b));
+      for (const g of keys) {
+        const items = buckets.get(g)!;
+        displayRows.push({ kind: 'group', key: `g-${g}`, label: g, count: items.length });
+        items.forEach((cells, i) =>
+          displayRows.push({ kind: 'data', key: `d-${g}-${i}`, cells })
+        );
+      }
+    } else {
+      result.rows.forEach((r, i) =>
+        displayRows.push({ kind: 'data', key: `r-${i}`, cells: r.cells })
+      );
+    }
+
     return (
       <>
         <div className="row">
@@ -205,6 +241,7 @@ export function ReportsPage() {
             className="b ol"
             onClick={() => {
               setCustomTitle('');
+              setGroupByColumn(null);
               setReportView({ kind: 'list' });
             }}
           >
@@ -224,6 +261,25 @@ export function ReportsPage() {
               <option>Last Month</option>
               <option>This Year</option>
             </select>
+            <b>Group by</b>
+            <select
+              className="in"
+              style={{ width: 180 }}
+              value={groupByColumn || ''}
+              onChange={(e) => setGroupByColumn(e.target.value || null)}
+            >
+              <option value="">None</option>
+              {cols.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+            {groupByColumn ? (
+              <button type="button" className="b ol" onClick={() => setGroupByColumn(null)}>
+                Clear group
+              </button>
+            ) : null}
             {reportView.key === 'folio_ledger' ? (
               <select
                 className="in"
@@ -244,20 +300,85 @@ export function ReportsPage() {
           <h2 className="sc" style={{ color: 'var(--tx)', fontSize: 22 }}>
             {biz?.name} – {displayTitle}
           </h2>
-          <p className="mu">Drag a column header and drop it here to group by that column</p>
-          <DataTable
-            headers={result.columns.map((c) =>
-              /amount|total|gross|net|tax|super|debit|credit|balance|quote|revenue|price|cost|profit/i.test(
-                c
-              )
-                ? `>${c}`
-                : c
-            )}
-            rows={result.rows.map((r, i) => ({
-              key: i,
-              cells: r.cells,
-            }))}
-          />
+          <div
+            className="em"
+            style={{
+              border: '1px dashed var(--bd, #ccc)',
+              padding: 10,
+              marginBottom: 12,
+              background: dragCol ? 'rgba(59,125,196,0.08)' : undefined,
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const col = e.dataTransfer.getData('text/plain') || dragCol;
+              if (col && cols.includes(col)) setGroupByColumn(col);
+              setDragCol(null);
+            }}
+          >
+            {groupByColumn
+              ? `Grouped by ${groupByColumn}. Drag another column header here to change.`
+              : 'Drag a column header and drop it here to group by that column'}
+          </div>
+          <div className="tw">
+            <table className="tb">
+              <thead>
+                <tr>
+                  {cols.map((c) => (
+                    <th
+                      key={c}
+                      className={moneyish(c) ? 'r' : undefined}
+                      draggable
+                      onDragStart={(e) => {
+                        setDragCol(c);
+                        e.dataTransfer.setData('text/plain', c);
+                        e.dataTransfer.effectAllowed = 'copy';
+                      }}
+                      onDragEnd={() => setDragCol(null)}
+                      style={{ cursor: 'grab' }}
+                      title="Drag to the group box above"
+                    >
+                      {c}
+                      {groupByColumn === c ? ' ★' : ''}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {displayRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={cols.length} className="em">
+                      Nothing to show here yet.
+                    </td>
+                  </tr>
+                ) : (
+                  displayRows.map((row) =>
+                    row.kind === 'group' ? (
+                      <tr key={row.key}>
+                        <td
+                          colSpan={cols.length}
+                          style={{ fontWeight: 700, background: 'var(--sf, #f5f5f5)' }}
+                        >
+                          {groupByColumn}: {row.label}{' '}
+                          <span className="mu">({row.count})</span>
+                        </td>
+                      </tr>
+                    ) : (
+                      <tr key={row.key}>
+                        {row.cells.map((cell, ci) => (
+                          <td key={ci} className={moneyish(cols[ci] || '') ? 'r' : undefined}>
+                            {cell}
+                          </td>
+                        ))}
+                      </tr>
+                    )
+                  )
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       </>
     );
@@ -289,10 +410,12 @@ export function ReportsPage() {
         columns: builder.columns.length ? builder.columns : datasetCols,
         filters: builder.filters?.filter((f) => f.column && f.value !== ''),
         sortColumn: builder.sortColumn || undefined,
+        groupByColumn: builder.groupByColumn || undefined,
       };
       const r = await window.api.reports.runCustom(def, activeBusinessId);
       setResult(r);
       setCustomTitle(builderName.trim() || builder.dataset);
+      setGroupByColumn(builder.groupByColumn || null);
       setReportView({ kind: 'custom', customDef: def });
     };
 
@@ -306,6 +429,7 @@ export function ReportsPage() {
         columns: builder.columns.length ? builder.columns : datasetCols,
         filters: builder.filters?.filter((f) => f.column && f.value !== ''),
         sortColumn: builder.sortColumn || undefined,
+        groupByColumn: builder.groupByColumn || undefined,
       };
       const res = await window.api.reports.saveCustom(builderName.trim(), def);
       if (!res.ok) {
@@ -457,8 +581,31 @@ export function ReportsPage() {
               ))}
             </select>
           </FieldRow>
+          <FieldRow label="Group by">
+            <select
+              className="in"
+              value={builder.groupByColumn || ''}
+              onChange={(e) =>
+                setBuilder({ ...builder, groupByColumn: e.target.value || undefined })
+              }
+            >
+              <option value="">None</option>
+              {datasetCols.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </FieldRow>
           <div className="row" style={{ marginTop: 16 }}>
-            <button type="button" className="b ol" onClick={() => void runPreview()}>
+            <button
+              type="button"
+              className="b ol"
+              onClick={async () => {
+                await runPreview();
+                if (builder.groupByColumn) setGroupByColumn(builder.groupByColumn);
+              }}
+            >
               Run
             </button>
             <button type="button" className="b bl" onClick={() => void saveCustom()}>
@@ -507,6 +654,7 @@ export function ReportsPage() {
                       try {
                         const def = JSON.parse(s.definition_json) as CustomDef;
                         setCustomTitle(s.name);
+                        setGroupByColumn(def.groupByColumn || null);
                         setReportView({ kind: 'custom', customDef: def });
                       } catch {
                         showToast('Could not open saved report');

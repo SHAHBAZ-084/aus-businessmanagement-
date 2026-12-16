@@ -404,7 +404,8 @@ function TransactionsView() {
           }
         >
           <p className="mu">
-            Rows whose amount matches an unpaid invoice are pre-matched. Tick the receipts to create.
+            Rows are pre-matched when the amount equals an unpaid invoice. Change Match to pick
+            another invoice, then tick Import.
           </p>
           <DataTable
             headers={['', 'Date', 'Description', 'Amount', 'Match']}
@@ -428,7 +429,34 @@ function TransactionsView() {
                 <span key="a" className="gn">
                   +{formatMoney(r.amount_cents)}
                 </span>,
-                r.matched_label || '–',
+                <select
+                  key="m"
+                  className="in"
+                  style={{ width: 220 }}
+                  value={r.matched_invoice_number || ''}
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={(e) => {
+                    const no = e.target.value || null;
+                    const inv = invoices.find((x) => x.number === no);
+                    const next = [...importRows];
+                    next[i] = {
+                      ...r,
+                      matched_invoice_number: no,
+                      matched_label: inv
+                        ? `${inv.number} - ${inv.client_name || ''}`
+                        : '',
+                      import: Boolean(no),
+                    };
+                    setImportRows(next);
+                  }}
+                >
+                  <option value="">— none —</option>
+                  {invoices.map((inv) => (
+                    <option key={inv.number} value={inv.number}>
+                      {inv.number} – {inv.client_name} – {formatMoney(inv.total_cents)}
+                    </option>
+                  ))}
+                </select>,
               ],
             }))}
           />
@@ -495,6 +523,7 @@ function InvoicesView() {
   const [rows, setRows] = useState<Invoice[]>([]);
   const [preview, setPreview] = useState<string | null>(null);
   const [previewNo, setPreviewNo] = useState<string | null>(null);
+  const [repeatingOpen, setRepeatingOpen] = useState(false);
 
   const tab = tabs.inv || 'Due';
 
@@ -570,6 +599,9 @@ function InvoicesView() {
         >
           Add Invoices
         </button>
+        <button type="button" className="b ol" onClick={() => setRepeatingOpen(true)}>
+          Repeating
+        </button>
         <button
           type="button"
           className="b st"
@@ -604,6 +636,15 @@ function InvoicesView() {
           };
         })}
       />
+
+      {repeatingOpen ? (
+        <RepeatingInvoicesModal
+          onClose={() => {
+            setRepeatingOpen(false);
+            bumpRefresh();
+          }}
+        />
+      ) : null}
 
       {preview && previewNo ? (
         <Modal
@@ -667,6 +708,189 @@ function InvoicesView() {
         </Modal>
       ) : null}
     </>
+  );
+}
+
+function RepeatingInvoicesModal({ onClose }: { onClose: () => void }) {
+  const activeBusinessId = useAppStore((s) => s.activeBusinessId);
+  const showToast = useAppStore((s) => s.showToast);
+  const [rows, setRows] = useState<
+    Array<{
+      id: number;
+      client_id: number;
+      client_name?: string;
+      description: string;
+      amount_cents: number;
+      next_date: string;
+      every: 'Weekly' | 'Monthly';
+      active: number;
+    }>
+  >([]);
+  const [clients, setClients] = useState<Contact[]>([]);
+  const [clientId, setClientId] = useState(0);
+  const [description, setDescription] = useState('');
+  const [amount, setAmount] = useState('');
+  const [nextDate, setNextDate] = useState(getTodayISO());
+  const [every, setEvery] = useState<'Weekly' | 'Monthly'>('Monthly');
+
+  const reload = useCallback(async () => {
+    const [list, contacts] = await Promise.all([
+      window.api.repeating.list(activeBusinessId),
+      window.api.contacts.list(activeBusinessId, 'Client'),
+    ]);
+    setRows(list);
+    setClients(contacts);
+    if (!clientId && contacts[0]) setClientId(contacts[0].id);
+  }, [activeBusinessId, clientId]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const save = async () => {
+    const cents = Math.round(Number(amount || 0) * 100);
+    const res = await window.api.repeating.save({
+      business_id: activeBusinessId,
+      client_id: clientId,
+      description,
+      amount_cents: cents,
+      next_date: nextDate,
+      every,
+    });
+    if (!res.ok) {
+      showToast(res.error || 'Could not save');
+      return;
+    }
+    setDescription('');
+    setAmount('');
+    showToast('Saved');
+    await reload();
+  };
+
+  return (
+    <Modal
+      title="Repeating invoices"
+      onClose={onClose}
+      width={720}
+      footer={
+        <>
+          <button
+            type="button"
+            className="b bl"
+            onClick={async () => {
+              const res = await window.api.repeating.generateDue(activeBusinessId);
+              if (!res.ok) {
+                showToast(res.error || 'Could not generate');
+                return;
+              }
+              showToast(
+                res.created
+                  ? `${res.created} draft invoice(s) created`
+                  : 'No repeating invoices due'
+              );
+              await reload();
+            }}
+          >
+            Generate due
+          </button>
+          <button type="button" className="b ol" onClick={onClose}>
+            Close
+          </button>
+        </>
+      }
+    >
+      <p className="mu">
+        Active schedules create draft invoices on Generate due (or when next date is reached).
+      </p>
+      <DataTable
+        headers={['Client', 'Description', 'Every', 'Next', '>Amount', 'Status', '']}
+        rows={rows.map((r) => ({
+          key: r.id,
+          cells: [
+            r.client_name || '–',
+            r.description,
+            r.every,
+            formatDateAU(r.next_date),
+            formatMoney(r.amount_cents),
+            r.active ? 'Active' : 'Paused',
+            <span key="a" className="row" style={{ gap: 4 }}>
+              <button
+                type="button"
+                className="b ol"
+                onClick={async (e) => {
+                  e.stopPropagation();
+                  await window.api.repeating.setActive(r.id, !r.active);
+                  await reload();
+                }}
+              >
+                {r.active ? 'Pause' : 'Resume'}
+              </button>
+              <button
+                type="button"
+                className="b ol"
+                onClick={async (e) => {
+                  e.stopPropagation();
+                  await window.api.repeating.delete(r.id);
+                  await reload();
+                }}
+              >
+                Delete
+              </button>
+            </span>,
+          ],
+        }))}
+      />
+      <h2 className="sc">Add repeating invoice</h2>
+      <FieldRow label="Client">
+        <select
+          className="in"
+          value={clientId}
+          onChange={(e) => setClientId(Number(e.target.value))}
+        >
+          {clients.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </FieldRow>
+      <FieldRow label="Description">
+        <input
+          className="in"
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+        />
+      </FieldRow>
+      <FieldRow label="Amount">
+        <input
+          className="in"
+          type="number"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+        />
+      </FieldRow>
+      <FieldRow label="Next date">
+        <input
+          className="in"
+          type="date"
+          value={nextDate}
+          onChange={(e) => setNextDate(e.target.value)}
+        />
+      </FieldRow>
+      <FieldRow label="Every">
+        <select
+          className="in"
+          value={every}
+          onChange={(e) => setEvery(e.target.value as 'Weekly' | 'Monthly')}
+        >
+          <option>Weekly</option>
+          <option>Monthly</option>
+        </select>
+      </FieldRow>
+      <button type="button" className="b bl" onClick={() => void save()}>
+        Save
+      </button>
+    </Modal>
   );
 }
 

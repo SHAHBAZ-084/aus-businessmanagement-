@@ -11,12 +11,17 @@ let mainWindow: BrowserWindow | null = null;
 function createMainWindow(): void {
   const preloadPath = path.join(__dirname, '..', 'preload', 'index.js');
 
+  const iconPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'assets', 'icon.png')
+    : path.join(__dirname, '..', '..', 'assets', 'icon.png');
+
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
     minWidth: 1100,
     minHeight: 700,
     title: APP_TITLE,
+    icon: iconPath,
     autoHideMenuBar: true,
     webPreferences: {
       preload: preloadPath,

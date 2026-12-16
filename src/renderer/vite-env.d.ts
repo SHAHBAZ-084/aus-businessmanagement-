@@ -173,6 +173,27 @@ interface WindowApi {
       paidDate?: string
     ) => Promise<OkResult>;
   };
+  repeating: {
+    list: (businessId: number) => Promise<
+      Array<{
+        id: number;
+        business_id: number;
+        client_id: number;
+        client_name?: string;
+        description: string;
+        amount_cents: number;
+        next_date: string;
+        every: 'Weekly' | 'Monthly';
+        active: number;
+      }>
+    >;
+    save: (input: Record<string, unknown>) => Promise<OkResult>;
+    setActive: (id: number, active: boolean) => Promise<OkResult>;
+    delete: (id: number) => Promise<OkResult>;
+    generateDue: (
+      businessId: number
+    ) => Promise<{ ok: boolean; created: number; error?: string }>;
+  };
   bills: {
     list: (businessId: number) => Promise<Bill[]>;
     get: (no: number) => Promise<Bill | null>;

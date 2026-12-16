@@ -555,56 +555,167 @@ export interface SaveContactInput {
   properties?: Array<{ id?: number; address: string; building_name?: string; notes?: string }>;
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const NAME_RE = /^[A-Za-z][A-Za-z\s'.-]*$/;
+const PHONE_RE = /^[+\d][\d\s().-]{5,19}$/;
+const ABN_RE = /^\d{11}$/;
+const TFN_RE = /^\d{8,9}$/;
+const WEBSITE_RE = /^(https?:\/\/)?([A-Za-z0-9-]+\.)+[A-Za-z]{2,}(\/.*)?$/i;
+
+function requireText(value: string | undefined | null, label: string): string | null {
+  if (!(value || '').trim()) return `${label} is required`;
+  return null;
+}
+
 export function saveContact(
   input: SaveContactInput,
   db: Database.Database = getDb()
 ): { ok: boolean; error?: string; contact?: Contact } {
+  const firstName = (input.first_name || '').trim();
+  const lastName = (input.last_name || '').trim();
+  const salutation = (input.salutation || '').trim();
+  const company = (input.company || '').trim();
+  const mobile = (input.mobile || '').trim();
+  const workPhone = (input.work_phone || '').trim();
+  const homePhone = (input.home_phone || '').trim();
+  const email = (input.email || '').trim();
+  const additionalEmail = (input.additional_email || '').trim();
+  const abnDigits = (input.abn || '').replace(/\s/g, '');
+  const billingAddress = (input.billing_address || '').trim();
+  const website = (input.website || '').trim();
+  const payee = (input.payee || '').trim();
+  const cleanBsb = (input.pay_bsb || '').replace(/[\s-]/g, '');
+  const cleanAcc = (input.pay_account || '').replace(/\s/g, '');
+
   const fullName = (
     input.type === 'Employee'
-      ? `${input.first_name || ''} ${input.last_name || ''}`.trim() || (input.company || '').trim()
-      : (input.company || '').trim() || `${input.first_name || ''} ${input.last_name || ''}`.trim()
+      ? `${firstName} ${lastName}`.trim() || company
+      : company || `${firstName} ${lastName}`.trim()
   ).trim();
 
   if (!fullName) return { ok: false, error: 'Type a name' };
 
-  const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (input.email && !emailRe.test(input.email.trim())) {
-    return { ok: false, error: 'Check the email address' };
-  }
-  if (input.additional_email && !emailRe.test(input.additional_email.trim())) {
-    return { ok: false, error: 'Check the email address' };
+  for (const [val, label] of [
+    [firstName, 'First name'],
+    [lastName, 'Last name'],
+    [salutation, 'Salutation'],
+    [mobile, 'Mobile phone'],
+    [workPhone, 'Work phone'],
+    [homePhone, 'Home phone'],
+    [email, 'Primary email'],
+    [additionalEmail, 'Additional email'],
+    [payee, 'Payee'],
+  ] as const) {
+    const miss = requireText(val, label);
+    if (miss) return { ok: false, error: miss };
   }
 
-  const cleanBsb = (input.pay_bsb || '').replace(/[\s-]/g, '');
-  if (cleanBsb && !/^\d{6}$/.test(cleanBsb)) {
-    return { ok: false, error: 'BSB must be 6 digits' };
+  for (const [val, label] of [
+    [firstName, 'First name'],
+    [lastName, 'Last name'],
+    [salutation, 'Salutation'],
+  ] as const) {
+    if (!NAME_RE.test(val)) return { ok: false, error: `${label} must be text only` };
   }
-  const cleanAcc = (input.pay_account || '').replace(/\s/g, '');
-  if (cleanAcc && !/^\d{6,9}$/.test(cleanAcc)) {
-    return { ok: false, error: 'Account number must be 6 to 9 digits' };
+  if (!/[A-Za-z]/.test(payee)) return { ok: false, error: 'Payee must include text' };
+
+  for (const [val, label] of [
+    [mobile, 'Mobile phone'],
+    [workPhone, 'Work phone'],
+    [homePhone, 'Home phone'],
+  ] as const) {
+    if (!PHONE_RE.test(val)) return { ok: false, error: `${label} must be a valid phone number` };
+  }
+
+  if (!EMAIL_RE.test(email)) return { ok: false, error: 'Check the email address' };
+  if (!EMAIL_RE.test(additionalEmail)) return { ok: false, error: 'Check the email address' };
+
+  if (!cleanBsb) return { ok: false, error: 'BSB is required' };
+  if (!/^\d{6}$/.test(cleanBsb)) return { ok: false, error: 'BSB must be 6 digits' };
+  if (!cleanAcc) return { ok: false, error: 'Account number is required' };
+  if (!/^\d{6,9}$/.test(cleanAcc)) return { ok: false, error: 'Account number must be 6 to 9 digits' };
+
+  if (input.type === 'Client' || input.type === 'Contractor') {
+    const missCompany = requireText(company, 'Company');
+    if (missCompany) return { ok: false, error: missCompany };
+    if (!abnDigits) return { ok: false, error: 'ABN is required' };
+    if (!ABN_RE.test(abnDigits)) return { ok: false, error: 'ABN must be 11 digits' };
+    if (
+      input.payment_terms_days == null ||
+      !Number.isFinite(Number(input.payment_terms_days)) ||
+      Number(input.payment_terms_days) < 0 ||
+      !Number.isInteger(Number(input.payment_terms_days))
+    ) {
+      return { ok: false, error: 'Payment terms must be a whole number of days' };
+    }
+  }
+
+  if (input.type === 'Client') {
+    const missBill = requireText(billingAddress, 'Billing address');
+    if (missBill) return { ok: false, error: missBill };
+  }
+
+  if (input.type === 'Contractor') {
+    if (!input.trade_item_id) return { ok: false, error: 'Choose a trade' };
+    const missBillAcc = requireText(input.bill_account, 'Bill account');
+    if (missBillAcc) return { ok: false, error: missBillAcc };
+    const missWeb = requireText(website, 'Website');
+    if (missWeb) return { ok: false, error: missWeb };
+    if (!WEBSITE_RE.test(website)) return { ok: false, error: 'Website must be a valid URL or domain' };
   }
 
   if (input.type === 'Employee') {
     const emp = input.employee || {};
+    if (!abnDigits) return { ok: false, error: 'TFN is required' };
+    if (!TFN_RE.test(abnDigits)) return { ok: false, error: 'TFN must be 8 or 9 digits' };
     if (!emp.role_item_id) return { ok: false, error: 'Choose a role' };
     if (!emp.pay_type_item_id) return { ok: false, error: 'Choose a pay type' };
     if (!(Number(emp.rate_cents || 0) > 0)) return { ok: false, error: 'Enter the rate' };
     const empNo = (emp.employee_no || '').trim();
-    if (empNo) {
-      const dup = db
-        .prepare(
-          'SELECT contact_id FROM employee_profiles WHERE employee_no = ? AND contact_id != ?'
-        )
-        .get(empNo, input.id || -1) as { contact_id: number } | undefined;
-      if (dup) return { ok: false, error: 'Employee Id is already used' };
-    }
-    if (emp.tax_scale_id) {
-      const scale = db
-        .prepare('SELECT tax_free_threshold FROM tax_scales WHERE id = ?')
-        .get(emp.tax_scale_id) as { tax_free_threshold: number } | undefined;
-      if (!scale) return { ok: false, error: 'Choose a tax scale' };
+    if (!empNo) return { ok: false, error: 'Employee Id is required' };
+    if (!/^\d+$/.test(empNo)) return { ok: false, error: 'Employee Id must be numeric' };
+    const dup = db
+      .prepare(
+        'SELECT contact_id FROM employee_profiles WHERE employee_no = ? AND contact_id != ?'
+      )
+      .get(empNo, input.id || -1) as { contact_id: number } | undefined;
+    if (dup) return { ok: false, error: 'Employee Id is already used' };
+    if (!emp.tax_scale_id) return { ok: false, error: 'Choose a tax scale' };
+    const scale = db
+      .prepare('SELECT tax_free_threshold FROM tax_scales WHERE id = ?')
+      .get(emp.tax_scale_id) as { tax_free_threshold: number } | undefined;
+    if (!scale) return { ok: false, error: 'Choose a tax scale' };
+    const missA1 = requireText(emp.address1, 'Address line 1');
+    if (missA1) return { ok: false, error: missA1 };
+    const missA2 = requireText(emp.address2, 'Address line 2');
+    if (missA2) return { ok: false, error: missA2 };
+    const missStart = requireText(emp.start_date, 'Start date');
+    if (missStart) return { ok: false, error: missStart };
+    const missSuper = requireText(emp.super_fund, 'Super fund name');
+    if (missSuper) return { ok: false, error: missSuper };
+    const missMem = requireText(emp.super_member_no, 'Super member number');
+    if (missMem) return { ok: false, error: missMem };
+    if (!/^[A-Za-z0-9][A-Za-z0-9\s-]{1,30}$/.test((emp.super_member_no || '').trim())) {
+      return { ok: false, error: 'Super member number is invalid' };
     }
   }
+
+  // Persist cleaned identifiers
+  input.abn = abnDigits;
+  input.pay_bsb = cleanBsb;
+  input.pay_account = cleanAcc;
+  input.first_name = firstName;
+  input.last_name = lastName;
+  input.salutation = salutation;
+  input.company = company;
+  input.mobile = mobile;
+  input.work_phone = workPhone;
+  input.home_phone = homePhone;
+  input.email = email;
+  input.additional_email = additionalEmail;
+  input.payee = payee;
+  input.billing_address = billingAddress;
+  input.website = website;
 
   const tx = db.transaction(() => {
     let contactId = input.id;

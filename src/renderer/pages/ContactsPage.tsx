@@ -600,6 +600,10 @@ export function ContactsPage() {
                       <td>{emp.employee_no}</td>
                     </tr>
                     <tr>
+                      <td>TFN</td>
+                      <td>{detail.abn || '–'}</td>
+                    </tr>
+                    <tr>
                       <td>Role</td>
                       <td>{emp.role_name || '–'}</td>
                     </tr>
@@ -1317,12 +1321,87 @@ function ContactEditForm({
     return out;
   };
 
+  const digitsOnly = (v: string) => v.replace(/\D/g, '');
+  const lettersOnly = (v: string) => v.replace(/[^A-Za-z\s'.-]/g, '');
+  const phoneOnly = (v: string) => v.replace(/[^\d+\s().-]/g, '');
+
+  const validateForm = (): string | null => {
+    const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    const nameRe = /^[A-Za-z][A-Za-z\s'.-]*$/;
+    const phoneRe = /^[+\d][\d\s().-]{5,19}$/;
+    const websiteRe = /^(https?:\/\/)?([A-Za-z0-9-]+\.)+[A-Za-z]{2,}(\/.*)?$/i;
+
+    if (!firstName.trim()) return 'First name is required';
+    if (!nameRe.test(firstName.trim())) return 'First name must be text only';
+    if (!lastName.trim()) return 'Last name is required';
+    if (!nameRe.test(lastName.trim())) return 'Last name must be text only';
+    if (!salutation.trim()) return 'Salutation is required';
+    if (!nameRe.test(salutation.trim())) return 'Salutation must be text only';
+    if (!mobile.trim()) return 'Mobile phone is required';
+    if (!phoneRe.test(mobile.trim())) return 'Mobile phone must be a valid phone number';
+    if (!workPhone.trim()) return 'Work phone is required';
+    if (!phoneRe.test(workPhone.trim())) return 'Work phone must be a valid phone number';
+    if (!homePhone.trim()) return 'Home phone is required';
+    if (!phoneRe.test(homePhone.trim())) return 'Home phone must be a valid phone number';
+    if (!email.trim()) return 'Primary email is required';
+    if (!emailRe.test(email.trim())) return 'Check the email address';
+    if (!additionalEmail.trim()) return 'Additional email is required';
+    if (!emailRe.test(additionalEmail.trim())) return 'Check the email address';
+    if (!payee.trim()) return 'Payee is required';
+    if (!/[A-Za-z]/.test(payee.trim())) return 'Payee must include text';
+    if (!digitsOnly(bsb)) return 'BSB is required';
+    if (!/^\d{6}$/.test(digitsOnly(bsb))) return 'BSB must be 6 digits';
+    if (!digitsOnly(account)) return 'Account number is required';
+    if (!/^\d{6,9}$/.test(digitsOnly(account))) return 'Account number must be 6 to 9 digits';
+
+    if (type === 'Client' || type === 'Contractor') {
+      if (!company.trim()) return 'Company is required';
+      if (!digitsOnly(abn)) return 'ABN is required';
+      if (!/^\d{11}$/.test(digitsOnly(abn))) return 'ABN must be 11 digits';
+      if (!Number.isInteger(Number(paymentTerms)) || Number(paymentTerms) < 0) {
+        return 'Payment terms must be a whole number of days';
+      }
+    }
+    if (type === 'Client' && !billingAddress.trim()) return 'Billing address is required';
+    if (type === 'Contractor') {
+      if (!tradeId) return 'Choose a trade';
+      if (!billAccount.trim()) return 'Bill account is required';
+      if (!website.trim()) return 'Website is required';
+      if (!websiteRe.test(website.trim())) return 'Website must be a valid URL or domain';
+    }
+    if (type === 'Employee') {
+      if (!digitsOnly(abn)) return 'TFN is required';
+      if (!/^\d{8,9}$/.test(digitsOnly(abn))) return 'TFN must be 8 or 9 digits';
+      if (!employeeNo.trim()) return 'Employee Id is required';
+      if (!/^\d+$/.test(employeeNo.trim())) return 'Employee Id must be numeric';
+      if (!roleId) return 'Choose a role';
+      if (!payTypeId) return 'Choose a pay type';
+      if (!(Number(rateDollars) > 0)) return 'Enter the rate';
+      if (!startDate) return 'Start date is required';
+      if (!address1.trim()) return 'Address line 1 is required';
+      if (!address2.trim()) return 'Address line 2 is required';
+      if (!taxScaleId) return 'Choose a tax scale';
+      if (!superFund.trim()) return 'Super fund name is required';
+      if (!superMem.trim()) return 'Super member number is required';
+    }
+    return null;
+  };
+
   const save = async () => {
     setSaveError('');
+    const clientErr = validateForm();
+    if (clientErr) {
+      setSaveError(clientErr);
+      showToast(clientErr);
+      return;
+    }
     const wantsDocs = type === 'Employee' || type === 'Contractor';
     const hasPendingDocs = documents.some((d) => d.pending_file);
     const firstPass = await window.api.contacts.save({
       ...buildBasePayload(contactId),
+      abn: digitsOnly(abn),
+      pay_bsb: digitsOnly(bsb),
+      pay_account: digitsOnly(account),
       documents:
         wantsDocs && contactId && !hasPendingDocs
           ? await prepareDocumentsForSave(contactId)
@@ -1339,6 +1418,9 @@ function ContactEditForm({
       const docPayload = await prepareDocumentsForSave(savedId);
       const secondPass = await window.api.contacts.save({
         ...buildBasePayload(savedId),
+        abn: digitsOnly(abn),
+        pay_bsb: digitsOnly(bsb),
+        pay_account: digitsOnly(account),
         documents: docPayload,
       });
       if (!secondPass.ok) {
@@ -1409,38 +1491,75 @@ function ContactEditForm({
             </select>
           </FieldRow>
           <FieldRow label="First name">
-            <input className="in" value={firstName} onChange={(e) => setFirstName(e.target.value)} />
+            <input
+              className="in"
+              value={firstName}
+              onChange={(e) => setFirstName(lettersOnly(e.target.value))}
+              required
+            />
           </FieldRow>
           <FieldRow label="Last name">
-            <input className="in" value={lastName} onChange={(e) => setLastName(e.target.value)} />
+            <input
+              className="in"
+              value={lastName}
+              onChange={(e) => setLastName(lettersOnly(e.target.value))}
+              required
+            />
           </FieldRow>
           <FieldRow label="Salutation">
             <input
               className="in"
               value={salutation}
-              onChange={(e) => setSalutation(e.target.value)}
+              onChange={(e) => setSalutation(lettersOnly(e.target.value))}
+              required
             />
           </FieldRow>
           <FieldRow label="Company name">
             <input className="in" value={company} onChange={(e) => setCompany(e.target.value)} />
           </FieldRow>
           <FieldRow label="Mobile phone">
-            <input className="in" value={mobile} onChange={(e) => setMobile(e.target.value)} />
+            <input
+              className="in"
+              inputMode="tel"
+              value={mobile}
+              onChange={(e) => setMobile(phoneOnly(e.target.value))}
+              required
+            />
           </FieldRow>
           <FieldRow label="Work phone">
-            <input className="in" value={workPhone} onChange={(e) => setWorkPhone(e.target.value)} />
+            <input
+              className="in"
+              inputMode="tel"
+              value={workPhone}
+              onChange={(e) => setWorkPhone(phoneOnly(e.target.value))}
+              required
+            />
           </FieldRow>
           <FieldRow label="Home phone">
-            <input className="in" value={homePhone} onChange={(e) => setHomePhone(e.target.value)} />
+            <input
+              className="in"
+              inputMode="tel"
+              value={homePhone}
+              onChange={(e) => setHomePhone(phoneOnly(e.target.value))}
+              required
+            />
           </FieldRow>
           <FieldRow label="Primary email">
-            <input className="in" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <input
+              className="in"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+            />
           </FieldRow>
           <FieldRow label="Additional email">
             <input
               className="in"
+              type="email"
               value={additionalEmail}
               onChange={(e) => setAdditionalEmail(e.target.value)}
+              required
             />
           </FieldRow>
           <FieldRow label="Labels">
@@ -1481,8 +1600,20 @@ function ContactEditForm({
               <FieldRow label="Employee Id">
                 <input
                   className="in"
+                  inputMode="numeric"
                   value={employeeNo}
-                  onChange={(e) => setEmployeeNo(e.target.value)}
+                  onChange={(e) => setEmployeeNo(digitsOnly(e.target.value))}
+                  required
+                />
+              </FieldRow>
+              <FieldRow label="TFN">
+                <input
+                  className="in"
+                  inputMode="numeric"
+                  value={abn}
+                  onChange={(e) => setAbn(digitsOnly(e.target.value).slice(0, 9))}
+                  placeholder="8 or 9 digits"
+                  required
                 />
               </FieldRow>
               <FieldRow label="Role">
@@ -1591,21 +1722,32 @@ function ContactEditForm({
                 <input className="in" value={company} onChange={(e) => setCompany(e.target.value)} />
               </FieldRow>
               <FieldRow label="ABN">
-                <input className="in" value={abn} onChange={(e) => setAbn(e.target.value)} />
+                <input
+                  className="in"
+                  inputMode="numeric"
+                  value={abn}
+                  onChange={(e) => setAbn(digitsOnly(e.target.value).slice(0, 11))}
+                  placeholder="11 digits"
+                  required
+                />
               </FieldRow>
               <FieldRow label="Billing address">
                 <textarea
                   className="in"
                   value={billingAddress}
                   onChange={(e) => setBillingAddress(e.target.value)}
+                  required
                 />
               </FieldRow>
               <FieldRow label="Payment terms (days)">
                 <input
                   className="in"
                   type="number"
+                  min={0}
+                  step={1}
                   value={paymentTerms}
                   onChange={(e) => setPaymentTerms(Number(e.target.value))}
+                  required
                 />
               </FieldRow>
               <FieldRow label="Prices include GST">
@@ -1687,7 +1829,14 @@ function ContactEditForm({
                 </select>
               </FieldRow>
               <FieldRow label="ABN">
-                <input className="in" value={abn} onChange={(e) => setAbn(e.target.value)} />
+                <input
+                  className="in"
+                  inputMode="numeric"
+                  value={abn}
+                  onChange={(e) => setAbn(digitsOnly(e.target.value).slice(0, 11))}
+                  placeholder="11 digits"
+                  required
+                />
               </FieldRow>
               <FieldRow label="GST registered">
                 <Segmented
@@ -1702,6 +1851,7 @@ function ContactEditForm({
                   className="in"
                   value={billAccount}
                   onChange={(e) => setBillAccount(e.target.value)}
+                  required
                 >
                   <option value="">Select…</option>
                   {accounts.map((a) => (
@@ -1722,14 +1872,24 @@ function ContactEditForm({
                 </select>
               </FieldRow>
               <FieldRow label="Website">
-                <input className="in" value={website} onChange={(e) => setWebsite(e.target.value)} />
+                <input
+                  className="in"
+                  type="url"
+                  value={website}
+                  onChange={(e) => setWebsite(e.target.value)}
+                  placeholder="example.com"
+                  required
+                />
               </FieldRow>
               <FieldRow label="Payment terms (days)">
                 <input
                   className="in"
                   type="number"
+                  min={0}
+                  step={1}
                   value={paymentTerms}
                   onChange={(e) => setPaymentTerms(Number(e.target.value))}
+                  required
                 />
               </FieldRow>
             </>
@@ -1790,13 +1950,32 @@ function ContactEditForm({
         <>
           <h2 className="sc">Payment methods</h2>
           <FieldRow label="Payee">
-            <input className="in" value={payee} onChange={(e) => setPayee(e.target.value)} />
+            <input
+              className="in"
+              value={payee}
+              onChange={(e) => setPayee(e.target.value)}
+              required
+            />
           </FieldRow>
           <FieldRow label="BSB">
-            <input className="in" value={bsb} onChange={(e) => setBsb(e.target.value)} />
+            <input
+              className="in"
+              inputMode="numeric"
+              value={bsb}
+              onChange={(e) => setBsb(digitsOnly(e.target.value).slice(0, 6))}
+              placeholder="6 digits"
+              required
+            />
           </FieldRow>
           <FieldRow label="Account number">
-            <input className="in" value={account} onChange={(e) => setAccount(e.target.value)} />
+            <input
+              className="in"
+              inputMode="numeric"
+              value={account}
+              onChange={(e) => setAccount(digitsOnly(e.target.value).slice(0, 9))}
+              placeholder="6–9 digits"
+              required
+            />
           </FieldRow>
         </>
       ) : null}

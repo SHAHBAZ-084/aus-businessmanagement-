@@ -135,6 +135,15 @@ const api = {
     receivePayment: (number: string, businessId: number, paidDate?: string) =>
       ipcRenderer.invoke('invoices:receivePayment', number, businessId, paidDate),
   },
+  repeating: {
+    list: (businessId: number) => ipcRenderer.invoke('repeating:list', businessId),
+    save: (input: Record<string, unknown>) => ipcRenderer.invoke('repeating:save', input),
+    setActive: (id: number, active: boolean) =>
+      ipcRenderer.invoke('repeating:setActive', id, active),
+    delete: (id: number) => ipcRenderer.invoke('repeating:delete', id),
+    generateDue: (businessId: number) =>
+      ipcRenderer.invoke('repeating:generateDue', businessId),
+  },
   bills: {
     list: (businessId: number) => ipcRenderer.invoke('bills:list', businessId),
     listPage: (businessId: number, query?: Record<string, unknown>) =>

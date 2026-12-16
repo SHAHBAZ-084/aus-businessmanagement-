@@ -45,6 +45,7 @@ export function installBrowserApi(): void {
     jobs: channelProxy('jobs'),
     tasks: channelProxy('tasks'),
     invoices: channelProxy('invoices'),
+    repeating: channelProxy('repeating'),
     bills: channelProxy('bills'),
     transactions: channelProxy('transactions'),
     payroll: channelProxy('payroll'),

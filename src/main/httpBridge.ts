@@ -17,6 +17,7 @@ import * as backupSvc from './services/backup';
 import * as docSvc from './services/documents';
 import * as auditSvc from './services/audit';
 import * as searchSvc from './services/search';
+import * as repeatingSvc from './services/repeating';
 
 export const BRIDGE_PORT = 17865;
 
@@ -90,6 +91,12 @@ const handlers: Record<string, Handler> = {
   'invoices:markIssued': (number, businessId) => accSvc.markInvoiceIssued(number, businessId),
   'invoices:receivePayment': (number, businessId, paidDate) =>
     accSvc.receiveInvoicePayment(number, businessId, paidDate),
+  'repeating:list': (businessId) => repeatingSvc.listRepeatingInvoices(businessId),
+  'repeating:save': (input) => repeatingSvc.saveRepeatingInvoice(input),
+  'repeating:setActive': (id, active) => repeatingSvc.setRepeatingInvoiceActive(id, active),
+  'repeating:delete': (id) => repeatingSvc.deleteRepeatingInvoice(id),
+  'repeating:generateDue': (businessId) =>
+    repeatingSvc.generateDueRepeatingInvoices(businessId),
   'bills:list': (businessId) => accSvc.listBills(businessId),
   'bills:listPage': (businessId, query) => accSvc.listBillsPage(businessId, query || {}),
   'bills:get': (no) => accSvc.getBill(no),

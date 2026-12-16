@@ -692,9 +692,24 @@ a.lk,
 }
 
 .pp .ri {
-  margin-left: auto;
-  width: 52%;
-  margin-top: 10px;
+  float: right;
+  clear: both;
+  text-align: right;
+  margin: 10px 0 16px;
+  max-width: 55%;
+}
+
+.pp .ri > div {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.pp .ri .inv-logo {
+  margin-bottom: 8px;
+}
+
+.pp .ri .inv-gap {
+  height: 10px;
 }
 
 .pp table {

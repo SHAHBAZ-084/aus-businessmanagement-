@@ -17,6 +17,7 @@ import * as backupSvc from './services/backup';
 import * as docSvc from './services/documents';
 import * as auditSvc from './services/audit';
 import * as searchSvc from './services/search';
+import * as repeatingSvc from './services/repeating';
 
 export function registerIpcHandlers(onRestartRequested?: () => void): void {
   // Auth
@@ -155,6 +156,17 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
     'invoices:receivePayment',
     (_e, number: string, businessId: number, paidDate?: string) =>
       accSvc.receiveInvoicePayment(number, businessId, paidDate)
+  );
+  ipcMain.handle('repeating:list', (_e, businessId: number) =>
+    repeatingSvc.listRepeatingInvoices(businessId)
+  );
+  ipcMain.handle('repeating:save', (_e, input) => repeatingSvc.saveRepeatingInvoice(input));
+  ipcMain.handle('repeating:setActive', (_e, id: number, active: boolean) =>
+    repeatingSvc.setRepeatingInvoiceActive(id, active)
+  );
+  ipcMain.handle('repeating:delete', (_e, id: number) => repeatingSvc.deleteRepeatingInvoice(id));
+  ipcMain.handle('repeating:generateDue', (_e, businessId: number) =>
+    repeatingSvc.generateDueRepeatingInvoices(businessId)
   );
 
   ipcMain.handle('bills:list', (_e, businessId: number) => accSvc.listBills(businessId));

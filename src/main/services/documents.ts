@@ -19,6 +19,17 @@ function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
+/** Unit price on tax invoices is always exclusive of GST. */
+function unitPriceExTaxCents(l: {
+  quantity: number;
+  unit_price_cents: number;
+  net_cents: number;
+}): number {
+  const qty = Number(l.quantity) || 0;
+  if (qty > 0) return Math.round(Number(l.net_cents) / qty);
+  return Number(l.unit_price_cents) || 0;
+}
+
 function renderLogoHtml(biz: Business, heightPx: number): string {
   if (biz.logo_data_url) {
     return `<img src="${biz.logo_data_url}" alt="${escapeHtml(biz.name)}" style="height:${heightPx}px;max-width:${heightPx * 4}px;object-fit:contain">`;
@@ -106,7 +117,7 @@ export function renderInvoiceHtml(
           'business.name': biz.name,
           'business.address': biz.address,
           'business.abn': biz.abn,
-          'business.logo': renderLogoHtml(biz, 60),
+          'business.logo': renderLogoHtml(biz, 72),
           'bank.name': biz.bank_name,
           'bank.bsb': biz.bsb,
           'bank.account': biz.account_no,
@@ -125,7 +136,8 @@ export function renderInvoiceHtml(
           lines: lines.map((l) => ({
             description: l.description,
             quantity: String(l.quantity),
-            unit_price: formatMoney(l.unit_price_cents),
+            // Unit price is always ex-GST (matches Amount when qty = 1)
+            unit_price: formatMoney(unitPriceExTaxCents(l)),
             amount: formatMoney(l.net_cents),
           })),
         }
@@ -137,10 +149,11 @@ export function renderInvoiceHtml(
   const lineRows = lines
     .map((l) => {
       const star = isTaxIncluded && l.rate_used === 0 ? ' *' : '';
+      const unitExTax = unitPriceExTaxCents(l);
       return `<tr>
         <td>${escapeHtml(l.description)}${star}</td>
         <td class="r">${l.quantity}</td>
-        <td class="r">${formatMoney(l.unit_price_cents)}</td>
+        <td class="r">${formatMoney(unitExTax)}</td>
         <td class="r">${formatMoney(l.net_cents)}</td>
       </tr>`;
     })
@@ -185,21 +198,23 @@ export function renderInvoiceHtml(
     ? `<p style="white-space:pre-line">${escapeHtml(settings.payment_instructions)}</p>`
     : '';
 
+  const jobSuffix =
+    settings.show_job_no_on_invoices && inv.job_no ? ` (Job #${inv.job_no})` : '';
+
   return `<div class="pp">
-    <span style="float:right">${renderLogoHtml(biz, 60)}</span>
     <div class="tt">TAX INVOICE</div>
     ${inv.property_building ? `<div class="sb">${escapeHtml(inv.property_building)}</div>` : ''}
     <div class="ri">
-      <b>${escapeHtml(biz.name)}</b><br>
-      ${escapeHtml(biz.address)}<br><br>
-      <b>Invoice No:</b> ${escapeHtml(inv.number)}<br>
-      <b>Invoice Ref:</b> ${escapeHtml(inv.reference)}${
-    settings.show_job_no_on_invoices && inv.job_no ? ` (Job #${inv.job_no})` : ''
-  }<br>
-      <b>Date:</b> ${formatDateAU(inv.issue_date)}<br>
-      <b>ABN:</b> ${escapeHtml(biz.abn)}
+      <div class="inv-logo">${renderLogoHtml(biz, 72)}</div>
+      <div><b>${escapeHtml(biz.name)}</b></div>
+      <div>${escapeHtml(biz.address)}</div>
+      <div class="inv-gap"></div>
+      <div><b>Invoice No:</b> ${escapeHtml(inv.number)}</div>
+      <div><b>Invoice Ref:</b> ${escapeHtml(inv.reference)}${jobSuffix}</div>
+      <div><b>Date:</b> ${formatDateAU(inv.issue_date)}</div>
+      <div><b>ABN:</b> ${escapeHtml(biz.abn)}</div>
     </div>
-    <p>To<br><b>${escapeHtml(inv.client_name || '')}${
+    <p style="clear:both">To<br><b>${escapeHtml(inv.client_name || '')}${
     shortProp ? ` – ${escapeHtml(shortProp)}` : ''
   }</b></p>
     <table>
@@ -439,7 +454,7 @@ function renderContactCardHtml(c: Contact): string {
       <tr><td>Full name</td><td>${escapeHtml(c.name)}</td></tr>
       <tr><td>Mobile</td><td>${escapeHtml(c.mobile)}</td></tr>
       <tr><td>Email</td><td>${escapeHtml(c.email)}</td></tr>
-      <tr><td>ABN</td><td>${escapeHtml(c.abn)}</td></tr>
+      <tr><td>${c.type === 'Employee' ? 'TFN' : 'ABN'}</td><td>${escapeHtml(c.abn)}</td></tr>
       <tr><td>Balance</td><td>${formatMoney(c.balance_cents || 0)}</td></tr>
     </table>
   </div>`;
@@ -456,7 +471,10 @@ function wrapPrintHtml(innerHtml: string): string {
   .pp { background: #fff; color: #111; font-size: 13.5px; }
   .pp .tt { text-align: center; font-size: 24px; font-weight: 800; margin: 6px 0 2px; }
   .pp .sb { text-align: center; font-weight: 700; font-size: 12px; }
-  .pp .ri { margin-left: auto; width: 52%; margin-top: 10px; }
+  .pp .ri { float: right; clear: both; text-align: right; margin: 10px 0 16px; max-width: 55%; }
+  .pp .ri > div { text-align: right; white-space: nowrap; }
+  .pp .ri .inv-logo { margin-bottom: 8px; }
+  .pp .ri .inv-gap { height: 10px; }
   .pp table { width: 100%; border-collapse: collapse; margin: 16px 0; }
   .pp th { text-align: left; border-bottom: 2px solid #888; padding: 6px 4px; }
   .pp td { padding: 8px 4px; }
