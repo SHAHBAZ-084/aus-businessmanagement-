@@ -17,6 +17,9 @@ export function JobsPage() {
   const businesses = useAppStore((s) => s.businesses);
 
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [statusCounts, setStatusCounts] = useState<number[]>([0, 0, 0, 0, 0, 0]);
   const [filter, setFilter] = useState('');
   const [newOpen, setNewOpen] = useState(false);
   const [activeJob, setActiveJob] = useState<Job | null>(null);
@@ -55,41 +58,67 @@ export function JobsPage() {
 
   useEffect(() => {
     void (async () => {
-      const [j, p, e, c] = await Promise.all([
-        window.api.jobs.list(activeBusinessId),
+      const statusIdx = JOB_STATUSES.indexOf(tab as (typeof JOB_STATUSES)[number]);
+      const pageQuery: Record<string, unknown> = { limit: 50 };
+      if (tab === 'Active') pageQuery.activeOnly = true;
+      else if (statusIdx >= 0) pageQuery.status = statusIdx;
+      const [page, p, e, c, dash] = await Promise.all([
+        window.api.jobs.listPage(activeBusinessId, pageQuery),
         window.api.properties.list(activeBusinessId),
         window.api.contacts.list(activeBusinessId, 'Employee'),
         window.api.contacts.list(activeBusinessId, 'Contractor'),
+        window.api.reports.dashboard(activeBusinessId),
       ]);
-      setJobs(j);
+      setJobs(page.rows);
+      setNextCursor(page.nextCursor);
       setProperties(p);
       setEmployees(e);
       setContractors(c);
+      const breakdown = (dash.active_jobs_breakdown as number[]) || [];
+      setStatusCounts([
+        breakdown[0] || 0,
+        breakdown[1] || 0,
+        breakdown[2] || 0,
+        breakdown[3] || 0,
+        dash.jobs_finished ?? dash.jobs_to_move?.to_invoice ?? 0,
+        dash.jobs_closed ?? 0,
+      ]);
       setPresets(await window.api.jobs.listPresets(activeBusinessId) as Array<{
         id: number;
         name: string;
         payload: Record<string, unknown>;
       }>);
     })();
-  }, [activeBusinessId, refreshTick]);
+  }, [activeBusinessId, refreshTick, tab]);
+
+  const loadMoreJobs = async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const statusIdx = JOB_STATUSES.indexOf(tab as (typeof JOB_STATUSES)[number]);
+      const pageQuery: Record<string, unknown> = { limit: 50, cursor: nextCursor };
+      if (tab === 'Active') pageQuery.activeOnly = true;
+      else if (statusIdx >= 0) pageQuery.status = statusIdx;
+      const page = await window.api.jobs.listPage(activeBusinessId, pageQuery);
+      setJobs((prev) => [...prev, ...page.rows]);
+      setNextCursor(page.nextCursor);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const filtered = useMemo(() => {
     let list = [...jobs];
-    if (tab === 'Active') list = list.filter((j) => j.status < 4);
-    else {
-      const idx = JOB_STATUSES.indexOf(tab as (typeof JOB_STATUSES)[number]);
-      if (idx >= 0) list = list.filter((j) => j.status === idx);
-    }
     if (filter) {
       const q = filter.toLowerCase();
       list = list.filter(
         (j) => j.summary.toLowerCase().includes(q) || String(j.job_no).includes(q)
       );
     }
-    return list.sort((a, b) => b.job_no - a.job_no);
-  }, [jobs, tab, filter]);
+    return list;
+  }, [jobs, filter]);
 
-  const count = (s: number) => jobs.filter((j) => j.status === s).length;
+  const count = (s: number) => statusCounts[s] ?? 0;
 
   const openJob = async (no: number) => {
     const j = await window.api.jobs.get(no);
@@ -273,34 +302,44 @@ export function JobsPage() {
         />
       </div>
       {filtered.length ? (
-        <DataTable
-          headers={[
-            'Job #',
-            'Summary',
-            'Property',
-            'Client',
-            'Assigned',
-            'Due',
-            'Priority',
-            'Status',
-            '>Quote',
-          ]}
-          rows={filtered.map((j) => ({
-            key: j.job_no,
-            onClick: () => void openJob(j.job_no),
-            cells: [
-              j.job_no,
-              j.summary,
-              j.property_address?.split(',')[0] || '–',
-              j.client_name || '–',
-              j.assigned_name || <span className="mu">Unassigned</span>,
-              formatDateAU(j.due_date),
-              <Pill key="p" label={j.priority} />,
-              <Pill key="s" label={JOB_STATUSES[j.status]} />,
-              j.quote_total_cents ? formatMoney(j.quote_total_cents) : '–',
-            ],
-          }))}
-        />
+        <>
+          <DataTable
+            headers={[
+              'Job #',
+              'Summary',
+              'Property',
+              'Client',
+              'Assigned',
+              'Due',
+              'Priority',
+              'Status',
+              '>Quote',
+            ]}
+            rows={filtered.map((j) => ({
+              key: j.job_no,
+              onClick: () => void openJob(j.job_no),
+              cells: [
+                j.job_no,
+                j.summary,
+                j.property_address?.split(',')[0] || '–',
+                j.client_name || '–',
+                j.assigned_name || <span className="mu">Unassigned</span>,
+                formatDateAU(j.due_date),
+                <Pill key="p" label={j.priority} />,
+                <Pill key="s" label={JOB_STATUSES[j.status]} />,
+                j.quote_total_cents ? formatMoney(j.quote_total_cents) : '–',
+              ],
+            }))}
+          />
+          {nextCursor ? (
+            <div className="row" style={{ marginTop: 10 }}>
+              <button type="button" className="b ol" disabled={loadingMore} onClick={() => void loadMoreJobs()}>
+                {loadingMore ? 'Loading…' : 'Load more'}
+              </button>
+              <span className="mu">Showing {filtered.length}</span>
+            </div>
+          ) : null}
+        </>
       ) : (
         <div className="em">
           No {tab} jobs

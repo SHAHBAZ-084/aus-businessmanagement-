@@ -86,6 +86,7 @@ const handlers: Record<string, Handler> = {
   'tasks:deletePreset': (id) => jobSvc.deletePresetTemplate(id),
   'invoices:list': (businessId) => accSvc.listInvoices(businessId),
   'invoices:listPage': (businessId, query) => accSvc.listInvoicesPage(businessId, query || {}),
+  'invoices:stats': (businessId) => accSvc.getInvoiceStats(businessId),
   'invoices:get': (number, businessId) => accSvc.getInvoiceByNumber(number, businessId),
   'invoices:create': (draft) => accSvc.createInvoice(draft),
   'invoices:markIssued': (number, businessId) => accSvc.markInvoiceIssued(number, businessId),
@@ -99,6 +100,7 @@ const handlers: Record<string, Handler> = {
     repeatingSvc.generateDueRepeatingInvoices(businessId),
   'bills:list': (businessId) => accSvc.listBills(businessId),
   'bills:listPage': (businessId, query) => accSvc.listBillsPage(businessId, query || {}),
+  'bills:stats': (businessId) => accSvc.getBillStats(businessId),
   'bills:get': (no) => accSvc.getBill(no),
   'bills:create': (bill) => accSvc.saveBill(bill),
   'bills:pay': (nos) => accSvc.payBills(nos),
@@ -106,6 +108,8 @@ const handlers: Record<string, Handler> = {
   'transactions:list': (businessId) => accSvc.listTransactions(businessId),
   'transactions:listPage': (businessId, query) =>
     accSvc.listTransactionsPage(businessId, query || {}),
+  'transactions:stats': (businessId, query) =>
+    accSvc.getTransactionStats(businessId, query || {}),
   'transactions:addReceipt': (invoiceNumber, businessId) =>
     accSvc.receiveInvoicePayment(invoiceNumber, businessId),
   'transactions:addPayment': (billNo) => accSvc.payBills([billNo]),

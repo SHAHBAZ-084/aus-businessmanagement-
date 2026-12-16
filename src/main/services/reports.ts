@@ -38,144 +38,203 @@ export function getDashboardData(
     staffName = staff?.name ?? null;
   }
 
-  let jobs = db.prepare('SELECT * FROM jobs WHERE business_id = ?').all(businessId) as Array<{
-    job_no: number;
-    status: number;
-    assigned_contact_id: number | null;
-  }>;
-  if (staffContactId) {
-    jobs = jobs.filter((j) => j.assigned_contact_id === staffContactId);
-  }
-  const invs = db.prepare('SELECT * FROM invoices WHERE business_id = ?').all(businessId) as Array<{
-    id: number;
-    issue_date: string;
-    due_date: string;
-    is_draft: number;
-    paid_date: string | null;
-    net_cents: number;
-    total_cents: number;
-  }>;
-  const bills = db.prepare('SELECT * FROM bills WHERE business_id = ?').all(businessId) as Array<{
-    bill_no: number;
-    due_date: string;
-    paid_date: string | null;
-    total_cents: number;
-  }>;
-  let tasks = db
-    .prepare('SELECT status, due_date, assignee FROM tasks WHERE business_id = ?')
-    .all(businessId) as Array<{ status: number; due_date: string | null; assignee: string }>;
-  if (staffName) {
-    tasks = tasks.filter((t) => t.assignee === staffName);
-  }
+  const jobFilter = staffContactId
+    ? ' AND assigned_contact_id = ?'
+    : '';
+  const jobParams: unknown[] = staffContactId ? [businessId, staffContactId] : [businessId];
 
-  const activeJobs = jobs.filter((j) => j.status < 4);
-  const unpaidIssued = invs.filter((i) => !i.paid_date && !i.is_draft);
-  const overdueInvs = unpaidIssued.filter((i) => i.due_date < today);
-  const unpaidBills = bills.filter((b) => !b.paid_date);
-  const overdueBills = unpaidBills.filter((b) => b.due_date < today);
+  const jobCounts = db
+    .prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN status < 4 THEN 1 ELSE 0 END), 0) AS active_jobs,
+         COALESCE(SUM(CASE WHEN status = 0 THEN 1 ELSE 0 END), 0) AS st0,
+         COALESCE(SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END), 0) AS st1,
+         COALESCE(SUM(CASE WHEN status = 2 THEN 1 ELSE 0 END), 0) AS st2,
+         COALESCE(SUM(CASE WHEN status = 3 THEN 1 ELSE 0 END), 0) AS st3,
+         COALESCE(SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END), 0) AS to_approve,
+         COALESCE(SUM(CASE WHEN status = 2 AND assigned_contact_id IS NULL THEN 1 ELSE 0 END), 0) AS to_assign,
+         COALESCE(SUM(CASE WHEN status = 4 THEN 1 ELSE 0 END), 0) AS to_invoice,
+         COALESCE(SUM(CASE WHEN status = 5 THEN 1 ELSE 0 END), 0) AS st5
+       FROM jobs WHERE business_id = ?${jobFilter}`
+    )
+    .get(...jobParams) as Record<string, number>;
+
+  const invAgg = db
+    .prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN paid_date IS NULL AND is_draft = 0 THEN total_cents ELSE 0 END), 0) AS invoices_due_cents,
+         COALESCE(SUM(CASE WHEN paid_date IS NULL AND is_draft = 0 THEN 1 ELSE 0 END), 0) AS unpaid_issued,
+         COALESCE(SUM(CASE WHEN paid_date IS NULL AND is_draft = 0 AND due_date < ? THEN 1 ELSE 0 END), 0) AS overdue_count
+       FROM invoices WHERE business_id = ?`
+    )
+    .get(today, businessId) as {
+    invoices_due_cents: number;
+    unpaid_issued: number;
+    overdue_count: number;
+  };
+
+  const billAgg = db
+    .prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN paid_date IS NULL THEN total_cents ELSE 0 END), 0) AS bills_due_cents,
+         COALESCE(SUM(CASE WHEN paid_date IS NULL AND due_date < ? THEN 1 ELSE 0 END), 0) AS bills_overdue
+       FROM bills WHERE business_id = ?`
+    )
+    .get(today, businessId) as { bills_due_cents: number; bills_overdue: number };
+
+  const taskFilter = staffName ? ' AND assignee = ?' : '';
+  const taskParams: unknown[] = staffName
+    ? [today, today, businessId, staffName]
+    : [today, today, businessId];
+  const taskAgg = db
+    .prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN status < 3 AND due_date IS NOT NULL AND due_date < ? THEN 1 ELSE 0 END), 0) AS overdue,
+         COALESCE(SUM(CASE WHEN status < 3 AND due_date = ? THEN 1 ELSE 0 END), 0) AS due_today,
+         COALESCE(SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END), 0) AS in_progress,
+         COALESCE(SUM(CASE WHEN status = 3 THEN 1 ELSE 0 END), 0) AS completed
+       FROM tasks WHERE business_id = ?${taskFilter}`
+    )
+    .get(...taskParams) as {
+    overdue: number;
+    due_today: number;
+    in_progress: number;
+    completed: number;
+  };
 
   const payRun = calculatePayRun(businessId, db);
-  let leaves = listLeaveEntries(businessId, db);
-  if (staffContactId) {
-    leaves = leaves.filter((l) => l.contact_id === staffContactId);
-  }
-  const onLeaveToday = leaves.filter((l) => l.first_day <= today && l.last_day >= today).length;
+  const leaveSql = staffContactId
+    ? `SELECT COUNT(*) AS c FROM leave_entries le
+       JOIN contacts c ON c.id = le.contact_id
+       WHERE c.business_id = ? AND le.contact_id = ? AND le.first_day <= ? AND le.last_day >= ?`
+    : `SELECT COUNT(*) AS c FROM leave_entries le
+       JOIN contacts c ON c.id = le.contact_id
+       WHERE c.business_id = ? AND le.first_day <= ? AND le.last_day >= ?`;
+  const leaveParams = staffContactId
+    ? [businessId, staffContactId, today, today]
+    : [businessId, today, today];
+  const onLeaveToday = (db.prepare(leaveSql).get(...leaveParams) as { c: number }).c;
 
-  const openTasks = tasks.filter((t) => t.status < 3);
-  const tasksOverdue = openTasks.filter((t) => t.due_date && t.due_date < today).length;
-  const tasksDueToday = openTasks.filter((t) => t.due_date === today).length;
-
-  // Arrears line over last arrears_chart_days
+  // Arrears sparkline: one narrow SELECT, then O(days) over that set (not N full scans)
   const arrDays = Math.max(7, Number(settings.arrears_chart_days || 30));
+  const windowStart = addDaysISO(today, -(arrDays - 1));
+  const arrearsRows = db
+    .prepare(
+      `SELECT issue_date, due_date, paid_date
+       FROM invoices
+       WHERE business_id = ? AND is_draft = 0
+         AND issue_date <= ?
+         AND (paid_date IS NULL OR paid_date > ?)`
+    )
+    .all(businessId, today, windowStart) as Array<{
+    issue_date: string;
+    due_date: string;
+    paid_date: string | null;
+  }>;
   const arrearsPoints: number[] = [];
   for (let d = arrDays - 1; d >= 0; d--) {
     const dayISO = addDaysISO(today, -d);
-    const issuedOnDay = invs.filter(
-      (i) => !i.is_draft && i.issue_date <= dayISO && (!i.paid_date || i.paid_date > dayISO)
-    );
-    const overdueOnDay = issuedOnDay.filter((i) => i.due_date < dayISO);
-    const pct = issuedOnDay.length > 0 ? Math.round((overdueOnDay.length / issuedOnDay.length) * 100) : 0;
-    arrearsPoints.push(pct);
+    let issued = 0;
+    let overdue = 0;
+    for (const r of arrearsRows) {
+      if (r.issue_date > dayISO) continue;
+      if (r.paid_date && r.paid_date <= dayISO) continue;
+      issued++;
+      if (r.due_date && r.due_date < dayISO) overdue++;
+    }
+    arrearsPoints.push(issued > 0 ? Math.round((overdue / issued) * 100) : 0);
   }
 
-  // Expiring documents buckets (0-30, 31-60, 61-90)
-  const employees = listContacts(businessId, 'Employee', false, db);
   const alertWindow = Number(settings.doc_expiry_alert_days || 90);
-  let docTotalExpiring = 0;
-  let bucket0_30 = 0;
-  let bucket31_60 = 0;
-  let bucket61_90 = 0;
-  const empDocs = db
+  const docBuckets = db
     .prepare(
-      `SELECT d.expires FROM contact_documents d
+      `SELECT
+         COALESCE(SUM(CASE WHEN julianday(d.expires) - julianday(?) <= ? THEN 1 ELSE 0 END), 0) AS total,
+         COALESCE(SUM(CASE WHEN julianday(d.expires) - julianday(?) <= 30 THEN 1 ELSE 0 END), 0) AS b0,
+         COALESCE(SUM(CASE WHEN julianday(d.expires) - julianday(?) > 30 AND julianday(d.expires) - julianday(?) <= 60 THEN 1 ELSE 0 END), 0) AS b1,
+         COALESCE(SUM(CASE WHEN julianday(d.expires) - julianday(?) > 60 AND julianday(d.expires) - julianday(?) <= 90 THEN 1 ELSE 0 END), 0) AS b2
+       FROM contact_documents d
        JOIN contacts c ON c.id = d.contact_id
        WHERE c.business_id = ? AND c.type = 'Employee' AND c.archived = 0 AND d.expires != ''`
     )
-    .all(businessId) as Array<{ expires: string }>;
-  for (const ed of empDocs) {
-    const dl = diffDaysISO(ed.expires, today);
-    if (dl <= alertWindow) {
-      docTotalExpiring++;
-      if (dl <= 30) bucket0_30++;
-      else if (dl <= 60) bucket31_60++;
-      else bucket61_90++;
-    }
-  }
-  const expiringEmployeeCount = employees.filter((e) => e.docs_expiring).length;
+    .get(
+      today,
+      alertWindow,
+      today,
+      today,
+      today,
+      today,
+      today,
+      businessId
+    ) as { total: number; b0: number; b1: number; b2: number };
 
-  // Revenue by month (last revenue_chart_months)
   const revMonths = Math.max(1, Number(settings.revenue_chart_months || 6));
   const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const [curY, curM] = today.split('-').map(Number);
+  const start = new Date(Date.UTC(curY, curM - revMonths, 1));
+  const startYm = `${start.getUTCFullYear()}-${String(start.getUTCMonth() + 1).padStart(2, '0')}`;
+  const paidByMonth = db
+    .prepare(
+      `SELECT substr(paid_date, 1, 7) AS ym, COALESCE(SUM(net_cents), 0) AS amount_cents
+       FROM invoices
+       WHERE business_id = ? AND paid_date IS NOT NULL AND paid_date >= ?
+       GROUP BY ym`
+    )
+    .all(businessId, startYm + '-01') as Array<{ ym: string; amount_cents: number }>;
+  const byYm = new Map(paidByMonth.map((r) => [r.ym, Number(r.amount_cents) || 0]));
   const revenueBars: Array<{ label: string; amount_cents: number }> = [];
   for (let i = revMonths - 1; i >= 0; i--) {
     const d = new Date(Date.UTC(curY, curM - 1 - i, 1));
     const ym = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
-    const paidInMonth = invs
-      .filter((inv) => inv.paid_date && inv.paid_date.startsWith(ym))
-      .reduce((s, inv) => s + inv.net_cents, 0);
-    revenueBars.push({ label: monthNames[d.getUTCMonth()], amount_cents: paidInMonth });
+    revenueBars.push({
+      label: monthNames[d.getUTCMonth()],
+      amount_cents: byYm.get(ym) || 0,
+    });
   }
+
+  const unpaidIssued = Number(invAgg.unpaid_issued) || 0;
+  const overdueCount = Number(invAgg.overdue_count) || 0;
 
   return {
     tiles: {
-      active_jobs: activeJobs.length,
-      invoices_due_cents: unpaidIssued.reduce((s, i) => s + i.total_cents, 0),
-      bills_due_cents: unpaidBills.reduce((s, b) => s + b.total_cents, 0),
-      bills_overdue: overdueBills.length,
+      active_jobs: Number(jobCounts.active_jobs) || 0,
+      invoices_due_cents: Number(invAgg.invoices_due_cents) || 0,
+      bills_due_cents: Number(billAgg.bills_due_cents) || 0,
+      bills_overdue: Number(billAgg.bills_overdue) || 0,
       payroll_due_cents: staffContactId
         ? payRun.rows.find((r) => r.employee_id === staffContactId)?.net_cents ?? 0
         : payRun.totals.net_cents,
       on_leave_today: onLeaveToday,
     },
     jobs_to_move: {
-      to_approve: jobs.filter((j) => j.status === 1).length,
-      to_assign: jobs.filter((j) => j.status === 2).length,
-      to_invoice: jobs.filter((j) => j.status === 4).length,
+      to_approve: Number(jobCounts.to_approve) || 0,
+      to_assign: Number(jobCounts.to_assign) || 0,
+      to_invoice: Number(jobCounts.to_invoice) || 0,
     },
     arrears: {
-      pct:
-        unpaidIssued.length > 0
-          ? Math.round((overdueInvs.length / unpaidIssued.length) * 100)
-          : 0,
-      overdue_count: overdueInvs.length,
+      pct: unpaidIssued > 0 ? Math.round((overdueCount / unpaidIssued) * 100) : 0,
+      overdue_count: overdueCount,
       points: arrearsPoints,
     },
     expiring_docs: {
-      count: Math.max(expiringEmployeeCount, docTotalExpiring),
-      buckets: [bucket0_30, bucket31_60, bucket61_90],
+      count: Number(docBuckets.total) || 0,
+      buckets: [Number(docBuckets.b0) || 0, Number(docBuckets.b1) || 0, Number(docBuckets.b2) || 0],
     },
     backup: getBackupStatus(db),
     active_jobs_breakdown: [
-      jobs.filter((j) => j.status === 0).length,
-      jobs.filter((j) => j.status === 1).length,
-      jobs.filter((j) => j.status === 2).length,
-      jobs.filter((j) => j.status === 3).length,
+      Number(jobCounts.st0) || 0,
+      Number(jobCounts.st1) || 0,
+      Number(jobCounts.st2) || 0,
+      Number(jobCounts.st3) || 0,
     ],
+    jobs_finished: Number(jobCounts.to_invoice) || 0,
+    jobs_closed: Number(jobCounts.st5) || 0,
     revenue_bars: revenueBars,
     tasks_breakdown: {
-      overdue: tasksOverdue,
-      due_today: tasksDueToday,
+      overdue: Number(taskAgg.overdue) || 0,
+      due_today: Number(taskAgg.due_today) || 0,
+      in_progress: Number(taskAgg.in_progress) || 0,
+      completed: Number(taskAgg.completed) || 0,
     },
   };
 }
@@ -200,6 +259,27 @@ function periodToRange(period?: string): { from?: string; to?: string } {
   return {};
 }
 
+const REPORT_PREVIEW_LIMIT = 500;
+
+/** Matches inRange(): null/empty dates pass; otherwise inclusive from/to bounds. */
+function sqlInRangeClause(
+  col: string,
+  from?: string,
+  to?: string
+): { clause: string; params: unknown[] } {
+  const parts: string[] = [];
+  const params: unknown[] = [];
+  if (from) {
+    parts.push(`(${col} IS NULL OR ${col} = '' OR ${col} >= ?)`);
+    params.push(from);
+  }
+  if (to) {
+    parts.push(`(${col} IS NULL OR ${col} = '' OR ${col} <= ?)`);
+    params.push(to);
+  }
+  return { clause: parts.length ? ` AND ${parts.join(' AND ')}` : '', params };
+}
+
 export function runReport(
   reportKey: string,
   businessId: number,
@@ -210,12 +290,6 @@ export function runReport(
   const range = periodToRange(filters.period);
   const from = filters.from || range.from;
   const to = filters.to || range.to;
-  const inRange = (d: string | null | undefined) => {
-    if (!d) return true;
-    if (from && d < from) return false;
-    if (to && d > to) return false;
-    return true;
-  };
 
   if (reportKey === 'jobs_by_property' || reportKey === 'jobs_by_assignee') {
     const jobs = db
@@ -326,28 +400,38 @@ export function runReport(
   }
 
   if (reportKey === 'bills' || reportKey === 'bills_unpaid' || reportKey === 'bills_paid') {
+    const dateCol =
+      reportKey === 'bills_paid' ? 'b.paid_date' : 'b.due_date';
+    const range = sqlInRangeClause(dateCol, from, to);
+    let where = 'WHERE b.business_id = ?';
+    const params: unknown[] = [businessId];
+    if (reportKey === 'bills_unpaid') {
+      where += ' AND b.paid_date IS NULL';
+    } else if (reportKey === 'bills_paid') {
+      where += ' AND b.paid_date IS NOT NULL';
+    }
+    where += range.clause;
+    params.push(...range.params);
+
     const bills = db
       .prepare(
-        `SELECT b.*, c.name AS supplier_name, p.address AS property_address
+        `SELECT b.bill_no, b.due_date, b.paid_date, b.details, b.total_cents, b.reference,
+                c.name AS supplier_name, p.address AS property_address
          FROM bills b
          LEFT JOIN contacts c ON c.id = b.supplier_id
          LEFT JOIN properties p ON p.id = b.property_id
-         WHERE b.business_id = ? ORDER BY b.bill_no DESC`
+         ${where}
+         ORDER BY b.bill_no DESC
+         LIMIT ${REPORT_PREVIEW_LIMIT}`
       )
-      .all(businessId) as Array<Record<string, unknown>>;
-
-    const filtered = bills.filter((b) => {
-      if (reportKey === 'bills_unpaid') return !b.paid_date && inRange(b.due_date as string);
-      if (reportKey === 'bills_paid') return Boolean(b.paid_date) && inRange(b.paid_date as string);
-      return inRange(b.due_date as string);
-    });
+      .all(...params) as Array<Record<string, unknown>>;
 
     if (reportKey === 'bills_unpaid') {
       return {
         key: reportKey,
         title: 'Bills - Unpaid',
         columns: ['Number', 'Supplier', 'Property', 'Due', 'Detail', '>Amount'],
-        rows: filtered.map((b) => ({
+        rows: bills.map((b) => ({
           cells: [
             `#${b.bill_no}`,
             String(b.supplier_name || ''),
@@ -364,7 +448,7 @@ export function runReport(
         key: reportKey,
         title: 'Bills - Paid',
         columns: ['Number', 'Supplier', 'Paid', 'Detail', '>Amount'],
-        rows: filtered.map((b) => ({
+        rows: bills.map((b) => ({
           cells: [
             `#${b.bill_no}`,
             String(b.supplier_name || ''),
@@ -379,7 +463,7 @@ export function runReport(
       key: reportKey,
       title: 'Bills',
       columns: ['Number', 'Supplier', 'Property', 'Ref', 'Due', 'Detail', 'Status', '>Amount'],
-      rows: filtered.map((b) => ({
+      rows: bills.map((b) => ({
         cells: [
           `#${b.bill_no}`,
           String(b.supplier_name || ''),
@@ -395,25 +479,31 @@ export function runReport(
   }
 
   if (reportKey === 'invoices' || reportKey === 'invoices_unpaid' || reportKey === 'invoices_paid') {
+    const dateCol =
+      reportKey === 'invoices_paid' ? 'i.paid_date' : 'i.due_date';
+    const range = sqlInRangeClause(dateCol, from, to);
+    let where = 'WHERE i.business_id = ?';
+    const params: unknown[] = [businessId];
+    if (reportKey === 'invoices_unpaid') {
+      where += ' AND i.paid_date IS NULL AND i.is_draft = 0';
+    } else if (reportKey === 'invoices_paid') {
+      where += ' AND i.paid_date IS NOT NULL';
+    }
+    where += range.clause;
+    params.push(...range.params);
+
     const invs = db
       .prepare(
-        `SELECT i.*, c.name AS client_name, p.address AS property_address
+        `SELECT i.number, i.due_date, i.paid_date, i.is_draft, i.total_cents,
+                c.name AS client_name, p.address AS property_address
          FROM invoices i
          LEFT JOIN contacts c ON c.id = i.client_id
          LEFT JOIN properties p ON p.id = i.property_id
-         WHERE i.business_id = ? ORDER BY i.number DESC`
+         ${where}
+         ORDER BY i.number DESC
+         LIMIT ${REPORT_PREVIEW_LIMIT}`
       )
-      .all(businessId) as Array<Record<string, unknown>>;
-
-    const filtered = invs.filter((i) => {
-      if (reportKey === 'invoices_unpaid') {
-        return !i.paid_date && !i.is_draft && inRange(i.due_date as string);
-      }
-      if (reportKey === 'invoices_paid') {
-        return Boolean(i.paid_date) && inRange(i.paid_date as string);
-      }
-      return inRange(i.due_date as string);
-    });
+      .all(...params) as Array<Record<string, unknown>>;
 
     const getSt = (i: Record<string, unknown>) =>
       i.paid_date ? 'Paid' : i.is_draft ? 'Draft' : (i.due_date as string) < today ? 'Overdue' : 'Due';
@@ -423,7 +513,7 @@ export function runReport(
         key: reportKey,
         title: 'Invoices - Paid',
         columns: ['Number', 'Client', 'Paid', '>Amount'],
-        rows: filtered.map((i) => ({
+        rows: invs.map((i) => ({
           cells: [
             String(i.number),
             String(i.client_name || ''),
@@ -438,7 +528,7 @@ export function runReport(
       key: reportKey,
       title: reportKey === 'invoices_unpaid' ? 'Invoices - Unpaid' : 'Invoices',
       columns: ['Number', 'Client', 'Property', 'Due', 'Status', '>Amount'],
-      rows: filtered.map((i) => ({
+      rows: invs.map((i) => ({
         cells: [
           String(i.number),
           String(i.client_name || ''),
@@ -478,21 +568,24 @@ export function runReport(
   }
 
   if (reportKey === 'transactions') {
+    const range = sqlInRangeClause('t.date', from, to);
+    const params: unknown[] = [businessId, ...range.params];
     const trs = db
       .prepare(
-        `SELECT t.*, p.address AS property_address
+        `SELECT t.audit_no, t.date, t.type, t.summary, t.amount_cents,
+                p.address AS property_address
          FROM transactions t
          LEFT JOIN properties p ON p.id = t.property_id
-         WHERE t.business_id = ? ORDER BY t.date DESC, t.audit_no DESC`
+         WHERE t.business_id = ?${range.clause}
+         ORDER BY t.date DESC, t.audit_no DESC
+         LIMIT ${REPORT_PREVIEW_LIMIT}`
       )
-      .all(businessId) as Array<Record<string, unknown>>;
+      .all(...params) as Array<Record<string, unknown>>;
     return {
       key: reportKey,
       title: 'Transactions',
       columns: ['Audit #', 'Date', 'Type', 'Property', 'Summary', '>Amount'],
-      rows: trs
-        .filter((t) => inRange(t.date as string))
-        .map((t) => ({
+      rows: trs.map((t) => ({
           cells: [
             `#${t.audit_no}`,
             formatDateAU(t.date as string),
@@ -593,14 +686,74 @@ export function runReport(
   }
 
   if (reportKey === 'revenue_by_month') {
-    const dash = getDashboardData(businessId, db);
-    const year = today.slice(0, 4);
+    const settings = getAllSettings(db);
+    const monthNames = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    let sql = `SELECT substr(paid_date, 1, 7) AS ym, COALESCE(SUM(net_cents), 0) AS amount_cents
+       FROM invoices
+       WHERE business_id = ? AND paid_date IS NOT NULL`;
+    const params: unknown[] = [businessId];
+    if (from) {
+      sql += ' AND paid_date >= ?';
+      params.push(from);
+    }
+    if (to) {
+      sql += ' AND paid_date <= ?';
+      params.push(to);
+    }
+    if (!from && !to) {
+      const revMonths = Math.max(1, Number(settings.revenue_chart_months || 6));
+      const [curY, curM] = today.split('-').map(Number);
+      const start = new Date(Date.UTC(curY, curM - revMonths, 1));
+      const startYm = `${start.getUTCFullYear()}-${String(start.getUTCMonth() + 1).padStart(2, '0')}`;
+      sql += ' AND paid_date >= ?';
+      params.push(`${startYm}-01`);
+    }
+    sql += ' GROUP BY ym ORDER BY ym';
+    const paidByMonth = db.prepare(sql).all(...params) as Array<{
+      ym: string;
+      amount_cents: number;
+    }>;
+    const byYm = new Map(paidByMonth.map((r) => [r.ym, Number(r.amount_cents) || 0]));
+
+    let rows: Array<{ label: string; amount_cents: number }>;
+    if (from || to) {
+      rows = paidByMonth.map((r) => {
+        const [, m] = r.ym.split('-').map(Number);
+        return { label: `${monthNames[m - 1]} ${r.ym.slice(0, 4)}`, amount_cents: byYm.get(r.ym) || 0 };
+      });
+    } else {
+      const revMonths = Math.max(1, Number(settings.revenue_chart_months || 6));
+      const [curY, curM] = today.split('-').map(Number);
+      rows = [];
+      for (let i = revMonths - 1; i >= 0; i--) {
+        const d = new Date(Date.UTC(curY, curM - 1 - i, 1));
+        const ym = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+        rows.push({
+          label: `${monthNames[d.getUTCMonth()]} ${d.getUTCFullYear()}`,
+          amount_cents: byYm.get(ym) || 0,
+        });
+      }
+    }
+
     return {
       key: reportKey,
       title: 'Revenue by Month',
       columns: ['Month', '>Revenue'],
-      rows: dash.revenue_bars.map((b) => ({
-        cells: [`${b.label} ${year}`, formatMoney(b.amount_cents)],
+      rows: rows.map((b) => ({
+        cells: [b.label, formatMoney(b.amount_cents)],
       })),
     };
   }
@@ -632,9 +785,17 @@ export function runReport(
   }
 
   if (reportKey === 'profit_per_job') {
+    const range = sqlInRangeClause('due_date', from, to);
+    const params: unknown[] = [businessId, ...range.params];
     const jobs = db
-      .prepare('SELECT * FROM jobs WHERE business_id = ? AND status >= 4 ORDER BY job_no DESC')
-      .all(businessId) as Array<Record<string, unknown>>;
+      .prepare(
+        `SELECT job_no, summary, quote_total_cents, cost_cents
+         FROM jobs
+         WHERE business_id = ? AND status >= 4${range.clause}
+         ORDER BY job_no DESC
+         LIMIT ${REPORT_PREVIEW_LIMIT}`
+      )
+      .all(...params) as Array<Record<string, unknown>>;
     return {
       key: reportKey,
       title: 'Profit per Job',

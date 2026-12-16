@@ -145,6 +145,7 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   ipcMain.handle('invoices:listPage', (_e, businessId: number, query?) =>
     accSvc.listInvoicesPage(businessId, query || {})
   );
+  ipcMain.handle('invoices:stats', (_e, businessId: number) => accSvc.getInvoiceStats(businessId));
   ipcMain.handle('invoices:get', (_e, number: string, businessId?: number) =>
     accSvc.getInvoiceByNumber(number, businessId)
   );
@@ -173,6 +174,7 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   ipcMain.handle('bills:listPage', (_e, businessId: number, query?) =>
     accSvc.listBillsPage(businessId, query || {})
   );
+  ipcMain.handle('bills:stats', (_e, businessId: number) => accSvc.getBillStats(businessId));
   ipcMain.handle('bills:get', (_e, no: number) => accSvc.getBill(no));
   ipcMain.handle('bills:create', (_e, bill) => accSvc.saveBill(bill));
   ipcMain.handle('bills:pay', (_e, nos: number[]) => accSvc.payBills(nos));
@@ -183,6 +185,9 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   );
   ipcMain.handle('transactions:listPage', (_e, businessId: number, query?) =>
     accSvc.listTransactionsPage(businessId, query || {})
+  );
+  ipcMain.handle('transactions:stats', (_e, businessId: number, query?) =>
+    accSvc.getTransactionStats(businessId, query || {})
   );
   ipcMain.handle('transactions:addReceipt', (_e, invoiceNumber: string, businessId: number) =>
     accSvc.receiveInvoicePayment(invoiceNumber, businessId)
@@ -220,17 +225,34 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
       paySvc.closePayPeriod(businessId, periodStart, periodEnd, closed)
   );
 
-  // Search (FTS5)
-  ipcMain.handle('search:query', (_e, businessId: number, q: string, limit?: number) =>
-    searchSvc.searchBusiness(businessId, q, limit)
+  // Search (FTS5) — prefers dbWorker readonly connection
+  ipcMain.handle('search:query', async (_e, businessId: number, q: string, limit?: number) =>
+    searchSvc.searchBusinessAsync(businessId, q, limit)
   );
 
   // Reports & Dashboard
-  ipcMain.handle('reports:dashboard', (_e, businessId: number, staffContactId?: number) =>
-    reportSvc.getDashboardData(businessId, undefined, staffContactId ?? null)
+  ipcMain.handle('reports:dashboard', async (_e, businessId: number, staffContactId?: number) =>
+    await new Promise((resolve, reject) => {
+      setImmediate(() => {
+        try {
+          resolve(reportSvc.getDashboardData(businessId, undefined, staffContactId ?? null));
+        } catch (err) {
+          reject(err);
+        }
+      });
+    })
   );
-  ipcMain.handle('reports:run', (_e, reportKey: string, businessId: number, filters) =>
-    reportSvc.runReport(reportKey, businessId, filters)
+  ipcMain.handle('reports:run', async (_e, reportKey: string, businessId: number, filters) =>
+    // Yield so the UI can paint; heavy reports are SQL-capped (LIMIT 500 / aggregates).
+    await new Promise<ReturnType<typeof reportSvc.runReport>>((resolve, reject) => {
+      setImmediate(() => {
+        try {
+          resolve(reportSvc.runReport(reportKey, businessId, filters));
+        } catch (err) {
+          reject(err);
+        }
+      });
+    })
   );
   ipcMain.handle('reports:listSaved', () => reportSvc.listSavedReports());
   ipcMain.handle('reports:saveCustom', (_e, name: string, def) =>
@@ -241,8 +263,16 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   );
 
   // Notifications
-  ipcMain.handle('notifications:list', (_e, businessId: number) =>
-    notifSvc.listNotifications(businessId)
+  ipcMain.handle('notifications:list', async (_e, businessId: number) =>
+    await new Promise<ReturnType<typeof notifSvc.listNotifications>>((resolve, reject) => {
+      setImmediate(() => {
+        try {
+          resolve(notifSvc.listNotifications(businessId));
+        } catch (err) {
+          reject(err);
+        }
+      });
+    })
   );
   ipcMain.handle('notifications:dismiss', (_e, key: string, businessId: number) =>
     notifSvc.dismissNotification(key, businessId)

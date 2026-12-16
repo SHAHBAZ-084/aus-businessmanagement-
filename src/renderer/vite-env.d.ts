@@ -124,6 +124,10 @@ interface WindowApi {
   };
   jobs: {
     list: (businessId: number) => Promise<Job[]>;
+    listPage: (
+      businessId: number,
+      query?: Record<string, unknown>
+    ) => Promise<{ rows: Job[]; nextCursor: string | null }>;
     get: (no: number) => Promise<Job | null>;
     create: (job: Record<string, unknown>) => Promise<OkResult<{ job?: Job }>>;
     advance: (no: number, payload: Record<string, unknown>) => Promise<OkResult>;
@@ -137,6 +141,10 @@ interface WindowApi {
   };
   tasks: {
     list: (businessId: number) => Promise<Task[]>;
+    listPage: (
+      businessId: number,
+      query?: Record<string, unknown>
+    ) => Promise<{ rows: Task[]; nextCursor: string | null }>;
     save: (task: Record<string, unknown>) => Promise<OkResult<{ task?: Task }>>;
     setStatus: (no: number, status: number) => Promise<OkResult>;
     listPresets: (businessId: number) => Promise<unknown[]>;
@@ -149,6 +157,17 @@ interface WindowApi {
   };
   invoices: {
     list: (businessId: number) => Promise<Invoice[]>;
+    listPage: (
+      businessId: number,
+      query?: Record<string, unknown>
+    ) => Promise<{ rows: Invoice[]; nextCursor: string | null }>;
+    stats: (businessId: number) => Promise<{
+      overdue: number;
+      due: number;
+      paid: number;
+      draft: number;
+      total_due_cents: number;
+    }>;
     get: (number: string, businessId?: number) => Promise<Invoice | null>;
     create: (draft: {
       business_id: number;
@@ -196,6 +215,16 @@ interface WindowApi {
   };
   bills: {
     list: (businessId: number) => Promise<Bill[]>;
+    listPage: (
+      businessId: number,
+      query?: Record<string, unknown>
+    ) => Promise<{ rows: Bill[]; nextCursor: string | null }>;
+    stats: (businessId: number) => Promise<{
+      overdue: number;
+      due: number;
+      paid: number;
+      total_due_cents: number;
+    }>;
     get: (no: number) => Promise<Bill | null>;
     create: (bill: Record<string, unknown>) => Promise<OkResult<{ bill?: Bill }>>;
     pay: (nos: number[]) => Promise<OkResult>;
@@ -203,6 +232,14 @@ interface WindowApi {
   };
   transactions: {
     list: (businessId: number) => Promise<Transaction[]>;
+    listPage: (
+      businessId: number,
+      query?: Record<string, unknown>
+    ) => Promise<{ rows: Transaction[]; nextCursor: string | null }>;
+    stats: (
+      businessId: number,
+      query?: Record<string, unknown>
+    ) => Promise<{ in_cents: number; out_cents: number }>;
     addReceipt: (invoiceNumber: string, businessId: number) => Promise<OkResult>;
     addPayment: (billNo: number) => Promise<OkResult>;
     reverse: (auditNo: number) => Promise<OkResult>;

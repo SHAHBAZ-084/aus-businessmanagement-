@@ -36,6 +36,14 @@ export function TasksPage() {
   const bumpRefresh = useAppStore((s) => s.bumpRefresh);
 
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [taskStats, setTaskStats] = useState({
+    overdue: 0,
+    due_today: 0,
+    in_progress: 0,
+    completed: 0,
+  });
   const [filter, setFilter] = useState('');
   const [newOpen, setNewOpen] = useState(false);
   const [viewTask, setViewTask] = useState<Task | null>(null);
@@ -70,8 +78,15 @@ export function TasksPage() {
 
   useEffect(() => {
     void (async () => {
-      const [t, c, p, e, leave, hols, presetList] = await Promise.all([
-        window.api.tasks.list(activeBusinessId),
+      const statusIdx = TASK_STATUSES.indexOf(tab as (typeof TASK_STATUSES)[number]);
+      const pageQuery: Record<string, unknown> = { limit: 50 };
+      if (tab === 'Active') pageQuery.activeOnly = true;
+      else if (tab === 'Completed') pageQuery.status = 3;
+      else if (statusIdx >= 0) pageQuery.status = statusIdx;
+
+      const [page, dash, c, p, e, leave, hols, presetList] = await Promise.all([
+        window.api.tasks.listPage(activeBusinessId, pageQuery),
+        window.api.reports.dashboard(activeBusinessId),
         window.api.contacts.list(activeBusinessId),
         window.api.properties.list(activeBusinessId),
         window.api.contacts.list(activeBusinessId, 'Employee'),
@@ -79,7 +94,15 @@ export function TasksPage() {
         window.api.holidays.list(),
         window.api.tasks.listPresets(activeBusinessId),
       ]);
-      setTasks(t);
+      setTasks(page.rows);
+      setNextCursor(page.nextCursor);
+      const tb = (dash.tasks_breakdown as typeof taskStats) || {};
+      setTaskStats({
+        overdue: tb.overdue ?? 0,
+        due_today: tb.due_today ?? 0,
+        in_progress: tb.in_progress ?? 0,
+        completed: tb.completed ?? 0,
+      });
       setContacts(c);
       setProperties(p);
       setEmployees(e);
@@ -89,7 +112,24 @@ export function TasksPage() {
         presetList as Array<{ id: number; name: string; payload: Record<string, unknown> }>
       );
     })();
-  }, [activeBusinessId, refreshTick]);
+  }, [activeBusinessId, refreshTick, tab]);
+
+  const loadMoreTasks = async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const statusIdx = TASK_STATUSES.indexOf(tab as (typeof TASK_STATUSES)[number]);
+      const pageQuery: Record<string, unknown> = { limit: 50, cursor: nextCursor };
+      if (tab === 'Active') pageQuery.activeOnly = true;
+      else if (tab === 'Completed') pageQuery.status = 3;
+      else if (statusIdx >= 0) pageQuery.status = statusIdx;
+      const page = await window.api.tasks.listPage(activeBusinessId, pageQuery);
+      setTasks((prev) => [...prev, ...page.rows]);
+      setNextCursor(page.nextCursor);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const workingDaysList = settings?.working_days || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
   const leaveExcludesHolidays = Boolean(settings?.leave_excludes_holidays);
@@ -112,23 +152,15 @@ export function TasksPage() {
   }, [leaveEntries, workingDaysList, leaveExcludesHolidays, holidayDates]);
 
   const active = tasks.filter((t) => t.status < 3);
-  const overdue = active.filter((t) => t.due_date && t.due_date < today).length;
-  const dueToday = active.filter((t) => t.due_date === today).length;
 
   const filtered = useMemo(() => {
     let list = [...tasks];
-    if (tab === 'Active') list = list.filter((t) => t.status < 3);
-    else if (tab === 'Completed') list = list.filter((t) => t.status === 3);
-    else {
-      const idx = TASK_STATUSES.indexOf(tab as (typeof TASK_STATUSES)[number]);
-      if (idx >= 0) list = list.filter((t) => t.status === idx);
-    }
     if (filter) {
       const q = filter.toLowerCase();
       list = list.filter((t) => t.summary.toLowerCase().includes(q));
     }
     return list.sort((a, b) => (a.due_date || '').localeCompare(b.due_date || ''));
-  }, [tasks, tab, filter]);
+  }, [tasks, filter]);
 
   const days = Array.from({ length: 7 }, (_, i) => addDaysISO(weekStart, i));
   const hours = Array.from({ length: lastHour - firstHour + 1 }, (_, i) => firstHour + i);
@@ -209,7 +241,7 @@ export function TasksPage() {
         <StatBoxes
           items={[
             {
-              value: overdue,
+              value: taskStats.overdue,
               label: 'overdue',
               colour: 'r',
               onClick: () => {
@@ -217,9 +249,9 @@ export function TasksPage() {
                 setTaskView('list');
               },
             },
-            { value: dueToday, label: 'due today', colour: 'o' },
+            { value: taskStats.due_today, label: 'due today', colour: 'o' },
             {
-              value: tasks.filter((t) => t.status === 1).length,
+              value: taskStats.in_progress,
               label: 'in progress',
               colour: 'b',
               onClick: () => {
@@ -228,7 +260,7 @@ export function TasksPage() {
               },
             },
             {
-              value: tasks.filter((t) => t.status === 3).length,
+              value: taskStats.completed,
               label: 'completed',
               colour: 'g',
               onClick: () => {
@@ -443,7 +475,21 @@ export function TasksPage() {
             ],
           }))}
         />
-      ) : (
+      ) : null}
+      {taskView === 'list' && nextCursor ? (
+        <div className="row" style={{ marginTop: 10 }}>
+          <button
+            type="button"
+            className="b ol"
+            disabled={loadingMore}
+            onClick={() => void loadMoreTasks()}
+          >
+            {loadingMore ? 'Loading…' : 'Load more'}
+          </button>
+          <span className="mu">Showing {filtered.length}</span>
+        </div>
+      ) : null}
+      {taskView === 'list' && !filtered.length ? (
         <div className="em">
           Select a different filter or reset
           <br />

@@ -5,7 +5,7 @@ import Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 
 describe('migrations', () => {
-  it('applies 001 then 002 transactionally on a fresh DB', () => {
+  it('applies 001–003 transactionally on a fresh DB', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mig-ok-'));
     const dbPath = path.join(dir, 'data.db');
     const db = new Database(dbPath);
@@ -27,7 +27,11 @@ describe('migrations', () => {
     const applied = db.prepare('SELECT name FROM _migrations ORDER BY name').all() as Array<{
       name: string;
     }>;
-    expect(applied.map((a) => a.name)).toEqual(['001_init.sql', '002_performance.sql']);
+    expect(applied.map((a) => a.name)).toEqual([
+      '001_init.sql',
+      '002_performance.sql',
+      '003_fts_per_entity.sql',
+    ]);
 
     const idx = db
       .prepare(`SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_%'`)
@@ -35,10 +39,16 @@ describe('migrations', () => {
     expect(idx.some((i) => i.name === 'idx_invoice_lines_invoice')).toBe(true);
     expect(idx.some((i) => i.name === 'idx_invoices_unpaid_issued')).toBe(true);
 
-    const fts = db
+    const legacyFts = db
       .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='search_fts'`)
       .get();
-    expect(fts).toBeTruthy();
+    expect(legacyFts).toBeFalsy();
+    const ftsContacts = db
+      .prepare(
+        `SELECT name FROM sqlite_master WHERE type='table' AND name='search_fts_contacts'`
+      )
+      .get();
+    expect(ftsContacts).toBeTruthy();
 
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });

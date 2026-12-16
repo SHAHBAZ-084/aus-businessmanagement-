@@ -17,9 +17,10 @@ import { addAudit } from './audit';
 import { getAllSettings, nextCounter } from './settings';
 import { getEffectiveTaxRate } from './tax';
 
-const JOB_LIST_COLS = `j.job_no, j.business_id, j.summary, j.property_id, j.client_id,
-  j.assigned_contact_id, j.created_date, j.due_date, j.status, j.priority,
-  j.notes, j.quoted_cents, j.invoiced_cents,
+const JOB_LIST_COLS = `j.job_no, j.business_id, j.summary, j.description, j.property_id, j.client_id,
+  j.assigned_contact_id, j.created_at, j.created_at AS created_date, j.due_date, j.status, j.priority,
+  j.quote_price_mode, j.quote_net_cents, j.quote_gst_cents, j.quote_total_cents, j.cost_cents,
+  j.reported_by, j.access, j.work_order_notes, j.completion_report, j.template_name,
   p.address AS property_address,
   p.building_name AS property_building,
   c.name AS client_name,
@@ -31,7 +32,7 @@ export function listJobs(businessId: number, db: Database.Database = getDb()): J
 
 export function listJobsPage(
   businessId: number,
-  query: PageQuery & { status?: number } = {},
+  query: PageQuery & { status?: number; activeOnly?: boolean } = {},
   db: Database.Database = getDb()
 ): PageResult<Job> {
   const limit = clampLimit(query.limit);
@@ -43,7 +44,9 @@ export function listJobsPage(
        LEFT JOIN contacts c ON c.id = j.client_id
        LEFT JOIN contacts a ON a.id = j.assigned_contact_id
        WHERE j.business_id = ?`;
-  if (query.status != null) {
+  if (query.activeOnly) {
+    sql += ' AND j.status < 4';
+  } else if (query.status != null) {
     sql += ' AND j.status = ?';
     params.push(Number(query.status));
   }
@@ -356,7 +359,7 @@ export function listTasks(businessId: number, db: Database.Database = getDb()): 
 
 export function listTasksPage(
   businessId: number,
-  query: PageQuery & { status?: number } = {},
+  query: PageQuery & { status?: number; activeOnly?: boolean } = {},
   db: Database.Database = getDb()
 ): PageResult<Task> {
   const limit = clampLimit(query.limit);
@@ -367,7 +370,9 @@ export function listTasksPage(
        LEFT JOIN properties p ON p.id = t.property_id
        LEFT JOIN contacts c ON c.id = t.contact_id
        WHERE t.business_id = ?`;
-  if (query.status != null) {
+  if (query.activeOnly) {
+    sql += ' AND t.status < 3';
+  } else if (query.status != null) {
     sql += ' AND t.status = ?';
     params.push(Number(query.status));
   }

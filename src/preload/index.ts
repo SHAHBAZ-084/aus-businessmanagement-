@@ -112,6 +112,7 @@ const api = {
     list: (businessId: number) => ipcRenderer.invoke('invoices:list', businessId),
     listPage: (businessId: number, query?: Record<string, unknown>) =>
       ipcRenderer.invoke('invoices:listPage', businessId, query),
+    stats: (businessId: number) => ipcRenderer.invoke('invoices:stats', businessId),
     get: (number: string, businessId?: number) =>
       ipcRenderer.invoke('invoices:get', number, businessId),
     create: (draft: {
@@ -148,6 +149,7 @@ const api = {
     list: (businessId: number) => ipcRenderer.invoke('bills:list', businessId),
     listPage: (businessId: number, query?: Record<string, unknown>) =>
       ipcRenderer.invoke('bills:listPage', businessId, query),
+    stats: (businessId: number) => ipcRenderer.invoke('bills:stats', businessId),
     get: (no: number) => ipcRenderer.invoke('bills:get', no),
     create: (bill: Record<string, unknown>) => ipcRenderer.invoke('bills:create', bill),
     pay: (nos: number[]) => ipcRenderer.invoke('bills:pay', nos),
@@ -157,6 +159,8 @@ const api = {
     list: (businessId: number) => ipcRenderer.invoke('transactions:list', businessId),
     listPage: (businessId: number, query?: Record<string, unknown>) =>
       ipcRenderer.invoke('transactions:listPage', businessId, query),
+    stats: (businessId: number, query?: Record<string, unknown>) =>
+      ipcRenderer.invoke('transactions:stats', businessId, query),
     addReceipt: (invoiceNumber: string, businessId: number) =>
       ipcRenderer.invoke('transactions:addReceipt', invoiceNumber, businessId),
     addPayment: (billNo: number) => ipcRenderer.invoke('transactions:addPayment', billNo),

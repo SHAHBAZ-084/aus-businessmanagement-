@@ -16,17 +16,82 @@ import { addAudit } from './audit';
 import { getAllSettings, nextCounter } from './settings';
 import { getEffectiveTaxRate } from './tax';
 
+export type InvoiceListStatus = 'Due' | 'Overdue' | 'Paid' | 'Draft' | 'All';
+
+export interface InvoiceStats {
+  overdue: number;
+  due: number;
+  paid: number;
+  draft: number;
+  total_due_cents: number;
+}
+
+export function getInvoiceStats(
+  businessId: number,
+  db: Database.Database = getDb()
+): InvoiceStats {
+  const today = getTodayISO();
+  const row = db
+    .prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN paid_date IS NULL AND is_draft = 0 AND due_date < ? THEN 1 ELSE 0 END), 0) AS overdue,
+         COALESCE(SUM(CASE WHEN paid_date IS NULL AND is_draft = 0 AND due_date >= ? THEN 1 ELSE 0 END), 0) AS due,
+         COALESCE(SUM(CASE WHEN paid_date IS NOT NULL THEN 1 ELSE 0 END), 0) AS paid,
+         COALESCE(SUM(CASE WHEN is_draft = 1 THEN 1 ELSE 0 END), 0) AS draft,
+         COALESCE(SUM(CASE WHEN paid_date IS NULL AND is_draft = 0 THEN total_cents ELSE 0 END), 0) AS total_due_cents
+       FROM invoices
+       WHERE business_id = ?`
+    )
+    .get(today, today, businessId) as InvoiceStats;
+  return {
+    overdue: Number(row.overdue) || 0,
+    due: Number(row.due) || 0,
+    paid: Number(row.paid) || 0,
+    draft: Number(row.draft) || 0,
+    total_due_cents: Number(row.total_due_cents) || 0,
+  };
+}
+
+export interface BillStats {
+  overdue: number;
+  due: number;
+  paid: number;
+  total_due_cents: number;
+}
+
+export function getBillStats(businessId: number, db: Database.Database = getDb()): BillStats {
+  const today = getTodayISO();
+  const row = db
+    .prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN paid_date IS NULL AND due_date < ? THEN 1 ELSE 0 END), 0) AS overdue,
+         COALESCE(SUM(CASE WHEN paid_date IS NULL AND due_date >= ? THEN 1 ELSE 0 END), 0) AS due,
+         COALESCE(SUM(CASE WHEN paid_date IS NOT NULL THEN 1 ELSE 0 END), 0) AS paid,
+         COALESCE(SUM(CASE WHEN paid_date IS NULL THEN total_cents ELSE 0 END), 0) AS total_due_cents
+       FROM bills
+       WHERE business_id = ?`
+    )
+    .get(today, today, businessId) as BillStats;
+  return {
+    overdue: Number(row.overdue) || 0,
+    due: Number(row.due) || 0,
+    paid: Number(row.paid) || 0,
+    total_due_cents: Number(row.total_due_cents) || 0,
+  };
+}
+
 export function listInvoices(businessId: number, db: Database.Database = getDb()): Invoice[] {
   return listInvoicesPage(businessId, { limit: MAX_PAGE_SIZE }, db).rows;
 }
 
 export function listInvoicesPage(
   businessId: number,
-  query: PageQuery = {},
+  query: PageQuery & { status?: InvoiceListStatus; includeLines?: boolean } = {},
   db: Database.Database = getDb()
 ): PageResult<Invoice> {
   const limit = clampLimit(query.limit);
   const cursor = decodeCursor(query.cursor);
+  const today = getTodayISO();
   const params: unknown[] = [businessId];
   let sql = `SELECT i.id, i.business_id, i.number, i.client_id, i.property_id, i.reference,
                     i.issue_date, i.due_date, i.is_draft, i.paid_date, i.job_no, i.price_mode,
@@ -38,6 +103,18 @@ export function listInvoicesPage(
              LEFT JOIN contacts c ON c.id = i.client_id
              LEFT JOIN properties p ON p.id = i.property_id
              WHERE i.business_id = ?`;
+  const status = query.status || 'All';
+  if (status === 'Draft') {
+    sql += ' AND i.is_draft = 1';
+  } else if (status === 'Paid') {
+    sql += ' AND i.paid_date IS NOT NULL';
+  } else if (status === 'Overdue') {
+    sql += ' AND i.paid_date IS NULL AND i.is_draft = 0 AND i.due_date < ?';
+    params.push(today);
+  } else if (status === 'Due') {
+    // Due tab shows Due + Overdue unpaid issued invoices (matches prior UI)
+    sql += ' AND i.paid_date IS NULL AND i.is_draft = 0';
+  }
   if (cursor && cursor[0] != null && cursor[1] != null) {
     sql += ` AND (i.issue_date < ? OR (i.issue_date = ? AND i.id < ?))`;
     params.push(String(cursor[0]), String(cursor[0]), Number(cursor[1]));
@@ -48,7 +125,7 @@ export function listInvoicesPage(
   const rows = db.prepare(sql).all(...params) as Invoice[];
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
-  attachInvoiceLines(page, db);
+  if (query.includeLines) attachInvoiceLines(page, db);
   return {
     rows: page,
     nextCursor:
@@ -291,11 +368,18 @@ export function listBills(businessId: number, db: Database.Database = getDb()): 
 
 export function listBillsPage(
   businessId: number,
-  query: PageQuery = {},
+  query: PageQuery & {
+    status?: 'Due' | 'Overdue' | 'Future' | 'Paid' | 'All';
+    includeLines?: boolean;
+    windowDays?: number;
+  } = {},
   db: Database.Database = getDb()
 ): PageResult<Bill> {
   const limit = clampLimit(query.limit);
   const cursor = decodeCursor(query.cursor);
+  const today = getTodayISO();
+  const windowDays = Math.max(0, Number(query.windowDays ?? 14));
+  const windowEnd = addDaysISO(today, windowDays);
   const params: unknown[] = [businessId];
   let sql = `SELECT b.bill_no, b.business_id, b.supplier_id, b.property_id, b.reference,
                     b.created_date, b.due_date, b.details, b.price_mode, b.net_cents, b.gst_cents,
@@ -309,6 +393,20 @@ export function listBillsPage(
              LEFT JOIN properties p ON p.id = b.property_id
              LEFT JOIN contacts o ON o.id = p.owner_contact_id
              WHERE b.business_id = ?`;
+  const status = query.status || 'All';
+  if (status === 'Paid') {
+    sql += ' AND b.paid_date IS NOT NULL';
+  } else if (status === 'Overdue') {
+    sql += ' AND b.paid_date IS NULL AND b.due_date < ?';
+    params.push(today);
+  } else if (status === 'Future') {
+    sql += ' AND b.paid_date IS NULL AND b.due_date > ?';
+    params.push(windowEnd);
+  } else if (status === 'Due') {
+    // Unpaid and due within window (includes overdue)
+    sql += ' AND b.paid_date IS NULL AND b.due_date <= ?';
+    params.push(windowEnd);
+  }
   if (cursor && cursor[0] != null && cursor[1] != null) {
     sql += ` AND (b.due_date < ? OR (b.due_date = ? AND b.bill_no < ?))`;
     params.push(String(cursor[0]), String(cursor[0]), Number(cursor[1]));
@@ -319,7 +417,7 @@ export function listBillsPage(
   const rows = db.prepare(sql).all(...params) as Bill[];
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
-  attachBillLines(page, db);
+  if (query.includeLines) attachBillLines(page, db);
   return {
     rows: page,
     nextCursor:
@@ -593,9 +691,53 @@ export function listTransactions(
   return listTransactionsPage(businessId, { limit: MAX_PAGE_SIZE }, db).rows;
 }
 
+function transactionDateFilterSql(
+  query: { dateFrom?: string; dateTo?: string; datePrefix?: string },
+  params: unknown[]
+): string {
+  if (query.datePrefix) {
+    params.push(`${String(query.datePrefix)}%`);
+    return ' AND t.date LIKE ?';
+  }
+  if (query.dateFrom && query.dateTo) {
+    params.push(String(query.dateFrom), String(query.dateTo));
+    return ' AND t.date >= ? AND t.date <= ?';
+  }
+  if (query.dateFrom) {
+    params.push(String(query.dateFrom));
+    return ' AND t.date >= ?';
+  }
+  if (query.dateTo) {
+    params.push(String(query.dateTo));
+    return ' AND t.date <= ?';
+  }
+  return '';
+}
+
+export function getTransactionStats(
+  businessId: number,
+  query: { dateFrom?: string; dateTo?: string; datePrefix?: string } = {},
+  db: Database.Database = getDb()
+): { in_cents: number; out_cents: number } {
+  const params: unknown[] = [businessId];
+  const dateSql = transactionDateFilterSql(query, params).replace(/t\./g, '');
+  const row = db
+    .prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN type = 'Receipt' THEN amount_cents ELSE 0 END), 0) AS in_cents,
+         COALESCE(SUM(CASE WHEN type = 'Payment' THEN amount_cents ELSE 0 END), 0) AS out_cents
+       FROM transactions WHERE business_id = ?${dateSql}`
+    )
+    .get(...params) as { in_cents: number; out_cents: number };
+  return {
+    in_cents: Number(row.in_cents) || 0,
+    out_cents: Number(row.out_cents) || 0,
+  };
+}
+
 export function listTransactionsPage(
   businessId: number,
-  query: PageQuery = {},
+  query: PageQuery & { dateFrom?: string; dateTo?: string; datePrefix?: string } = {},
   db: Database.Database = getDb()
 ): PageResult<Transaction> {
   const limit = clampLimit(query.limit);
@@ -609,6 +751,7 @@ export function listTransactionsPage(
              LEFT JOIN contacts c ON c.id = t.contact_id
              LEFT JOIN properties p ON p.id = t.property_id
              WHERE t.business_id = ?`;
+  sql += transactionDateFilterSql(query, params);
   if (cursor && cursor[0] != null && cursor[1] != null) {
     sql += ` AND (t.date < ? OR (t.date = ? AND t.audit_no < ?))`;
     params.push(String(cursor[0]), String(cursor[0]), Number(cursor[1]));

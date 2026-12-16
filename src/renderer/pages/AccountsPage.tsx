@@ -22,6 +22,18 @@ function invStatus(i: Invoice): string {
   return i.due_date < getTodayISO() ? 'Overdue' : 'Due';
 }
 
+function transactionTabQuery(tab: string): Record<string, unknown> {
+  const monthPrefix = getTodayISO().slice(0, 7);
+  const q: Record<string, unknown> = { limit: 50 };
+  if (tab === 'This Month') q.datePrefix = monthPrefix;
+  else if (tab === 'Last Month') {
+    const [y, m] = monthPrefix.split('-').map(Number);
+    const lm = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+    q.datePrefix = lm;
+  }
+  return q;
+}
+
 type BankImportRow = {
   date: string;
   description: string;
@@ -129,6 +141,9 @@ function TransactionsView() {
   const [importRows, setImportRows] = useState<BankImportRow[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [bills, setBills] = useState<Bill[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [txStats, setTxStats] = useState({ in_cents: 0, out_cents: 0 });
   const [selInv, setSelInv] = useState('');
   const [selBill, setSelBill] = useState(0);
   const csvInputRef = useRef<HTMLInputElement>(null);
@@ -137,34 +152,44 @@ function TransactionsView() {
 
   useEffect(() => {
     void (async () => {
-      const [tx, inv, bl] = await Promise.all([
-        window.api.transactions.list(activeBusinessId),
-        window.api.invoices.list(activeBusinessId),
-        window.api.bills.list(activeBusinessId),
+      const q = transactionTabQuery(tab);
+      const [page, st, invPage, billPage] = await Promise.all([
+        window.api.transactions.listPage(activeBusinessId, q),
+        window.api.transactions.stats(activeBusinessId, q),
+        window.api.invoices.listPage(activeBusinessId, { limit: 50, status: 'Due' }),
+        window.api.bills.listPage(activeBusinessId, { limit: 50, status: 'Due', windowDays: 36500 }),
       ]);
-      setRows(tx);
-      setInvoices(inv.filter((i) => !i.paid_date && !i.is_draft));
-      setBills(bl.filter((b) => !b.paid_date));
+      setRows(page.rows);
+      setNextCursor(page.nextCursor);
+      setTxStats(st);
+      setInvoices(invPage.rows);
+      setBills(billPage.rows);
     })();
-  }, [activeBusinessId, refreshTick]);
+  }, [activeBusinessId, refreshTick, tab]);
 
-  const today = getTodayISO();
-  const monthPrefix = today.slice(0, 7);
-  const filtered = rows.filter((r) => {
-    if (tab === 'All') return true;
-    if (tab === 'This Month') return (r.date || '').startsWith(monthPrefix);
-    const [y, m] = monthPrefix.split('-').map(Number);
-    const lm = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
-    return (r.date || '').startsWith(lm);
-  });
-  const inn = filtered.filter((x) => x.type === 'Receipt').reduce((s, x) => s + x.amount_cents, 0);
-  const out = filtered.filter((x) => x.type === 'Payment').reduce((s, x) => s + x.amount_cents, 0);
+  const loadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await window.api.transactions.listPage(activeBusinessId, {
+        ...transactionTabQuery(tab),
+        cursor: nextCursor,
+      });
+      setRows((prev) => [...prev, ...page.rows]);
+      setNextCursor(page.nextCursor);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const inn = txStats.in_cents;
+  const out = txStats.out_cents;
 
   const exportCsv = () => {
     const header = ['Audit #', 'Date', 'Ref', 'Type', 'Property', 'Summary', 'Amount'];
     const lines = [
       header.join(','),
-      ...filtered.map((x) =>
+      ...rows.map((x) =>
         [
           x.audit_no,
           x.date,
@@ -261,11 +286,11 @@ function TransactionsView() {
             {
               label: 'Reverse transaction',
               onClick: () => {
-                if (!filtered.length) {
+                if (!rows.length) {
                   showToast('No transactions in this tab');
                   return;
                 }
-                setReverseAudit(filtered[0].audit_no);
+                setReverseAudit(rows[0].audit_no);
                 setReverseOpen(true);
               },
             },
@@ -281,7 +306,7 @@ function TransactionsView() {
       />
       <DataTable
         headers={['Audit #', 'Date', 'Ref', 'Type', 'Property', 'Summary', '>Amount']}
-        rows={filtered.map((x) => ({
+        rows={rows.map((x) => ({
           key: x.audit_no,
           cells: [
             `#${x.audit_no}`,
@@ -298,6 +323,14 @@ function TransactionsView() {
           ],
         }))}
       />
+      {nextCursor ? (
+        <div className="row" style={{ marginTop: 10 }}>
+          <button type="button" className="b ol" disabled={loadingMore} onClick={() => void loadMore()}>
+            {loadingMore ? 'Loading…' : 'Load more'}
+          </button>
+          <span className="mu">Showing {rows.length}</span>
+        </div>
+      ) : null}
 
       {receiptOpen ? (
         <Modal
@@ -498,7 +531,7 @@ function TransactionsView() {
               value={reverseAudit}
               onChange={(e) => setReverseAudit(Number(e.target.value))}
             >
-              {filtered.map((x) => (
+              {rows.map((x) => (
                 <option key={x.audit_no} value={x.audit_no}>
                   #{x.audit_no} – {formatDateAU(x.date)} – {x.summary}
                 </option>
@@ -521,6 +554,15 @@ function InvoicesView() {
   const showToast = useAppStore((s) => s.showToast);
   const bumpRefresh = useAppStore((s) => s.bumpRefresh);
   const [rows, setRows] = useState<Invoice[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [stats, setStats] = useState({
+    overdue: 0,
+    due: 0,
+    paid: 0,
+    draft: 0,
+    total_due_cents: 0,
+  });
   const [preview, setPreview] = useState<string | null>(null);
   const [previewNo, setPreviewNo] = useState<string | null>(null);
   const [repeatingOpen, setRepeatingOpen] = useState(false);
@@ -528,22 +570,36 @@ function InvoicesView() {
   const tab = tabs.inv || 'Due';
 
   useEffect(() => {
-    void window.api.invoices.list(activeBusinessId).then(setRows);
-  }, [activeBusinessId, refreshTick]);
+    void (async () => {
+      const [page, st] = await Promise.all([
+        window.api.invoices.listPage(activeBusinessId, { limit: 50, status: tab }),
+        window.api.invoices.stats(activeBusinessId),
+      ]);
+      setRows(page.rows);
+      setNextCursor(page.nextCursor);
+      setStats(st);
+    })();
+  }, [activeBusinessId, refreshTick, tab]);
+
+  const loadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await window.api.invoices.listPage(activeBusinessId, {
+        limit: 50,
+        status: tab,
+        cursor: nextCursor,
+      });
+      setRows((prev) => [...prev, ...page.rows]);
+      setNextCursor(page.nextCursor);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   if (accView.kind === 'addInvoice') {
     return <AddInvoiceForm onBack={() => setAccView({ kind: 'list' })} />;
   }
-
-  const unpaid = rows.filter((i) => !i.paid_date && !i.is_draft);
-  const filtered = rows.filter((i) => {
-    const st = invStatus(i);
-    if (tab === 'Due') return st === 'Due' || st === 'Overdue';
-    if (tab === 'Overdue') return st === 'Overdue';
-    if (tab === 'Paid') return Boolean(i.paid_date);
-    if (tab === 'Draft') return Boolean(i.is_draft);
-    return true;
-  });
 
   const openInv = async (n: string) => {
     const html = await window.api.documents.render('invoice', n, activeBusinessId);
@@ -560,31 +616,31 @@ function InvoicesView() {
         <StatBoxes
           items={[
             {
-              value: unpaid.filter((i) => invStatus(i) === 'Overdue').length,
+              value: stats.overdue,
               label: 'overdue',
               colour: 'r',
               onClick: () => setTab('inv', 'Overdue'),
             },
             {
-              value: unpaid.filter((i) => invStatus(i) === 'Due').length,
+              value: stats.due,
               label: 'due',
               colour: 'o',
               onClick: () => setTab('inv', 'Due'),
             },
             {
-              value: rows.filter((i) => i.paid_date).length,
+              value: stats.paid,
               label: 'paid',
               colour: 'g',
               onClick: () => setTab('inv', 'Paid'),
             },
             {
-              value: rows.filter((i) => i.is_draft).length,
+              value: stats.draft,
               label: 'draft',
               colour: 'n',
               onClick: () => setTab('inv', 'Draft'),
             },
             {
-              value: formatMoney(unpaid.reduce((s, i) => s + i.total_cents, 0)),
+              value: formatMoney(stats.total_due_cents),
               label: 'total due',
               colour: 'b',
             },
@@ -617,7 +673,7 @@ function InvoicesView() {
       />
       <DataTable
         headers={['Invoice #', 'Client', 'Property', 'Ref', 'Due', 'Status', '>Amount']}
-        rows={filtered.map((i) => {
+        rows={rows.map((i) => {
           const st = invStatus(i);
           return {
             key: i.number,
@@ -636,6 +692,14 @@ function InvoicesView() {
           };
         })}
       />
+      {nextCursor ? (
+        <div className="row" style={{ marginTop: 10 }}>
+          <button type="button" className="b ol" disabled={loadingMore} onClick={() => void loadMore()}>
+            {loadingMore ? 'Loading…' : 'Load more'}
+          </button>
+          <span className="mu">Showing {rows.length}</span>
+        </div>
+      ) : null}
 
       {repeatingOpen ? (
         <RepeatingInvoicesModal
@@ -1156,6 +1220,14 @@ function BillsView() {
   const showToast = useAppStore((s) => s.showToast);
   const bumpRefresh = useAppStore((s) => s.bumpRefresh);
   const [rows, setRows] = useState<Bill[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [stats, setStats] = useState({
+    overdue: 0,
+    due: 0,
+    paid: 0,
+    total_due_cents: 0,
+  });
   const [checked, setChecked] = useState<number[]>([]);
   const [preview, setPreview] = useState<string | null>(null);
   const [previewNo, setPreviewNo] = useState<number | null>(null);
@@ -1169,8 +1241,38 @@ function BillsView() {
   const today = getTodayISO();
 
   useEffect(() => {
-    void window.api.bills.list(activeBusinessId).then(setRows);
-  }, [activeBusinessId, refreshTick]);
+    void (async () => {
+      const [page, st] = await Promise.all([
+        window.api.bills.listPage(activeBusinessId, {
+          limit: 50,
+          status: tab,
+          windowDays,
+        }),
+        window.api.bills.stats(activeBusinessId),
+      ]);
+      setRows(page.rows);
+      setNextCursor(page.nextCursor);
+      setStats(st);
+      setChecked([]);
+    })();
+  }, [activeBusinessId, refreshTick, tab, windowDays]);
+
+  const loadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await window.api.bills.listPage(activeBusinessId, {
+        limit: 50,
+        status: tab,
+        windowDays,
+        cursor: nextCursor,
+      });
+      setRows((prev) => [...prev, ...page.rows]);
+      setNextCursor(page.nextCursor);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   if (accView.kind === 'addBill') {
     return (
@@ -1185,24 +1287,6 @@ function BillsView() {
     );
   }
 
-  const unpaid = rows.filter((b) => !b.paid_date);
-  const filtered = rows.filter((b) => {
-    if (tab === 'Paid') return Boolean(b.paid_date);
-    if (tab === 'Future') {
-      if (b.paid_date) return false;
-      const due = new Date(b.due_date + 'T00:00');
-      const limit = new Date(today + 'T00:00');
-      limit.setDate(limit.getDate() + windowDays);
-      return due > limit;
-    }
-    // Due: unpaid and due within window or overdue
-    if (b.paid_date) return false;
-    const due = new Date(b.due_date + 'T00:00');
-    const limit = new Date(today + 'T00:00');
-    limit.setDate(limit.getDate() + windowDays);
-    return due <= limit;
-  });
-
   return (
     <>
       <div className="row">
@@ -1212,25 +1296,25 @@ function BillsView() {
         <StatBoxes
           items={[
             {
-              value: unpaid.filter((b) => b.due_date < today).length,
+              value: stats.overdue,
               label: 'overdue',
               colour: 'r',
               onClick: () => setTab('bl', 'Due'),
             },
             {
-              value: unpaid.filter((b) => b.due_date >= today).length,
+              value: stats.due,
               label: 'due',
               colour: 'o',
               onClick: () => setTab('bl', 'Due'),
             },
             {
-              value: rows.filter((b) => b.paid_date).length,
+              value: stats.paid,
               label: 'paid',
               colour: 'g',
               onClick: () => setTab('bl', 'Paid'),
             },
             {
-              value: formatMoney(unpaid.reduce((s, b) => s + b.total_cents, 0)),
+              value: formatMoney(stats.total_due_cents),
               label: 'total due',
               colour: 'b',
             },
@@ -1296,7 +1380,7 @@ function BillsView() {
           'Status',
           '>Amount',
         ]}
-        rows={filtered.map((b) => {
+        rows={rows.map((b) => {
           const st = b.paid_date ? 'Paid' : b.due_date < today ? 'Overdue' : 'Due';
           return {
             key: b.bill_no,
@@ -1336,6 +1420,14 @@ function BillsView() {
           };
         })}
       />
+      {nextCursor ? (
+        <div className="row" style={{ marginTop: 10 }}>
+          <button type="button" className="b ol" disabled={loadingMore} onClick={() => void loadMore()}>
+            {loadingMore ? 'Loading…' : 'Load more'}
+          </button>
+          <span className="mu">Showing {rows.length}</span>
+        </div>
+      ) : null}
 
       {preview && previewNo != null ? (
         <Modal

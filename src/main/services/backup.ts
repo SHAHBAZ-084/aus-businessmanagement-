@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { spawn } from 'child_process';
 import AdmZip from 'adm-zip';
 import Database from 'better-sqlite3';
 import {
@@ -40,6 +41,83 @@ function formatStamp(d = new Date()): string {
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
   return `${y}${m}${day}-${hh}${mm}`;
+}
+
+function admZipFallback(dbFile: string, filesDir: string, zipPath: string): void {
+  const zip = new AdmZip();
+  zip.addLocalFile(dbFile, '', 'data.db');
+  if (filesDir && fs.existsSync(filesDir)) zip.addLocalFolder(filesDir, 'files');
+  zip.writeZip(zipPath);
+}
+
+/** Build a zip off-thread via PowerShell (disk-based, not full in-memory AdmZip). */
+async function zipFolderStreaming(
+  dbFile: string,
+  filesDir: string,
+  zipPath: string
+): Promise<void> {
+  const staging = path.join(path.dirname(dbFile), `zip-stage-${Date.now()}`);
+  try {
+    await fs.promises.mkdir(staging, { recursive: true });
+    await fs.promises.copyFile(dbFile, path.join(staging, 'data.db'));
+    if (filesDir && fs.existsSync(filesDir)) {
+      await fs.promises.cp(filesDir, path.join(staging, 'files'), { recursive: true });
+    }
+  } catch (err) {
+    try {
+      await fs.promises.rm(staging, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+    throw err;
+  }
+
+  if (fs.existsSync(zipPath)) {
+    try {
+      await fs.promises.unlink(zipPath);
+    } catch {
+      // ignore
+    }
+  }
+
+  const esc = (p: string) => p.replace(/'/g, "''");
+  await new Promise<void>((resolve, reject) => {
+    const ps = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-Command',
+        `Compress-Archive -Path (Join-Path '${esc(staging)}' '*') -DestinationPath '${esc(zipPath)}' -Force`,
+      ],
+      { windowsHide: true }
+    );
+    let err = '';
+    ps.stderr.on('data', (d) => {
+      err += String(d);
+    });
+    ps.on('error', () => {
+      try {
+        admZipFallback(dbFile, filesDir, zipPath);
+        resolve();
+      } catch (fallbackErr) {
+        reject(fallbackErr);
+      }
+    });
+    ps.on('close', (code) => {
+      void fs.promises.rm(staging, { recursive: true, force: true }).finally(() => {
+        if (code === 0 && fs.existsSync(zipPath)) {
+          resolve();
+          return;
+        }
+        try {
+          admZipFallback(dbFile, filesDir, zipPath);
+          resolve();
+        } catch (fallbackErr) {
+          reject(new Error(err || (fallbackErr as Error).message || `zip exit ${code}`));
+        }
+      });
+    });
+  });
 }
 
 export function listBackupHistory(db: Database.Database = getDb()): BackupRow[] {
@@ -186,16 +264,11 @@ export async function runBackupNow(
     await db.backup(tempDb);
     db.pragma('wal_checkpoint(PASSIVE)');
 
-    const zip = new AdmZip();
-    zip.addLocalFile(tempDb, '', 'data.db');
-    const filesDir = getFilesDir();
-    if (fs.existsSync(filesDir)) {
-      zip.addLocalFolder(filesDir, 'files');
-    }
-
     const zipName = `CityNest-backup-${formatStamp()}.zip`;
     const zipPath = path.join(folder, zipName);
-    zip.writeZip(zipPath);
+    const filesDir = getFilesDir();
+    // Stream zip off the main thread via PowerShell (avoids AdmZip freezing UI / RAM spike)
+    await zipFolderStreaming(tempDb, filesDir, zipPath);
 
     try {
       fs.unlinkSync(tempDb);

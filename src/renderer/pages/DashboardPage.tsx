@@ -18,6 +18,8 @@ interface DashData {
   expiring_docs: { count: number; buckets: number[] };
   backup: BackupStatus;
   active_jobs_breakdown: number[];
+  jobs_finished?: number;
+  jobs_closed?: number;
   revenue_bars: Array<{ label: string; amount_cents: number }>;
   tasks_breakdown: { overdue: number; due_today: number };
 }
