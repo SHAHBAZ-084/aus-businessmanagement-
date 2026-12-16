@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
-import { listJobs, listJobsPage } from '../src/main/services/jobs';
+import { listJobsPage } from '../src/main/services/jobs';
 
 function openMigratedDb(): Database.Database {
   const db = new Database(':memory:');
@@ -33,13 +33,11 @@ function openMigratedDb(): Database.Database {
 describe('jobs list', () => {
   it('lists jobs using created_at AS created_date (no crash)', () => {
     const db = openMigratedDb();
-    const rows = listJobs(1, db);
-    expect(rows).toHaveLength(1);
-    expect(rows[0].job_no).toBe(1);
-    expect(rows[0].summary).toBe('Fix tap');
-    expect(rows[0].created_at).toBeTruthy();
     const page = listJobsPage(1, { limit: 50 }, db);
     expect(page.rows).toHaveLength(1);
+    expect(page.rows[0].job_no).toBe(1);
+    expect(page.rows[0].summary).toBe('Fix tap');
+    expect(page.rows[0].created_at).toBeTruthy();
     db.close();
   });
 });

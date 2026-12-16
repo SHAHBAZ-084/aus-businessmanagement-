@@ -114,13 +114,94 @@ export function ContactsPage() {
   const [labelItems, setLabelItems] = useState<ListItem[]>([]);
   const [attachments, setAttachments] = useState<Array<{ id: number; file_name: string }>>([]);
   const [cardTasks, setCardTasks] = useState<Task[]>([]);
-  const [auditLines, setAuditLines] = useState<Array<{ at: string; text: string }>>([]);
+  const [cardTasksCursor, setCardTasksCursor] = useState<string | null>(null);
+  const [cardTasksLoadingMore, setCardTasksLoadingMore] = useState(false);
+  const [auditLines, setAuditLines] = useState<Array<{ at: string; text: string; audit_no?: number }>>([]);
+  const [auditCursor, setAuditCursor] = useState<string | null>(null);
+  const [auditLoadingMore, setAuditLoadingMore] = useState(false);
 
   const tab = tabs.con || 'All';
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [contactStats, setContactStats] = useState({
+    clients: 0,
+    contractors: 0,
+    employees: 0,
+    alerts: 0,
+  });
+
+  const contactListQuery = (): Record<string, unknown> => {
+    const q: Record<string, unknown> = { limit: 50 };
+    if (tab === 'Clients') q.type = 'Client';
+    else if (tab === 'Contractors') q.type = 'Contractor';
+    else if (tab === 'Employees') q.type = 'Employee';
+    if (filter.trim()) q.q = filter.trim();
+    return q;
+  };
 
   useEffect(() => {
-    void window.api.contacts.list(activeBusinessId).then(setContacts);
-  }, [activeBusinessId, refreshTick]);
+    void (async () => {
+      const [page, stats] = await Promise.all([
+        window.api.contacts.listPage(activeBusinessId, contactListQuery()),
+        window.api.contacts.stats(activeBusinessId),
+      ]);
+      setContacts(page.rows);
+      setNextCursor(page.nextCursor);
+      setContactStats(stats);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload on tab/filter/tick
+  }, [activeBusinessId, refreshTick, tab, filter]);
+
+  const loadMoreContacts = async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await window.api.contacts.listPage(activeBusinessId, {
+        ...contactListQuery(),
+        cursor: nextCursor,
+      });
+      setContacts((prev) => [...prev, ...page.rows]);
+      setNextCursor(page.nextCursor);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const loadMoreCardTasks = async () => {
+    if (!detail || !cardTasksCursor || cardTasksLoadingMore) return;
+    setCardTasksLoadingMore(true);
+    try {
+      const page = await window.api.tasks.listPage(activeBusinessId, {
+        contactId: detail.id,
+        activeOnly: true,
+        limit: 50,
+        cursor: cardTasksCursor,
+      });
+      setCardTasks((prev) => [...prev, ...page.rows]);
+      setCardTasksCursor(page.nextCursor);
+    } finally {
+      setCardTasksLoadingMore(false);
+    }
+  };
+
+  const loadMoreCardAudit = async () => {
+    if (!detail || !auditCursor || auditLoadingMore) return;
+    setAuditLoadingMore(true);
+    try {
+      const page = await window.api.audit.listPage({
+        contactId: detail.id,
+        limit: 50,
+        cursor: auditCursor,
+      });
+      setAuditLines((prev) => [
+        ...prev,
+        ...page.rows.map((a) => ({ at: a.at, text: a.text, audit_no: a.audit_no })),
+      ]);
+      setAuditCursor(page.nextCursor);
+    } finally {
+      setAuditLoadingMore(false);
+    }
+  };
 
   useEffect(() => {
     if (!actionsOpen) return;
@@ -132,23 +213,31 @@ export function ContactsPage() {
   useEffect(() => {
     if (contactView.kind === 'list' || !contactView.id) {
       setDetail(null);
+      setCardTasks([]);
+      setCardTasksCursor(null);
+      setAuditLines([]);
+      setAuditCursor(null);
       return;
     }
     void (async () => {
       const c = await window.api.contacts.get(contactView.id!);
       setDetail(c);
       if (c) {
-        const [atts, tasks, audit, labels] = await Promise.all([
+        const [atts, taskPage, auditPage, labels] = await Promise.all([
           window.api.contacts.listAttachments(c.id),
-          window.api.tasks.list(activeBusinessId),
-          window.api.audit.list(),
+          window.api.tasks.listPage(activeBusinessId, {
+            contactId: c.id,
+            activeOnly: true,
+            limit: 50,
+          }),
+          window.api.audit.listPage({ contactId: c.id, limit: 50 }),
           window.api.lists.list('labels', false),
         ]);
         setAttachments(atts);
-        setCardTasks(tasks.filter((t) => t.contact_id === c.id && t.status !== 3));
-        setAuditLines(
-          audit.filter((a) => a.text.includes(c.name)).slice(0, 8)
-        );
+        setCardTasks(taskPage.rows);
+        setCardTasksCursor(taskPage.nextCursor);
+        setAuditLines(auditPage.rows.map((a) => ({ at: a.at, text: a.text, audit_no: a.audit_no })));
+        setAuditCursor(auditPage.nextCursor);
         setLabelItems(labels);
       }
       if (c?.type === 'Employee') {
@@ -193,21 +282,8 @@ export function ContactsPage() {
     void window.api.leave.preview(first, last).then(setLeavePreview);
   }, [leaveForm.first, leaveForm.last, leaveOpen]);
 
-  const counts = useMemo(() => {
-    const clients = contacts.filter((c) => c.type === 'Client').length;
-    const contractors = contacts.filter((c) => c.type === 'Contractor').length;
-    const employees = contacts.filter((c) => c.type === 'Employee').length;
-    const alerts = contacts.filter((c) => c.type === 'Employee' && c.docs_expiring).length;
-    return { clients, contractors, employees, alerts };
-  }, [contacts]);
-
-  const filtered = contacts.filter((c) => {
-    if (tab === 'Clients' && c.type !== 'Client') return false;
-    if (tab === 'Contractors' && c.type !== 'Contractor') return false;
-    if (tab === 'Employees' && c.type !== 'Employee') return false;
-    if (filter && !c.name.toLowerCase().includes(filter.toLowerCase())) return false;
-    return true;
-  });
+  const counts = contactStats;
+  const filtered = contacts;
 
   if (contactView.kind === 'edit') {
     return (
@@ -806,10 +882,20 @@ export function ContactsPage() {
                     <i>No tasks</i>
                   </p>
                 )}
+                {cardTasksCursor ? (
+                  <button
+                    type="button"
+                    className="b ol"
+                    disabled={cardTasksLoadingMore}
+                    onClick={() => void loadMoreCardTasks()}
+                  >
+                    {cardTasksLoadingMore ? 'Loading…' : 'Load more'}
+                  </button>
+                ) : null}
                 <b>Recent History</b>
                 {auditLines.length ? (
                   auditLines.map((a, i) => (
-                    <p key={i} className="mu">
+                    <p key={a.audit_no ?? i} className="mu">
                       {a.at} — {a.text}
                     </p>
                   ))
@@ -818,6 +904,16 @@ export function ContactsPage() {
                     <i>No history</i>
                   </p>
                 )}
+                {auditCursor ? (
+                  <button
+                    type="button"
+                    className="b ol"
+                    disabled={auditLoadingMore}
+                    onClick={() => void loadMoreCardAudit()}
+                  >
+                    {auditLoadingMore ? 'Loading…' : 'Load more'}
+                  </button>
+                ) : null}
               </>
             ) : (
               <>
@@ -1037,6 +1133,19 @@ export function ContactsPage() {
           ],
         }))}
       />
+      {nextCursor ? (
+        <div className="row" style={{ marginTop: 10 }}>
+          <button
+            type="button"
+            className="b ol"
+            disabled={loadingMore}
+            onClick={() => void loadMoreContacts()}
+          >
+            {loadingMore ? 'Loading…' : 'Load more'}
+          </button>
+          <span className="mu">Showing {filtered.length}</span>
+        </div>
+      ) : null}
     </>
   );
 }
@@ -1331,58 +1440,66 @@ function ContactEditForm({
     const phoneRe = /^[+\d][\d\s().-]{5,19}$/;
     const websiteRe = /^(https?:\/\/)?([A-Za-z0-9-]+\.)+[A-Za-z]{2,}(\/.*)?$/i;
 
-    if (!firstName.trim()) return 'First name is required';
-    if (!nameRe.test(firstName.trim())) return 'First name must be text only';
-    if (!lastName.trim()) return 'Last name is required';
-    if (!nameRe.test(lastName.trim())) return 'Last name must be text only';
-    if (!salutation.trim()) return 'Salutation is required';
-    if (!nameRe.test(salutation.trim())) return 'Salutation must be text only';
-    if (!mobile.trim()) return 'Mobile phone is required';
-    if (!phoneRe.test(mobile.trim())) return 'Mobile phone must be a valid phone number';
-    if (!workPhone.trim()) return 'Work phone is required';
-    if (!phoneRe.test(workPhone.trim())) return 'Work phone must be a valid phone number';
-    if (!homePhone.trim()) return 'Home phone is required';
-    if (!phoneRe.test(homePhone.trim())) return 'Home phone must be a valid phone number';
-    if (!email.trim()) return 'Primary email is required';
-    if (!emailRe.test(email.trim())) return 'Check the email address';
-    if (!additionalEmail.trim()) return 'Additional email is required';
-    if (!emailRe.test(additionalEmail.trim())) return 'Check the email address';
-    if (!payee.trim()) return 'Payee is required';
-    if (!/[A-Za-z]/.test(payee.trim())) return 'Payee must include text';
-    if (!digitsOnly(bsb)) return 'BSB is required';
-    if (!/^\d{6}$/.test(digitsOnly(bsb))) return 'BSB must be 6 digits';
-    if (!digitsOnly(account)) return 'Account number is required';
-    if (!/^\d{6,9}$/.test(digitsOnly(account))) return 'Account number must be 6 to 9 digits';
+    const fullName =
+      type === 'Employee'
+        ? `${firstName} ${lastName}`.trim() || company.trim()
+        : company.trim() || `${firstName} ${lastName}`.trim();
+    if (!fullName) return 'Type a name';
 
-    if (type === 'Client' || type === 'Contractor') {
-      if (!company.trim()) return 'Company is required';
-      if (!digitsOnly(abn)) return 'ABN is required';
-      if (!/^\d{11}$/.test(digitsOnly(abn))) return 'ABN must be 11 digits';
-      if (!Number.isInteger(Number(paymentTerms)) || Number(paymentTerms) < 0) {
-        return 'Payment terms must be a whole number of days';
+    for (const [val, label] of [
+      [firstName, 'First name'],
+      [lastName, 'Last name'],
+      [salutation, 'Salutation'],
+    ] as const) {
+      if (val.trim() && !nameRe.test(val.trim())) return `${label} must be text only`;
+    }
+    if (payee.trim() && !/[A-Za-z]/.test(payee.trim())) return 'Payee must include text';
+
+    for (const [val, label] of [
+      [mobile, 'Mobile phone'],
+      [workPhone, 'Work phone'],
+      [homePhone, 'Home phone'],
+    ] as const) {
+      if (val.trim() && !phoneRe.test(val.trim())) {
+        return `${label} must be a valid phone number`;
       }
     }
-    if (type === 'Client' && !billingAddress.trim()) return 'Billing address is required';
-    if (type === 'Contractor') {
-      if (!tradeId) return 'Choose a trade';
-      if (!billAccount.trim()) return 'Bill account is required';
-      if (!website.trim()) return 'Website is required';
-      if (!websiteRe.test(website.trim())) return 'Website must be a valid URL or domain';
+
+    if (email.trim() && !emailRe.test(email.trim())) return 'Check the email address';
+    if (additionalEmail.trim() && !emailRe.test(additionalEmail.trim())) {
+      return 'Check the email address';
+    }
+
+    const cleanBsb = digitsOnly(bsb);
+    const cleanAcc = digitsOnly(account);
+    if (cleanBsb && !/^\d{6}$/.test(cleanBsb)) return 'BSB must be 6 digits';
+    if (cleanAcc && !/^\d{6,9}$/.test(cleanAcc)) return 'Account number must be 6 to 9 digits';
+
+    if (type === 'Client' || type === 'Contractor') {
+      const abnDigits = digitsOnly(abn);
+      if (abnDigits && !/^\d{11}$/.test(abnDigits)) return 'ABN must be 11 digits';
+      if (paymentTerms != null && String(paymentTerms).trim() !== '') {
+        const pt = Number(paymentTerms);
+        if (!Number.isInteger(pt) || pt < 0) {
+          return 'Payment terms must be a whole number of days';
+        }
+      }
+    }
+    if (type === 'Contractor' && website.trim() && !websiteRe.test(website.trim())) {
+      return 'Website must be a valid URL or domain';
     }
     if (type === 'Employee') {
-      if (!digitsOnly(abn)) return 'TFN is required';
-      if (!/^\d{8,9}$/.test(digitsOnly(abn))) return 'TFN must be 8 or 9 digits';
-      if (!employeeNo.trim()) return 'Employee Id is required';
-      if (!/^\d+$/.test(employeeNo.trim())) return 'Employee Id must be numeric';
-      if (!roleId) return 'Choose a role';
-      if (!payTypeId) return 'Choose a pay type';
-      if (!(Number(rateDollars) > 0)) return 'Enter the rate';
-      if (!startDate) return 'Start date is required';
-      if (!address1.trim()) return 'Address line 1 is required';
-      if (!address2.trim()) return 'Address line 2 is required';
-      if (!taxScaleId) return 'Choose a tax scale';
-      if (!superFund.trim()) return 'Super fund name is required';
-      if (!superMem.trim()) return 'Super member number is required';
+      const tfn = digitsOnly(abn);
+      if (tfn && !/^\d{8,9}$/.test(tfn)) return 'TFN must be 8 or 9 digits';
+      if (employeeNo.trim() && !/^\d+$/.test(employeeNo.trim())) {
+        return 'Employee Id must be numeric';
+      }
+      const hasPayroll = !!roleId || !!payTypeId || Number(rateDollars) > 0;
+      if (hasPayroll) {
+        if (!roleId) return 'Choose a role';
+        if (!payTypeId) return 'Choose a pay type';
+        if (!(Number(rateDollars) > 0)) return 'Enter the rate';
+      }
     }
     return null;
   };

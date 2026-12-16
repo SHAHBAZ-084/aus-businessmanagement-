@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { addDaysISO, formatDateAU, getTodayISO } from '../../shared/calc';
 import { TASK_STATUSES, WEEKDAY_NAMES } from '../../shared/constants';
-import { Contact, LeaveEntry, Property, Task } from '../../shared/types';
+import { LeaveEntry, Property, Task } from '../../shared/types';
+import { AsyncSelect } from '../components/AsyncSelect';
+import { makeContactLoadPage } from '../utils/asyncPickers';
 import { DataTable } from '../components/DataTable';
 import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
@@ -49,9 +51,9 @@ export function TasksPage() {
   const [viewTask, setViewTask] = useState<Task | null>(null);
   const [statusEdit, setStatusEdit] = useState('To Do');
   const [weekStart, setWeekStart] = useState(getTodayISO());
-  const [contacts, setContacts] = useState<Contact[]>([]);
+  const [contactLabel, setContactLabel] = useState('');
+  const [assigneeContactId, setAssigneeContactId] = useState<number | null>(null);
   const [properties, setProperties] = useState<Property[]>([]);
-  const [employees, setEmployees] = useState<Contact[]>([]);
   const [leaveEntries, setLeaveEntries] = useState<LeaveEntry[]>([]);
   const [holidayDates, setHolidayDates] = useState<Set<string>>(new Set());
   const [presets, setPresets] = useState<
@@ -84,12 +86,10 @@ export function TasksPage() {
       else if (tab === 'Completed') pageQuery.status = 3;
       else if (statusIdx >= 0) pageQuery.status = statusIdx;
 
-      const [page, dash, c, p, e, leave, hols, presetList] = await Promise.all([
+      const [page, dash, p, leave, hols, presetList] = await Promise.all([
         window.api.tasks.listPage(activeBusinessId, pageQuery),
         window.api.reports.dashboard(activeBusinessId),
-        window.api.contacts.list(activeBusinessId),
         window.api.properties.list(activeBusinessId),
-        window.api.contacts.list(activeBusinessId, 'Employee'),
         window.api.leave.list(activeBusinessId),
         window.api.holidays.list(),
         window.api.tasks.listPresets(activeBusinessId),
@@ -103,9 +103,7 @@ export function TasksPage() {
         in_progress: tb.in_progress ?? 0,
         completed: tb.completed ?? 0,
       });
-      setContacts(c);
       setProperties(p);
-      setEmployees(e);
       setLeaveEntries(leave);
       setHolidayDates(new Set((hols as Array<{ date: string }>).map((h) => h.date)));
       setPresets(
@@ -131,6 +129,15 @@ export function TasksPage() {
     }
   };
 
+  const loadTaskContacts = useMemo(
+    () => makeContactLoadPage(activeBusinessId),
+    [activeBusinessId]
+  );
+  const loadTaskEmployees = useMemo(
+    () => makeContactLoadPage(activeBusinessId, { type: 'Employee' }),
+    [activeBusinessId]
+  );
+
   const workingDaysList = settings?.working_days || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
   const leaveExcludesHolidays = Boolean(settings?.leave_excludes_holidays);
 
@@ -151,6 +158,7 @@ export function TasksPage() {
     return map;
   }, [leaveEntries, workingDaysList, leaveExcludesHolidays, holidayDates]);
 
+
   const active = tasks.filter((t) => t.status < 3);
 
   const filtered = useMemo(() => {
@@ -165,7 +173,7 @@ export function TasksPage() {
   const days = Array.from({ length: 7 }, (_, i) => addDaysISO(weekStart, i));
   const hours = Array.from({ length: lastHour - firstHour + 1 }, (_, i) => firstHour + i);
 
-  const saveTask = async () => {
+  const saveTask = async (andOpen = false) => {
     if (!form.summary.trim()) {
       showToast('Type a summary');
       return;
@@ -188,6 +196,20 @@ export function TasksPage() {
     setNewOpen(false);
     bumpRefresh();
     showToast('Task saved');
+    if (andOpen && res.task) {
+      const t = res.task;
+      let contact_name = contactLabel || undefined;
+      if (t.contact_id && !contact_name) {
+        const c = await window.api.contacts.get(t.contact_id);
+        contact_name = c?.name;
+      }
+      setViewTask({
+        ...t,
+        property_address: properties.find((p) => p.id === t.property_id)?.address,
+        contact_name,
+      });
+      setStatusEdit(TASK_STATUSES[t.status] ?? TASK_STATUSES[0]);
+    }
   };
 
   const applyPreset = (presetId: number) => {
@@ -495,7 +517,7 @@ export function TasksPage() {
           <br />
           <small>Select filters to see your {tab.toLowerCase()} tasks</small>
         </div>
-      )}
+      ) : null}
 
       {newOpen ? (
         <Modal
@@ -506,6 +528,9 @@ export function TasksPage() {
             <>
               <button type="button" className="b ol" onClick={() => setNewOpen(false)}>
                 Don’t Save
+              </button>
+              <button type="button" className="b ol" onClick={() => void saveTask(true)}>
+                Save & Open
               </button>
               <button type="button" className="b bl" onClick={() => void saveTask()}>
                 Save
@@ -548,35 +573,38 @@ export function TasksPage() {
             </select>
           </FieldRow>
           <FieldRow label="Contact">
-            <select
-              className="in"
-              value={form.contact_id || ''}
-              onChange={(e) =>
+            <AsyncSelect
+              value={form.contact_id}
+              selectedLabel={contactLabel}
+              placeholder="Select or search…"
+              loadPage={loadTaskContacts}
+              onChange={(id, item) => {
                 setForm({
                   ...form,
-                  contact_id: e.target.value ? Number(e.target.value) : null,
-                })
-              }
-            >
-              <option value="">Select or search...</option>
-              {contacts.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+                  contact_id: id != null ? Number(id) : null,
+                });
+                setContactLabel(item?.label || '');
+              }}
+            />
           </FieldRow>
           <FieldRow label="Assign to *">
-            <select
-              className="in"
-              value={form.assignee}
-              onChange={(e) => setForm({ ...form, assignee: e.target.value })}
-            >
-              <option>Admin</option>
-              {employees.map((e) => (
-                <option key={e.id}>{e.name}</option>
-              ))}
-            </select>
+            <AsyncSelect
+              value={assigneeContactId}
+              label={form.assignee}
+              placeholder="Admin"
+              loadPage={loadTaskEmployees}
+              onChange={(id, item) => {
+                if (id == null) {
+                  setAssigneeContactId(null);
+                  setForm({ ...form, assignee: 'Admin' });
+                  return;
+                }
+                setAssigneeContactId(Number(id));
+                void window.api.contacts.get(Number(id)).then((c) => {
+                  setForm((f) => ({ ...f, assignee: c?.name || item?.label || 'Admin' }));
+                });
+              }}
+            />
           </FieldRow>
           <FieldRow label="Due">
             <input

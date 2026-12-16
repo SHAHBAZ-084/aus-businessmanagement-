@@ -15,7 +15,6 @@ import {
   clampLimit,
   decodeCursor,
   encodeCursor,
-  MAX_PAGE_SIZE,
   PageQuery,
   PageResult,
 } from '../../shared/paging';
@@ -123,33 +122,62 @@ export function computeContactBalanceCents(
   return 0;
 }
 
-export function listContacts(
+export function getContactStats(
   businessId: number,
-  type?: ContactType,
-  includeArchived = false,
   db: Database.Database = getDb()
-): Contact[] {
-  // Backward-compatible: first page with a safe cap (use listContactsPage for cursors).
-  return listContactsPage(businessId, {
-    type,
-    includeArchived,
-    limit: MAX_PAGE_SIZE,
-  }, db).rows;
+): { clients: number; contractors: number; employees: number; alerts: number } {
+  const settings = getAllSettings(db);
+  const today = getTodayISO();
+  const alertDays = Number(settings.doc_expiry_alert_days || 90);
+  const row = db
+    .prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN type = 'Client' AND archived = 0 THEN 1 ELSE 0 END), 0) AS clients,
+         COALESCE(SUM(CASE WHEN type = 'Contractor' AND archived = 0 THEN 1 ELSE 0 END), 0) AS contractors,
+         COALESCE(SUM(CASE WHEN type = 'Employee' AND archived = 0 THEN 1 ELSE 0 END), 0) AS employees
+       FROM contacts WHERE business_id = ?`
+    )
+    .get(businessId) as { clients: number; contractors: number; employees: number };
+  const alerts = (
+    db
+      .prepare(
+        `SELECT COUNT(DISTINCT c.id) AS c
+         FROM contacts c
+         JOIN contact_documents d ON d.contact_id = c.id
+         WHERE c.business_id = ? AND c.type = 'Employee' AND c.archived = 0
+           AND d.expires != '' AND julianday(d.expires) - julianday(?) <= ?`
+      )
+      .get(businessId, today, alertDays) as { c: number }
+  ).c;
+  return {
+    clients: Number(row.clients) || 0,
+    contractors: Number(row.contractors) || 0,
+    employees: Number(row.employees) || 0,
+    alerts: Number(alerts) || 0,
+  };
 }
 
 export function listContactsPage(
   businessId: number,
-  query: PageQuery & { type?: ContactType; includeArchived?: boolean } = {},
+  query: PageQuery & {
+    type?: ContactType;
+    types?: ContactType[];
+    includeArchived?: boolean;
+    q?: string;
+    withSummary?: boolean;
+  } = {},
   db: Database.Database = getDb()
-): PageResult<Contact> {
+): PageResult<Contact> & {
+  summary?: { clients: number; contractors: number; employees: number; doc_alerts: number };
+} {
   const settings = getAllSettings(db);
   const today = getTodayISO();
   const alertDays = Number(settings.doc_expiry_alert_days || 90);
   const limit = clampLimit(query.limit);
   const cursor = decodeCursor(query.cursor);
   const type = query.type;
+  const types = query.types?.length ? query.types : type ? [type] : undefined;
   const includeArchived = Boolean(query.includeArchived);
-
   let sql = `SELECT c.id, c.folio_code, c.business_id, c.type, c.name, c.first_name, c.last_name,
                     c.salutation, c.company, c.mobile, c.work_phone, c.home_phone, c.email,
                     c.additional_email, c.abn, c.billing_address, c.payment_terms_days,
@@ -161,9 +189,17 @@ export function listContactsPage(
              WHERE c.business_id = ?`;
   const params: unknown[] = [businessId];
   if (!includeArchived) sql += ' AND c.archived = 0';
-  if (type) {
-    sql += ' AND c.type = ?';
-    params.push(type);
+  if (types?.length) {
+    sql += ` AND c.type IN (${types.map(() => '?').join(',')})`;
+    params.push(...types);
+  }
+  if (query.q && String(query.q).trim()) {
+    const q = `%${String(query.q).trim().toLowerCase()}%`;
+    sql += ` AND (
+      lower(c.name) LIKE ? OR lower(c.folio_code) LIKE ? OR lower(IFNULL(c.company,'')) LIKE ?
+      OR lower(IFNULL(c.email,'')) LIKE ? OR lower(IFNULL(c.mobile,'')) LIKE ?
+    )`;
+    params.push(q, q, q, q, q);
   }
   if (cursor && cursor[0] != null) {
     sql += ' AND c.id > ?';
@@ -176,11 +212,43 @@ export function listContactsPage(
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
   const hydrated = hydrateContactSummariesBatch(page, alertDays, today, db);
+
+  let summary:
+    | { clients: number; contractors: number; employees: number; doc_alerts: number }
+    | undefined;
+  if (query.withSummary && !cursor) {
+    const typeRows = db
+      .prepare(
+        `SELECT type, COUNT(*) AS n FROM contacts WHERE business_id = ? AND archived = 0 GROUP BY type`
+      )
+      .all(businessId) as Array<{ type: ContactType; n: number }>;
+    const byType = new Map(typeRows.map((r) => [r.type, Number(r.n)]));
+    const alertRow = db
+      .prepare(
+        `SELECT COUNT(DISTINCT c.id) AS n
+         FROM contacts c
+         JOIN contact_documents d ON d.contact_id = c.id
+         WHERE c.business_id = ? AND c.archived = 0 AND c.type = 'Employee' AND d.expires IS NOT NULL
+           AND (
+             d.expires < ?
+             OR d.expires <= date(?, '+' || ? || ' days')
+           )`
+      )
+      .get(businessId, today, today, alertDays) as { n: number };
+    summary = {
+      clients: byType.get('Client') || 0,
+      contractors: byType.get('Contractor') || 0,
+      employees: byType.get('Employee') || 0,
+      doc_alerts: Number(alertRow?.n || 0),
+    };
+  }
+
   return {
     rows: hydrated,
     nextCursor: hasMore && page.length
       ? encodeCursor([Number(page[page.length - 1].id)])
       : null,
+    ...(summary ? { summary } : {}),
   };
 }
 
@@ -562,11 +630,6 @@ const ABN_RE = /^\d{11}$/;
 const TFN_RE = /^\d{8,9}$/;
 const WEBSITE_RE = /^(https?:\/\/)?([A-Za-z0-9-]+\.)+[A-Za-z]{2,}(\/.*)?$/i;
 
-function requireText(value: string | undefined | null, label: string): string | null {
-  if (!(value || '').trim()) return `${label} is required`;
-  return null;
-}
-
 export function saveContact(
   input: SaveContactInput,
   db: Database.Database = getDb()
@@ -599,103 +662,89 @@ export function saveContact(
     [firstName, 'First name'],
     [lastName, 'Last name'],
     [salutation, 'Salutation'],
-    [mobile, 'Mobile phone'],
-    [workPhone, 'Work phone'],
-    [homePhone, 'Home phone'],
-    [email, 'Primary email'],
-    [additionalEmail, 'Additional email'],
-    [payee, 'Payee'],
   ] as const) {
-    const miss = requireText(val, label);
-    if (miss) return { ok: false, error: miss };
+    if (val.trim() && !NAME_RE.test(val.trim())) {
+      return { ok: false, error: `${label} must be text only` };
+    }
   }
-
-  for (const [val, label] of [
-    [firstName, 'First name'],
-    [lastName, 'Last name'],
-    [salutation, 'Salutation'],
-  ] as const) {
-    if (!NAME_RE.test(val)) return { ok: false, error: `${label} must be text only` };
+  if (payee.trim() && !/[A-Za-z]/.test(payee)) {
+    return { ok: false, error: 'Payee must include text' };
   }
-  if (!/[A-Za-z]/.test(payee)) return { ok: false, error: 'Payee must include text' };
 
   for (const [val, label] of [
     [mobile, 'Mobile phone'],
     [workPhone, 'Work phone'],
     [homePhone, 'Home phone'],
   ] as const) {
-    if (!PHONE_RE.test(val)) return { ok: false, error: `${label} must be a valid phone number` };
-  }
-
-  if (!EMAIL_RE.test(email)) return { ok: false, error: 'Check the email address' };
-  if (!EMAIL_RE.test(additionalEmail)) return { ok: false, error: 'Check the email address' };
-
-  if (!cleanBsb) return { ok: false, error: 'BSB is required' };
-  if (!/^\d{6}$/.test(cleanBsb)) return { ok: false, error: 'BSB must be 6 digits' };
-  if (!cleanAcc) return { ok: false, error: 'Account number is required' };
-  if (!/^\d{6,9}$/.test(cleanAcc)) return { ok: false, error: 'Account number must be 6 to 9 digits' };
-
-  if (input.type === 'Client' || input.type === 'Contractor') {
-    const missCompany = requireText(company, 'Company');
-    if (missCompany) return { ok: false, error: missCompany };
-    if (!abnDigits) return { ok: false, error: 'ABN is required' };
-    if (!ABN_RE.test(abnDigits)) return { ok: false, error: 'ABN must be 11 digits' };
-    if (
-      input.payment_terms_days == null ||
-      !Number.isFinite(Number(input.payment_terms_days)) ||
-      Number(input.payment_terms_days) < 0 ||
-      !Number.isInteger(Number(input.payment_terms_days))
-    ) {
-      return { ok: false, error: 'Payment terms must be a whole number of days' };
+    if (val.trim() && !PHONE_RE.test(val)) {
+      return { ok: false, error: `${label} must be a valid phone number` };
     }
   }
 
-  if (input.type === 'Client') {
-    const missBill = requireText(billingAddress, 'Billing address');
-    if (missBill) return { ok: false, error: missBill };
+  if (email.trim() && !EMAIL_RE.test(email)) {
+    return { ok: false, error: 'Check the email address' };
+  }
+  if (additionalEmail.trim() && !EMAIL_RE.test(additionalEmail)) {
+    return { ok: false, error: 'Check the email address' };
+  }
+
+  if (cleanBsb && !/^\d{6}$/.test(cleanBsb)) {
+    return { ok: false, error: 'BSB must be 6 digits' };
+  }
+  if (cleanAcc && !/^\d{6,9}$/.test(cleanAcc)) {
+    return { ok: false, error: 'Account number must be 6 to 9 digits' };
+  }
+
+  if (input.type === 'Client' || input.type === 'Contractor') {
+    if (abnDigits && !ABN_RE.test(abnDigits)) {
+      return { ok: false, error: 'ABN must be 11 digits' };
+    }
+    if (input.payment_terms_days != null && input.payment_terms_days !== ('' as unknown)) {
+      const pt = Number(input.payment_terms_days);
+      if (!Number.isFinite(pt) || pt < 0 || !Number.isInteger(pt)) {
+        return { ok: false, error: 'Payment terms must be a whole number of days' };
+      }
+    }
   }
 
   if (input.type === 'Contractor') {
-    if (!input.trade_item_id) return { ok: false, error: 'Choose a trade' };
-    const missBillAcc = requireText(input.bill_account, 'Bill account');
-    if (missBillAcc) return { ok: false, error: missBillAcc };
-    const missWeb = requireText(website, 'Website');
-    if (missWeb) return { ok: false, error: missWeb };
-    if (!WEBSITE_RE.test(website)) return { ok: false, error: 'Website must be a valid URL or domain' };
+    if (website.trim() && !WEBSITE_RE.test(website)) {
+      return { ok: false, error: 'Website must be a valid URL or domain' };
+    }
   }
 
   if (input.type === 'Employee') {
     const emp = input.employee || {};
-    if (!abnDigits) return { ok: false, error: 'TFN is required' };
-    if (!TFN_RE.test(abnDigits)) return { ok: false, error: 'TFN must be 8 or 9 digits' };
-    if (!emp.role_item_id) return { ok: false, error: 'Choose a role' };
-    if (!emp.pay_type_item_id) return { ok: false, error: 'Choose a pay type' };
-    if (!(Number(emp.rate_cents || 0) > 0)) return { ok: false, error: 'Enter the rate' };
+    if (abnDigits && !TFN_RE.test(abnDigits)) {
+      return { ok: false, error: 'TFN must be 8 or 9 digits' };
+    }
     const empNo = (emp.employee_no || '').trim();
-    if (!empNo) return { ok: false, error: 'Employee Id is required' };
-    if (!/^\d+$/.test(empNo)) return { ok: false, error: 'Employee Id must be numeric' };
-    const dup = db
-      .prepare(
-        'SELECT contact_id FROM employee_profiles WHERE employee_no = ? AND contact_id != ?'
-      )
-      .get(empNo, input.id || -1) as { contact_id: number } | undefined;
-    if (dup) return { ok: false, error: 'Employee Id is already used' };
-    if (!emp.tax_scale_id) return { ok: false, error: 'Choose a tax scale' };
-    const scale = db
-      .prepare('SELECT tax_free_threshold FROM tax_scales WHERE id = ?')
-      .get(emp.tax_scale_id) as { tax_free_threshold: number } | undefined;
-    if (!scale) return { ok: false, error: 'Choose a tax scale' };
-    const missA1 = requireText(emp.address1, 'Address line 1');
-    if (missA1) return { ok: false, error: missA1 };
-    const missA2 = requireText(emp.address2, 'Address line 2');
-    if (missA2) return { ok: false, error: missA2 };
-    const missStart = requireText(emp.start_date, 'Start date');
-    if (missStart) return { ok: false, error: missStart };
-    const missSuper = requireText(emp.super_fund, 'Super fund name');
-    if (missSuper) return { ok: false, error: missSuper };
-    const missMem = requireText(emp.super_member_no, 'Super member number');
-    if (missMem) return { ok: false, error: missMem };
-    if (!/^[A-Za-z0-9][A-Za-z0-9\s-]{1,30}$/.test((emp.super_member_no || '').trim())) {
+    if (empNo && !/^\d+$/.test(empNo)) {
+      return { ok: false, error: 'Employee Id must be numeric' };
+    }
+    if (empNo) {
+      const dup = db
+        .prepare(
+          'SELECT contact_id FROM employee_profiles WHERE employee_no = ? AND contact_id != ?'
+        )
+        .get(empNo, input.id || -1) as { contact_id: number } | undefined;
+      if (dup) return { ok: false, error: 'Employee Id is already used' };
+    }
+    const hasPayroll =
+      !!emp.role_item_id || !!emp.pay_type_item_id || Number(emp.rate_cents || 0) > 0;
+    if (hasPayroll) {
+      if (!emp.role_item_id) return { ok: false, error: 'Choose a role' };
+      if (!emp.pay_type_item_id) return { ok: false, error: 'Choose a pay type' };
+      if (!(Number(emp.rate_cents || 0) > 0)) return { ok: false, error: 'Enter the rate' };
+    }
+    if (emp.tax_scale_id) {
+      const scale = db
+        .prepare('SELECT tax_free_threshold FROM tax_scales WHERE id = ?')
+        .get(emp.tax_scale_id) as { tax_free_threshold: number } | undefined;
+      if (!scale) return { ok: false, error: 'Choose a tax scale' };
+    }
+    const superMem = (emp.super_member_no || '').trim();
+    if (superMem && !/^[A-Za-z0-9][A-Za-z0-9\s-]{1,30}$/.test(superMem)) {
       return { ok: false, error: 'Super member number is invalid' };
     }
   }

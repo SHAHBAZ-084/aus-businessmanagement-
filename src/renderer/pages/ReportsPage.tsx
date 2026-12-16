@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Contact } from '../../shared/types';
+import { AsyncSelect } from '../components/AsyncSelect';
 import { DataTable } from '../components/DataTable';
 import { FieldRow, Tabs } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
@@ -103,8 +103,8 @@ export function ReportsPage() {
     columns: string[];
     rows: Array<{ cells: Array<string | number> }>;
   } | null>(null);
-  const [contacts, setContacts] = useState<Contact[]>([]);
   const [folioId, setFolioId] = useState(0);
+  const [folioLabel, setFolioLabel] = useState('');
   const [period, setPeriod] = useState('This Month');
   const [groupByColumn, setGroupByColumn] = useState<string | null>(null);
   const [dragCol, setDragCol] = useState<string | null>(null);
@@ -156,13 +156,6 @@ export function ReportsPage() {
       setResult(r);
     })();
   }, [reportView, activeBusinessId, folioId, period]);
-
-  useEffect(() => {
-    void window.api.contacts.list(activeBusinessId).then((c) => {
-      setContacts(c);
-      if (c[0]) setFolioId(c[0].id);
-    });
-  }, [activeBusinessId]);
 
   const exportCurrent = async (kind: 'csv' | 'pdf' = 'csv') => {
     if (!result) return;
@@ -281,18 +274,31 @@ export function ReportsPage() {
               </button>
             ) : null}
             {reportView.key === 'folio_ledger' ? (
-              <select
-                className="in"
-                style={{ width: 200 }}
-                value={folioId}
-                onChange={(e) => setFolioId(Number(e.target.value))}
-              >
-                {contacts.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} ({c.type})
-                  </option>
-                ))}
-              </select>
+              <div style={{ width: 220 }}>
+                <AsyncSelect
+                  value={folioId || null}
+                  selectedLabel={folioLabel}
+                  placeholder="Choose contact…"
+                  loadPage={async ({ q, cursor }) => {
+                    const page = await window.api.contacts.listPage(activeBusinessId, {
+                      q: q || undefined,
+                      limit: 50,
+                      cursor,
+                    });
+                    return {
+                      rows: page.rows.map((c) => ({
+                        id: c.id,
+                        label: `${c.name} (${c.type})`,
+                      })),
+                      nextCursor: page.nextCursor,
+                    };
+                  }}
+                  onChange={(id, item) => {
+                    setFolioId(id ? Number(id) : 0);
+                    setFolioLabel(item?.label || '');
+                  }}
+                />
+              </div>
             ) : null}
           </div>
         </div>

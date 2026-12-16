@@ -226,6 +226,8 @@ export function deleteBusiness(
   }
 
   const tx = db.transaction(() => {
+    // Detach audit rows so empty businesses can be deleted (FK is nullable).
+    db.prepare('UPDATE audit_log SET business_id = NULL WHERE business_id = ?').run(id);
     db.prepare('DELETE FROM fees WHERE business_id = ?').run(id);
     db.prepare('DELETE FROM chart_accounts WHERE business_id = ?').run(id);
     db.prepare('DELETE FROM templates WHERE business_id = ?').run(id);

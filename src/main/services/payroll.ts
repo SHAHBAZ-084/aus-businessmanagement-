@@ -15,7 +15,6 @@ import {
   clampLimit,
   decodeCursor,
   encodeCursor,
-  MAX_PAGE_SIZE,
   PageQuery,
   PageResult,
 } from '../../shared/paging';
@@ -446,10 +445,6 @@ function mapPayslipRow(r: Record<string, unknown>): Payslip {
     ytd_super_cents: Number(r.ytd_super_cents),
     leave: JSON.parse(String(r.leave_json || '[]')) as PayslipLeaveRow[],
   };
-}
-
-export function listPayslips(businessId: number, db: Database.Database = getDb()): Payslip[] {
-  return listPayslipsPage(businessId, { limit: MAX_PAGE_SIZE }, db).rows;
 }
 
 export function listPayslipsPage(

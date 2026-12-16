@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatDateAU, formatMoney, getTodayISO } from '../../shared/calc';
 import { JOB_STATUSES, PRIORITIES_JOB } from '../../shared/constants';
-import { Contact, Job, Property } from '../../shared/types';
+import { Job, Property } from '../../shared/types';
+import { AsyncSelect } from '../components/AsyncSelect';
+import { contactPickerLabel, makeContactLoadPage } from '../utils/asyncPickers';
 import { DataTable } from '../components/DataTable';
 import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
@@ -24,8 +26,8 @@ export function JobsPage() {
   const [newOpen, setNewOpen] = useState(false);
   const [activeJob, setActiveJob] = useState<Job | null>(null);
   const [properties, setProperties] = useState<Property[]>([]);
-  const [employees, setEmployees] = useState<Contact[]>([]);
-  const [contractors, setContractors] = useState<Contact[]>([]);
+  const [assignLabel, setAssignLabel] = useState('');
+  const [formAssignLabel, setFormAssignLabel] = useState('');
   const [quote, setQuote] = useState('');
   const [taxInc, setTaxInc] = useState(true);
   const [assignId, setAssignId] = useState(0);
@@ -62,18 +64,15 @@ export function JobsPage() {
       const pageQuery: Record<string, unknown> = { limit: 50 };
       if (tab === 'Active') pageQuery.activeOnly = true;
       else if (statusIdx >= 0) pageQuery.status = statusIdx;
-      const [page, p, e, c, dash] = await Promise.all([
+      if (filter.trim()) pageQuery.q = filter.trim();
+      const [page, p, dash] = await Promise.all([
         window.api.jobs.listPage(activeBusinessId, pageQuery),
         window.api.properties.list(activeBusinessId),
-        window.api.contacts.list(activeBusinessId, 'Employee'),
-        window.api.contacts.list(activeBusinessId, 'Contractor'),
         window.api.reports.dashboard(activeBusinessId),
       ]);
       setJobs(page.rows);
       setNextCursor(page.nextCursor);
       setProperties(p);
-      setEmployees(e);
-      setContractors(c);
       const breakdown = (dash.active_jobs_breakdown as number[]) || [];
       setStatusCounts([
         breakdown[0] || 0,
@@ -89,7 +88,7 @@ export function JobsPage() {
         payload: Record<string, unknown>;
       }>);
     })();
-  }, [activeBusinessId, refreshTick, tab]);
+  }, [activeBusinessId, refreshTick, tab, filter]);
 
   const loadMoreJobs = async () => {
     if (!nextCursor || loadingMore) return;
@@ -99,6 +98,7 @@ export function JobsPage() {
       const pageQuery: Record<string, unknown> = { limit: 50, cursor: nextCursor };
       if (tab === 'Active') pageQuery.activeOnly = true;
       else if (statusIdx >= 0) pageQuery.status = statusIdx;
+      if (filter.trim()) pageQuery.q = filter.trim();
       const page = await window.api.jobs.listPage(activeBusinessId, pageQuery);
       setJobs((prev) => [...prev, ...page.rows]);
       setNextCursor(page.nextCursor);
@@ -107,25 +107,29 @@ export function JobsPage() {
     }
   };
 
-  const filtered = useMemo(() => {
-    let list = [...jobs];
-    if (filter) {
-      const q = filter.toLowerCase();
-      list = list.filter(
-        (j) => j.summary.toLowerCase().includes(q) || String(j.job_no).includes(q)
-      );
-    }
-    return list;
-  }, [jobs, filter]);
+  const filtered = jobs;
 
   const count = (s: number) => statusCounts[s] ?? 0;
+
+  const loadAssignees = useMemo(
+    () =>
+      makeContactLoadPage(activeBusinessId, { types: ['Employee', 'Contractor'] }),
+    [activeBusinessId]
+  );
 
   const openJob = async (no: number) => {
     const j = await window.api.jobs.get(no);
     setActiveJob(j);
     setQuote(j?.quote_total_cents ? String(j.quote_total_cents / 100) : '');
     setTaxInc(j?.quote_price_mode !== 'exclusive');
-    setAssignId(j?.assigned_contact_id || 0);
+    const aid = j?.assigned_contact_id || 0;
+    setAssignId(aid);
+    if (aid) {
+      const person = await window.api.contacts.get(aid);
+      setAssignLabel(person ? contactPickerLabel(person) : j?.assigned_name || '');
+    } else {
+      setAssignLabel('');
+    }
     setJobDate(j?.due_date || getTodayISO());
     setReport(j?.completion_report || '');
     const billTotal = (j as { linked_bills_total_cents?: number })?.linked_bills_total_cents ?? 0;
@@ -170,7 +174,7 @@ export function JobsPage() {
     showToast(s === 4 ? 'Draft invoice created in Accounts' : 'Step updated');
   };
 
-  const createJob = async () => {
+  const createJob = async (andOpen = false) => {
     if (!form.summary.trim() || !form.property_id) {
       showToast('Choose a property and type a summary');
       return;
@@ -191,6 +195,9 @@ export function JobsPage() {
     setSelectedPreset(0);
     bumpRefresh();
     showToast('Job created as Reported');
+    if (andOpen && res.job) {
+      await openJob(res.job.job_no);
+    }
   };
 
   const applyPreset = (presetId: number) => {
@@ -234,8 +241,6 @@ export function JobsPage() {
     );
     showToast('Template saved');
   };
-
-  const assignees = [...employees, ...contractors];
 
   return (
     <>
@@ -358,6 +363,9 @@ export function JobsPage() {
               <button type="button" className="b ol" onClick={() => setNewOpen(false)}>
                 Don’t Save
               </button>
+              <button type="button" className="b ol" onClick={() => void createJob(true)}>
+                Save & Open
+              </button>
               <button type="button" className="b bl" onClick={() => void createJob()}>
                 Save
               </button>
@@ -397,23 +405,19 @@ export function JobsPage() {
                 </select>
               </FieldRow>
               <FieldRow label="Assign to">
-                <select
-                  className="in"
-                  value={form.assigned_contact_id || ''}
-                  onChange={(e) =>
+                <AsyncSelect
+                  value={form.assigned_contact_id}
+                  label={formAssignLabel}
+                  placeholder="Unassigned"
+                  loadPage={loadAssignees}
+                  onChange={(id, item) => {
                     setForm({
                       ...form,
-                      assigned_contact_id: e.target.value ? Number(e.target.value) : null,
-                    })
-                  }
-                >
-                  <option value="">Unassigned</option>
-                  {assignees.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
+                      assigned_contact_id: id != null ? Number(id) : null,
+                    });
+                    setFormAssignLabel(item?.label || '');
+                  }}
+                />
               </FieldRow>
               <FieldRow label="Due by">
                 <input
@@ -656,18 +660,16 @@ export function JobsPage() {
           {activeJob.status === 2 ? (
             <>
               <FieldRow label="Assign to">
-                <select
-                  className="in"
-                  value={assignId || ''}
-                  onChange={(e) => setAssignId(Number(e.target.value))}
-                >
-                  <option value="">Choose who does the job</option>
-                  {assignees.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
+                <AsyncSelect
+                  value={assignId || null}
+                  selectedLabel={assignLabel}
+                  placeholder="Choose who does the job"
+                  loadPage={loadAssignees}
+                  onChange={(id, item) => {
+                    setAssignId(id != null ? Number(id) : 0);
+                    setAssignLabel(item?.label || '');
+                  }}
+                />
               </FieldRow>
               <FieldRow label="Job date">
                 <input

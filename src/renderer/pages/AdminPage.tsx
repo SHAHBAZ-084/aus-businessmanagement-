@@ -1250,6 +1250,21 @@ function ListsAdmin() {
                 }}
               >
                 {it.active ? 'Make inactive' : 'Make active'}
+              </button>{' '}
+              <button
+                type="button"
+                className="b ol"
+                onClick={async () => {
+                  if (!window.confirm(`Delete “${it.name}”?`)) return;
+                  const res = await window.api.lists.delete(it.id);
+                  if (!res.ok) showToast(res.error || 'Could not delete');
+                  else {
+                    showToast('Deleted');
+                    await load();
+                  }
+                }}
+              >
+                Delete
               </button>
             </span>,
           ],
@@ -1575,21 +1590,82 @@ function AppearanceAdmin() {
 }
 
 function AuditAdmin() {
-  const [rows, setRows] = useState<Array<{ at: string; text: string }>>([]);
+  const showToast = useAppStore((s) => s.showToast);
+  const [rows, setRows] = useState<Array<{ audit_no: number; at: string; text: string }>>([]);
+  const [filter, setFilter] = useState('');
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+
   useEffect(() => {
-    void window.api.audit.list().then(setRows);
-  }, []);
+    void (async () => {
+      const page = await window.api.audit.listPage({
+        limit: 50,
+        q: filter.trim() || undefined,
+      });
+      setRows(page.rows);
+      setNextCursor(page.nextCursor);
+    })();
+  }, [filter]);
+
+  const loadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await window.api.audit.listPage({
+        limit: 50,
+        cursor: nextCursor,
+        q: filter.trim() || undefined,
+      });
+      setRows((prev) => [...prev, ...page.rows]);
+      setNextCursor(page.nextCursor);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const exportCsv = async () => {
+    const csv = await window.api.audit.exportCsv({ q: filter.trim() || undefined });
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'audit-log.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Audit log exported');
+  };
+
   return (
     <>
       <h1 className="ti">Audit log</h1>
       <p className="mu">Who changed what, and when. This list cannot be edited.</p>
+      <div className="row">
+        <input
+          className="in"
+          style={{ width: 240 }}
+          placeholder="Filter..."
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+        <button type="button" className="b ol" onClick={() => void exportCsv()}>
+          Export CSV
+        </button>
+      </div>
       <DataTable
         headers={['When', 'What happened']}
-        rows={rows.map((a, i) => ({
-          key: i,
+        rows={rows.map((a) => ({
+          key: a.audit_no,
           cells: [a.at, a.text],
         }))}
       />
+      {nextCursor ? (
+        <div className="row" style={{ marginTop: 10 }}>
+          <button type="button" className="b ol" disabled={loadingMore} onClick={() => void loadMore()}>
+            {loadingMore ? 'Loading…' : 'Load more'}
+          </button>
+          <span className="mu">Showing {rows.length}</span>
+        </div>
+      ) : null}
     </>
   );
 }

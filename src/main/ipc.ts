@@ -69,12 +69,12 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   );
   ipcMain.handle('holidays:remove', (_e, date: string) => holidaySvc.removePublicHoliday(date));
 
-  // Contacts & Properties
-  ipcMain.handle('contacts:list', (_e, businessId: number, type?) =>
-    contactSvc.listContacts(businessId, type)
-  );
+  // Contacts & Properties — growing tables: listPage only (no capped :list)
   ipcMain.handle('contacts:listPage', (_e, businessId: number, query?) =>
     contactSvc.listContactsPage(businessId, query || {})
+  );
+  ipcMain.handle('contacts:stats', (_e, businessId: number) =>
+    contactSvc.getContactStats(businessId)
   );
   ipcMain.handle('contacts:get', (_e, id: number) => contactSvc.getContact(id));
   ipcMain.handle('contacts:save', (_e, contact) => contactSvc.saveContact(contact));
@@ -108,8 +108,7 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   ipcMain.handle('leave:record', (_e, entry) => leaveSvc.recordLeave(entry));
   ipcMain.handle('leave:cancel', (_e, id: number) => leaveSvc.cancelLeave(id));
 
-  // Jobs & Tasks
-  ipcMain.handle('jobs:list', (_e, businessId: number) => jobSvc.listJobs(businessId));
+  // Jobs & Tasks — listPage only for growing tables
   ipcMain.handle('jobs:listPage', (_e, businessId: number, query?) =>
     jobSvc.listJobsPage(businessId, query || {})
   );
@@ -124,7 +123,6 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   );
   ipcMain.handle('jobs:deletePreset', (_e, id: number) => jobSvc.deletePresetTemplate(id));
 
-  ipcMain.handle('tasks:list', (_e, businessId: number) => jobSvc.listTasks(businessId));
   ipcMain.handle('tasks:listPage', (_e, businessId: number, query?) =>
     jobSvc.listTasksPage(businessId, query || {})
   );
@@ -140,8 +138,7 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   );
   ipcMain.handle('tasks:deletePreset', (_e, id: number) => jobSvc.deletePresetTemplate(id));
 
-  // Accounts (Invoices, Bills, Transactions)
-  ipcMain.handle('invoices:list', (_e, businessId: number) => accSvc.listInvoices(businessId));
+  // Accounts (Invoices, Bills, Transactions) — listPage only
   ipcMain.handle('invoices:listPage', (_e, businessId: number, query?) =>
     accSvc.listInvoicesPage(businessId, query || {})
   );
@@ -170,7 +167,6 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
     repeatingSvc.generateDueRepeatingInvoices(businessId)
   );
 
-  ipcMain.handle('bills:list', (_e, businessId: number) => accSvc.listBills(businessId));
   ipcMain.handle('bills:listPage', (_e, businessId: number, query?) =>
     accSvc.listBillsPage(businessId, query || {})
   );
@@ -180,9 +176,6 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   ipcMain.handle('bills:pay', (_e, nos: number[]) => accSvc.payBills(nos));
   ipcMain.handle('bills:delete', (_e, no: number) => accSvc.deleteBill(no));
 
-  ipcMain.handle('transactions:list', (_e, businessId: number) =>
-    accSvc.listTransactions(businessId)
-  );
   ipcMain.handle('transactions:listPage', (_e, businessId: number, query?) =>
     accSvc.listTransactionsPage(businessId, query || {})
   );
@@ -212,9 +205,6 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   );
   ipcMain.handle('payroll:generatePayslip', (_e, employeeId: number, options) =>
     paySvc.generatePayslip(employeeId, options)
-  );
-  ipcMain.handle('payroll:listPayslips', (_e, businessId: number) =>
-    paySvc.listPayslips(businessId)
   );
   ipcMain.handle('payroll:listPayslipsPage', (_e, businessId: number, query?) =>
     paySvc.listPayslipsPage(businessId, query || {})
@@ -369,7 +359,16 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
     portfolioSvc.removeChartAccounts(ids, businessId)
   );
 
-  // Audit
-  ipcMain.handle('audit:list', () => auditSvc.listAudit());
+  // Audit — listPage + streaming CSV only
   ipcMain.handle('audit:listPage', (_e, query?) => auditSvc.listAuditPage(query || {}));
+  ipcMain.handle('e2e:seedPagingReachability', () => {
+    if (process.env.PBM_E2E !== '1' && !process.env.PBM_DATA_DIR) {
+      throw new Error('e2e:seedPagingReachability is disabled outside E2E');
+    }
+    // Lazy require keeps production preload surface clean
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { seedPagingReachability } = require('../seed/paging-reachability') as typeof import('../seed/paging-reachability');
+    return seedPagingReachability();
+  });
+  ipcMain.handle('audit:exportCsv', (_e, query?) => auditSvc.exportAuditCsv(query || {}));
 }

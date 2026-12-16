@@ -9,7 +9,8 @@ import {
 } from '../../shared/calc';
 import { JOB_STATUSES, TASK_STATUSES } from '../../shared/constants';
 import { getAllSettings } from './settings';
-import { listContacts, getContactFolio } from './contacts';
+import { listContactsPage, getContactFolio } from './contacts';
+import type { Contact } from '../../shared/types';
 import { listBusinesses } from './businesses';
 import { calculatePayRun } from './payroll';
 import { getBackupStatus } from './backup';
@@ -259,7 +260,20 @@ function periodToRange(period?: string): { from?: string; to?: string } {
   return {};
 }
 
-const REPORT_PREVIEW_LIMIT = 500;
+function listAllEmployees(businessId: number, db: Database.Database): Contact[] {
+  const emps: Contact[] = [];
+  let cursor: string | null | undefined;
+  do {
+    const page = listContactsPage(
+      businessId,
+      { type: 'Employee', includeArchived: false, limit: 200, cursor },
+      db
+    );
+    emps.push(...page.rows);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return emps;
+}
 
 /** Matches inRange(): null/empty dates pass; otherwise inclusive from/to bounds. */
 function sqlInRangeClause(
@@ -383,7 +397,7 @@ export function runReport(
   }
 
   if (reportKey === 'employee_details') {
-    const emps = listContacts(businessId, 'Employee', false, db);
+    const emps = listAllEmployees(businessId, db);
     return {
       key: reportKey,
       title: 'Employee Details',
@@ -421,8 +435,7 @@ export function runReport(
          LEFT JOIN contacts c ON c.id = b.supplier_id
          LEFT JOIN properties p ON p.id = b.property_id
          ${where}
-         ORDER BY b.bill_no DESC
-         LIMIT ${REPORT_PREVIEW_LIMIT}`
+         ORDER BY b.bill_no DESC`
       )
       .all(...params) as Array<Record<string, unknown>>;
 
@@ -500,8 +513,7 @@ export function runReport(
          LEFT JOIN contacts c ON c.id = i.client_id
          LEFT JOIN properties p ON p.id = i.property_id
          ${where}
-         ORDER BY i.number DESC
-         LIMIT ${REPORT_PREVIEW_LIMIT}`
+         ORDER BY i.number DESC`
       )
       .all(...params) as Array<Record<string, unknown>>;
 
@@ -542,8 +554,11 @@ export function runReport(
   }
 
   if (reportKey === 'folio_ledger') {
-    const contacts = listContacts(businessId, undefined, false, db);
-    const targetId = filters.contactId || contacts[0]?.id;
+    let targetId = filters.contactId;
+    if (!targetId) {
+      const first = listContactsPage(businessId, { limit: 1 }, db);
+      targetId = first.rows[0]?.id;
+    }
     const folio = targetId ? getContactFolio(targetId, db) : null;
     let running = 0;
     return {
@@ -577,8 +592,7 @@ export function runReport(
          FROM transactions t
          LEFT JOIN properties p ON p.id = t.property_id
          WHERE t.business_id = ?${range.clause}
-         ORDER BY t.date DESC, t.audit_no DESC
-         LIMIT ${REPORT_PREVIEW_LIMIT}`
+         ORDER BY t.date DESC, t.audit_no DESC`
       )
       .all(...params) as Array<Record<string, unknown>>;
     return {
@@ -759,28 +773,33 @@ export function runReport(
   }
 
   if (reportKey === 'revenue_by_client') {
-    const clients = listContacts(businessId, 'Client', false, db);
+    const clientRows = db
+      .prepare(
+        `SELECT c.name AS client_name,
+                COALESCE(SUM(CASE WHEN i.is_draft = 0 THEN i.total_cents ELSE 0 END), 0) AS invoiced_cents,
+                COALESCE(SUM(CASE WHEN i.paid_date IS NOT NULL THEN i.total_cents ELSE 0 END), 0) AS paid_cents
+         FROM contacts c
+         LEFT JOIN invoices i ON i.client_id = c.id
+         WHERE c.business_id = ? AND c.type = 'Client' AND c.archived = 0
+         GROUP BY c.id
+         ORDER BY c.name COLLATE NOCASE`
+      )
+      .all(businessId) as Array<{
+      client_name: string;
+      invoiced_cents: number;
+      paid_cents: number;
+    }>;
     return {
       key: reportKey,
       title: 'Revenue by Client',
       columns: ['Client', '>Invoiced', '>Paid'],
-      rows: clients.map((c) => {
-        const inv = (
-          db
-            .prepare(
-              'SELECT COALESCE(SUM(total_cents), 0) as s FROM invoices WHERE client_id = ? AND is_draft = 0'
-            )
-            .get(c.id) as { s: number }
-        ).s;
-        const paid = (
-          db
-            .prepare(
-              'SELECT COALESCE(SUM(total_cents), 0) as s FROM invoices WHERE client_id = ? AND paid_date IS NOT NULL'
-            )
-            .get(c.id) as { s: number }
-        ).s;
-        return { cells: [c.name, formatMoney(inv), formatMoney(paid)] };
-      }),
+      rows: clientRows.map((c) => ({
+        cells: [
+          String(c.client_name),
+          formatMoney(Number(c.invoiced_cents || 0)),
+          formatMoney(Number(c.paid_cents || 0)),
+        ],
+      })),
     };
   }
 
@@ -792,8 +811,7 @@ export function runReport(
         `SELECT job_no, summary, quote_total_cents, cost_cents
          FROM jobs
          WHERE business_id = ? AND status >= 4${range.clause}
-         ORDER BY job_no DESC
-         LIMIT ${REPORT_PREVIEW_LIMIT}`
+         ORDER BY job_no DESC`
       )
       .all(...params) as Array<Record<string, unknown>>;
     return {

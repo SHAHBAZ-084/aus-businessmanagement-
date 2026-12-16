@@ -22,10 +22,13 @@ export default defineConfig({
     baseURL: process.env.PBM_E2E_BASE_URL || 'http://localhost:5173',
     viewport: { width: 1280, height: 820 },
     trace: 'on-first-retry',
-    // Use a locally installed browser if `npx playwright install chromium` failed offline.
+    // Prefer PBM_E2E_CHANNEL; on Windows default to msedge when Playwright's
+    // bundled Chromium isn't installed (common in offline/sandbox setups).
     ...(process.env.PBM_E2E_CHANNEL
       ? { channel: process.env.PBM_E2E_CHANNEL as 'chrome' | 'msedge' }
-      : devices['Desktop Chrome']),
+      : process.platform === 'win32'
+        ? { channel: 'msedge' as const }
+        : devices['Desktop Chrome']),
   },
   projects: [
     {
@@ -33,7 +36,9 @@ export default defineConfig({
       use: {
         ...(process.env.PBM_E2E_CHANNEL
           ? { channel: process.env.PBM_E2E_CHANNEL as 'chrome' | 'msedge' }
-          : devices['Desktop Chrome']),
+          : process.platform === 'win32'
+            ? { channel: 'msedge' as const }
+            : devices['Desktop Chrome']),
       },
     },
   ],

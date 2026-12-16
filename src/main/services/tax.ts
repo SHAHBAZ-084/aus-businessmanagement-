@@ -105,8 +105,52 @@ export function saveTaxScale(
   return { ok: true, id: tx() };
 }
 
-export function deleteTaxScale(id: number, db: Database.Database = getDb()): { ok: boolean } {
-  db.prepare('UPDATE employee_profiles SET tax_scale_id = NULL WHERE tax_scale_id = ?').run(id);
+export function copyTaxScale(
+  id: number,
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string; id?: number } {
+  const src = listTaxScales(db).find((s) => s.id === id);
+  if (!src) return { ok: false, error: 'Tax scale not found' };
+  // Next financial year (AU): 1 July after current valid_from year, or +1 year if already July+
+  const [y, m] = (src.valid_from || '2025-07-01').split('-').map(Number);
+  const nextFrom =
+    m >= 7 ? `${y + 1}-07-01` : `${y}-07-01`;
+  return saveTaxScale(
+    {
+      name: src.name,
+      tax_free_threshold: src.tax_free_threshold,
+      valid_from: nextFrom,
+      active: 1,
+      rows: (src.rows || []).map((r) => ({
+        less_than: r.less_than,
+        a: r.a,
+        b: r.b,
+      })),
+    },
+    db
+  );
+}
+
+export function deleteTaxScale(
+  id: number,
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string } {
+  const empCount = (
+    db
+      .prepare('SELECT COUNT(*) AS c FROM employee_profiles WHERE tax_scale_id = ?')
+      .get(id) as { c: number }
+  ).c;
+  const slipCount = (
+    db.prepare('SELECT COUNT(*) AS c FROM payslips WHERE scale_id = ?').get(id) as { c: number }
+  ).c;
+  if (empCount > 0 || slipCount > 0) {
+    return {
+      ok: false,
+      error:
+        'This tax scale is used by employees or payslips. Make it inactive or copy the scale instead.',
+    };
+  }
+  db.prepare('DELETE FROM tax_scale_rows WHERE scale_id = ?').run(id);
   db.prepare('DELETE FROM tax_scales WHERE id = ?').run(id);
   addAudit(`Admin deleted PAYG tax scale #${id}`, null, db);
   return { ok: true };

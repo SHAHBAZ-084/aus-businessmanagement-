@@ -73,7 +73,16 @@ interface WindowApi {
     remove: (date: string) => Promise<OkResult>;
   };
   contacts: {
-    list: (businessId: number, type?: ContactType) => Promise<Contact[]>;
+    listPage: (
+      businessId: number,
+      query?: Record<string, unknown>
+    ) => Promise<{ rows: Contact[]; nextCursor: string | null }>;
+    stats: (businessId: number) => Promise<{
+      clients: number;
+      contractors: number;
+      employees: number;
+      alerts: number;
+    }>;
     get: (id: number) => Promise<Contact | null>;
     save: (contact: Record<string, unknown>) => Promise<OkResult<{ contact?: Contact }>>;
     folio: (id: number) => Promise<{
@@ -123,7 +132,6 @@ interface WindowApi {
     cancel: (id: number) => Promise<OkResult>;
   };
   jobs: {
-    list: (businessId: number) => Promise<Job[]>;
     listPage: (
       businessId: number,
       query?: Record<string, unknown>
@@ -140,7 +148,6 @@ interface WindowApi {
     deletePreset: (id: number) => Promise<OkResult>;
   };
   tasks: {
-    list: (businessId: number) => Promise<Task[]>;
     listPage: (
       businessId: number,
       query?: Record<string, unknown>
@@ -156,7 +163,6 @@ interface WindowApi {
     deletePreset: (id: number) => Promise<OkResult>;
   };
   invoices: {
-    list: (businessId: number) => Promise<Invoice[]>;
     listPage: (
       businessId: number,
       query?: Record<string, unknown>
@@ -214,7 +220,6 @@ interface WindowApi {
     ) => Promise<{ ok: boolean; created: number; error?: string }>;
   };
   bills: {
-    list: (businessId: number) => Promise<Bill[]>;
     listPage: (
       businessId: number,
       query?: Record<string, unknown>
@@ -231,7 +236,6 @@ interface WindowApi {
     delete: (no: number) => Promise<OkResult>;
   };
   transactions: {
-    list: (businessId: number) => Promise<Transaction[]>;
     listPage: (
       businessId: number,
       query?: Record<string, unknown>
@@ -287,7 +291,10 @@ interface WindowApi {
       employeeId: number,
       options: Record<string, unknown>
     ) => Promise<OkResult<{ payslip?: Payslip }>>;
-    listPayslips: (businessId: number) => Promise<Payslip[]>;
+    listPayslipsPage: (
+      businessId: number,
+      query?: Record<string, unknown>
+    ) => Promise<{ rows: Payslip[]; nextCursor: string | null }>;
     closePeriod: (
       businessId: number,
       periodStart: string,
@@ -384,7 +391,10 @@ interface WindowApi {
     removeAccounts: (ids: number[], businessId: number) => Promise<OkResult>;
   };
   audit: {
-    list: () => Promise<AuditEntry[]>;
+    listPage: (
+      query?: Record<string, unknown>
+    ) => Promise<{ rows: AuditEntry[]; nextCursor: string | null }>;
+    exportCsv: (query?: Record<string, unknown>) => Promise<string>;
   };
 }
 

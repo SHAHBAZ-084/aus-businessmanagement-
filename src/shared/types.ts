@@ -113,6 +113,7 @@ export interface AuditEntry {
   at: string;
   business_id: number | null;
   text: string;
+  contact_id?: number | null;
 }
 
 export interface PublicHoliday {

@@ -58,10 +58,9 @@ const api = {
     remove: (date: string) => ipcRenderer.invoke('holidays:remove', date),
   },
   contacts: {
-    list: (businessId: number, type?: ContactType) =>
-      ipcRenderer.invoke('contacts:list', businessId, type),
     listPage: (businessId: number, query?: Record<string, unknown>) =>
       ipcRenderer.invoke('contacts:listPage', businessId, query),
+    stats: (businessId: number) => ipcRenderer.invoke('contacts:stats', businessId),
     get: (id: number) => ipcRenderer.invoke('contacts:get', id),
     save: (contact: SaveContactInput) => ipcRenderer.invoke('contacts:save', contact),
     folio: (id: number) => ipcRenderer.invoke('contacts:folio', id),
@@ -85,7 +84,6 @@ const api = {
     cancel: (id: number) => ipcRenderer.invoke('leave:cancel', id),
   },
   jobs: {
-    list: (businessId: number) => ipcRenderer.invoke('jobs:list', businessId),
     listPage: (businessId: number, query?: Record<string, unknown>) =>
       ipcRenderer.invoke('jobs:listPage', businessId, query),
     get: (no: number) => ipcRenderer.invoke('jobs:get', no),
@@ -98,7 +96,6 @@ const api = {
     deletePreset: (id: number) => ipcRenderer.invoke('jobs:deletePreset', id),
   },
   tasks: {
-    list: (businessId: number) => ipcRenderer.invoke('tasks:list', businessId),
     listPage: (businessId: number, query?: Record<string, unknown>) =>
       ipcRenderer.invoke('tasks:listPage', businessId, query),
     save: (task: Record<string, unknown>) => ipcRenderer.invoke('tasks:save', task),
@@ -109,7 +106,6 @@ const api = {
     deletePreset: (id: number) => ipcRenderer.invoke('tasks:deletePreset', id),
   },
   invoices: {
-    list: (businessId: number) => ipcRenderer.invoke('invoices:list', businessId),
     listPage: (businessId: number, query?: Record<string, unknown>) =>
       ipcRenderer.invoke('invoices:listPage', businessId, query),
     stats: (businessId: number) => ipcRenderer.invoke('invoices:stats', businessId),
@@ -146,7 +142,6 @@ const api = {
       ipcRenderer.invoke('repeating:generateDue', businessId),
   },
   bills: {
-    list: (businessId: number) => ipcRenderer.invoke('bills:list', businessId),
     listPage: (businessId: number, query?: Record<string, unknown>) =>
       ipcRenderer.invoke('bills:listPage', businessId, query),
     stats: (businessId: number) => ipcRenderer.invoke('bills:stats', businessId),
@@ -156,7 +151,6 @@ const api = {
     delete: (no: number) => ipcRenderer.invoke('bills:delete', no),
   },
   transactions: {
-    list: (businessId: number) => ipcRenderer.invoke('transactions:list', businessId),
     listPage: (businessId: number, query?: Record<string, unknown>) =>
       ipcRenderer.invoke('transactions:listPage', businessId, query),
     stats: (businessId: number, query?: Record<string, unknown>) =>
@@ -176,7 +170,6 @@ const api = {
       ipcRenderer.invoke('payroll:previewPayslip', employeeId, options),
     generatePayslip: (employeeId: number, options: PayslipPreviewOptions) =>
       ipcRenderer.invoke('payroll:generatePayslip', employeeId, options),
-    listPayslips: (businessId: number) => ipcRenderer.invoke('payroll:listPayslips', businessId),
     listPayslipsPage: (businessId: number, query?: Record<string, unknown>) =>
       ipcRenderer.invoke('payroll:listPayslipsPage', businessId, query),
     closePeriod: (
@@ -253,8 +246,8 @@ const api = {
       ipcRenderer.invoke('portfolio:removeAccounts', ids, businessId),
   },
   audit: {
-    list: () => ipcRenderer.invoke('audit:list'),
     listPage: (query?: Record<string, unknown>) => ipcRenderer.invoke('audit:listPage', query),
+    exportCsv: (query?: Record<string, unknown>) => ipcRenderer.invoke('audit:exportCsv', query),
   },
 };
 

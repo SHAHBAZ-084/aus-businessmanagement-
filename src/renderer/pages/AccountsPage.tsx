@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { calcDocumentLine, formatDateAU, formatMoney, getTodayISO, sumDocumentLines } from '../../shared/calc';
 import {
   Bill,
-  Contact,
   Invoice,
   ListItem,
   Payslip,
@@ -12,9 +11,15 @@ import {
   TaxMethod,
   Transaction,
 } from '../../shared/types';
+import { AsyncSelect } from '../components/AsyncSelect';
 import { DataTable } from '../components/DataTable';
 import { FieldRow, Modal, Pill, StatBoxes, Tabs } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
+import {
+  contactPickerLabel,
+  makeContactLoadPage,
+  makeJobLoadPage,
+} from '../utils/asyncPickers';
 
 function invStatus(i: Invoice): string {
   if (i.paid_date) return 'Paid';
@@ -565,9 +570,27 @@ function InvoicesView() {
   });
   const [preview, setPreview] = useState<string | null>(null);
   const [previewNo, setPreviewNo] = useState<string | null>(null);
-  const [repeatingOpen, setRepeatingOpen] = useState(false);
 
   const tab = tabs.inv || 'Due';
+
+  const exportInvCsv = () => {
+    const header = ['Invoice #', 'Client', 'Property', 'Ref', 'Due', 'Status', 'Amount'];
+    const lines = [
+      header.join(','),
+      ...rows.map((i) =>
+        [
+          escapeCsvCell(i.number),
+          escapeCsvCell(i.client_name || ''),
+          escapeCsvCell((i.property_address || '').split(',')[0] || ''),
+          escapeCsvCell(i.reference || ''),
+          i.due_date,
+          invStatus(i),
+          (i.total_cents / 100).toFixed(2),
+        ].join(',')
+      ),
+    ];
+    downloadTextFile(`invoices-${tab.toLowerCase().replace(/\s+/g, '-')}.csv`, lines.join('\n'));
+  };
 
   useEffect(() => {
     void (async () => {
@@ -655,9 +678,6 @@ function InvoicesView() {
         >
           Add Invoices
         </button>
-        <button type="button" className="b ol" onClick={() => setRepeatingOpen(true)}>
-          Repeating
-        </button>
         <button
           type="button"
           className="b st"
@@ -665,6 +685,13 @@ function InvoicesView() {
         >
           Receive Payments
         </button>
+        <ActionsMenu
+          label="Actions ▾"
+          items={[
+            { label: 'Print list', onClick: () => window.print() },
+            { label: 'Export CSV', onClick: exportInvCsv },
+          ]}
+        />
       </div>
       <Tabs
         items={['Due', 'Overdue', 'Paid', 'Draft']}
@@ -699,15 +726,6 @@ function InvoicesView() {
           </button>
           <span className="mu">Showing {rows.length}</span>
         </div>
-      ) : null}
-
-      {repeatingOpen ? (
-        <RepeatingInvoicesModal
-          onClose={() => {
-            setRepeatingOpen(false);
-            bumpRefresh();
-          }}
-        />
       ) : null}
 
       {preview && previewNo ? (
@@ -775,198 +793,15 @@ function InvoicesView() {
   );
 }
 
-function RepeatingInvoicesModal({ onClose }: { onClose: () => void }) {
-  const activeBusinessId = useAppStore((s) => s.activeBusinessId);
-  const showToast = useAppStore((s) => s.showToast);
-  const [rows, setRows] = useState<
-    Array<{
-      id: number;
-      client_id: number;
-      client_name?: string;
-      description: string;
-      amount_cents: number;
-      next_date: string;
-      every: 'Weekly' | 'Monthly';
-      active: number;
-    }>
-  >([]);
-  const [clients, setClients] = useState<Contact[]>([]);
-  const [clientId, setClientId] = useState(0);
-  const [description, setDescription] = useState('');
-  const [amount, setAmount] = useState('');
-  const [nextDate, setNextDate] = useState(getTodayISO());
-  const [every, setEvery] = useState<'Weekly' | 'Monthly'>('Monthly');
-
-  const reload = useCallback(async () => {
-    const [list, contacts] = await Promise.all([
-      window.api.repeating.list(activeBusinessId),
-      window.api.contacts.list(activeBusinessId, 'Client'),
-    ]);
-    setRows(list);
-    setClients(contacts);
-    if (!clientId && contacts[0]) setClientId(contacts[0].id);
-  }, [activeBusinessId, clientId]);
-
-  useEffect(() => {
-    void reload();
-  }, [reload]);
-
-  const save = async () => {
-    const cents = Math.round(Number(amount || 0) * 100);
-    const res = await window.api.repeating.save({
-      business_id: activeBusinessId,
-      client_id: clientId,
-      description,
-      amount_cents: cents,
-      next_date: nextDate,
-      every,
-    });
-    if (!res.ok) {
-      showToast(res.error || 'Could not save');
-      return;
-    }
-    setDescription('');
-    setAmount('');
-    showToast('Saved');
-    await reload();
-  };
-
-  return (
-    <Modal
-      title="Repeating invoices"
-      onClose={onClose}
-      width={720}
-      footer={
-        <>
-          <button
-            type="button"
-            className="b bl"
-            onClick={async () => {
-              const res = await window.api.repeating.generateDue(activeBusinessId);
-              if (!res.ok) {
-                showToast(res.error || 'Could not generate');
-                return;
-              }
-              showToast(
-                res.created
-                  ? `${res.created} draft invoice(s) created`
-                  : 'No repeating invoices due'
-              );
-              await reload();
-            }}
-          >
-            Generate due
-          </button>
-          <button type="button" className="b ol" onClick={onClose}>
-            Close
-          </button>
-        </>
-      }
-    >
-      <p className="mu">
-        Active schedules create draft invoices on Generate due (or when next date is reached).
-      </p>
-      <DataTable
-        headers={['Client', 'Description', 'Every', 'Next', '>Amount', 'Status', '']}
-        rows={rows.map((r) => ({
-          key: r.id,
-          cells: [
-            r.client_name || '–',
-            r.description,
-            r.every,
-            formatDateAU(r.next_date),
-            formatMoney(r.amount_cents),
-            r.active ? 'Active' : 'Paused',
-            <span key="a" className="row" style={{ gap: 4 }}>
-              <button
-                type="button"
-                className="b ol"
-                onClick={async (e) => {
-                  e.stopPropagation();
-                  await window.api.repeating.setActive(r.id, !r.active);
-                  await reload();
-                }}
-              >
-                {r.active ? 'Pause' : 'Resume'}
-              </button>
-              <button
-                type="button"
-                className="b ol"
-                onClick={async (e) => {
-                  e.stopPropagation();
-                  await window.api.repeating.delete(r.id);
-                  await reload();
-                }}
-              >
-                Delete
-              </button>
-            </span>,
-          ],
-        }))}
-      />
-      <h2 className="sc">Add repeating invoice</h2>
-      <FieldRow label="Client">
-        <select
-          className="in"
-          value={clientId}
-          onChange={(e) => setClientId(Number(e.target.value))}
-        >
-          {clients.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-      </FieldRow>
-      <FieldRow label="Description">
-        <input
-          className="in"
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-        />
-      </FieldRow>
-      <FieldRow label="Amount">
-        <input
-          className="in"
-          type="number"
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-        />
-      </FieldRow>
-      <FieldRow label="Next date">
-        <input
-          className="in"
-          type="date"
-          value={nextDate}
-          onChange={(e) => setNextDate(e.target.value)}
-        />
-      </FieldRow>
-      <FieldRow label="Every">
-        <select
-          className="in"
-          value={every}
-          onChange={(e) => setEvery(e.target.value as 'Weekly' | 'Monthly')}
-        >
-          <option>Weekly</option>
-          <option>Monthly</option>
-        </select>
-      </FieldRow>
-      <button type="button" className="b bl" onClick={() => void save()}>
-        Save
-      </button>
-    </Modal>
-  );
-}
-
 function AddInvoiceForm({ onBack }: { onBack: () => void }) {
   const activeBusinessId = useAppStore((s) => s.activeBusinessId);
   const settings = useAppStore((s) => s.settings);
   const showToast = useAppStore((s) => s.showToast);
   const bumpRefresh = useAppStore((s) => s.bumpRefresh);
-  const [clients, setClients] = useState<Contact[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
   const [clientId, setClientId] = useState(0);
+  const [clientLabel, setClientLabel] = useState('');
   const [propertyId, setPropertyId] = useState<number | null>(null);
   const [date, setDate] = useState(getTodayISO());
   const [details, setDetails] = useState('');
@@ -975,17 +810,19 @@ function AddInvoiceForm({ onBack }: { onBack: () => void }) {
     { description: '', quantity: 1, unit_price: '', tax_code_id: 0 as number },
   ]);
 
+  const loadClients = useMemo(
+    () => makeContactLoadPage(activeBusinessId, { type: 'Client' }),
+    [activeBusinessId]
+  );
+
   useEffect(() => {
     void (async () => {
-      const [c, p, t] = await Promise.all([
-        window.api.contacts.list(activeBusinessId, 'Client'),
+      const [p, t] = await Promise.all([
         window.api.properties.list(activeBusinessId),
         window.api.tax.listCodes(),
       ]);
-      setClients(c);
       setProperties(p);
       setTaxCodes(t.filter((x) => x.active));
-      if (c[0]) setClientId(c[0].id);
       const gst = t.find((x) => x.name === 'GST') || t[0];
       if (gst) setLines((ls) => ls.map((l) => ({ ...l, tax_code_id: gst.id })));
     })();
@@ -1067,17 +904,16 @@ function AddInvoiceForm({ onBack }: { onBack: () => void }) {
           <input className="in" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </FieldRow>
         <FieldRow label="Contact">
-          <select
-            className="in"
-            value={clientId}
-            onChange={(e) => setClientId(Number(e.target.value))}
-          >
-            {clients.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+          <AsyncSelect
+            value={clientId || null}
+            selectedLabel={clientLabel}
+            placeholder="Search clients…"
+            loadPage={loadClients}
+            onChange={(id, item) => {
+              setClientId(id ? Number(id) : 0);
+              setClientLabel(item?.label || '');
+            }}
+          />
         </FieldRow>
         <FieldRow label="Property">
           <select
@@ -1229,8 +1065,7 @@ function BillsView() {
     total_due_cents: 0,
   });
   const [checked, setChecked] = useState<number[]>([]);
-  const [preview, setPreview] = useState<string | null>(null);
-  const [previewNo, setPreviewNo] = useState<number | null>(null);
+  const [detailBill, setDetailBill] = useState<Bill | null>(null);
   const [billUploadQueue, setBillUploadQueue] = useState<
     Array<{ fileName: string; fileBytes: Uint8Array }>
   >([]);
@@ -1385,9 +1220,8 @@ function BillsView() {
           return {
             key: b.bill_no,
             onClick: async () => {
-              const html = await window.api.documents.render('bill', b.bill_no, activeBusinessId);
-              setPreview(html);
-              setPreviewNo(b.bill_no);
+              const full = await window.api.bills.get(b.bill_no);
+              if (full) setDetailBill(full);
             },
             cells: [
               <input
@@ -1429,38 +1263,173 @@ function BillsView() {
         </div>
       ) : null}
 
-      {preview && previewNo != null ? (
+      {detailBill ? (
         <Modal
-          title={`Bill #${previewNo}`}
-          onClose={() => setPreview(null)}
+          title={`Bill #${detailBill.bill_no}`}
+          onClose={() => setDetailBill(null)}
           width={760}
           footer={
             <>
               <span>
+                {!detailBill.paid_date ? (
+                  <>
+                    <button
+                      type="button"
+                      className="b bl"
+                      onClick={async () => {
+                        await window.api.bills.pay([detailBill.bill_no]);
+                        setDetailBill(null);
+                        bumpRefresh();
+                        showToast('Bill paid');
+                      }}
+                    >
+                      Pay
+                    </button>{' '}
+                  </>
+                ) : null}
+                <button
+                  type="button"
+                  className="b ol"
+                  onClick={async () => {
+                    if (!window.confirm(`Delete bill #${detailBill.bill_no}?`)) return;
+                    const res = await window.api.bills.delete(detailBill.bill_no);
+                    if (!res.ok) {
+                      showToast('Could not delete bill');
+                      return;
+                    }
+                    setDetailBill(null);
+                    bumpRefresh();
+                    showToast('Bill deleted');
+                  }}
+                >
+                  Delete
+                </button>{' '}
+                <button
+                  type="button"
+                  className="b ol"
+                  onClick={() => {
+                    const no = detailBill.bill_no;
+                    setDetailBill(null);
+                    setAccView({ kind: 'addBill', replaceBillNo: no });
+                  }}
+                >
+                  Edit & Replace
+                </button>{' '}
+                <button
+                  type="button"
+                  className="b ol"
+                  onClick={() => {
+                    const no = detailBill.bill_no;
+                    setDetailBill(null);
+                    setAccView({ kind: 'addBill', copyBillNo: no });
+                  }}
+                >
+                  Copy
+                </button>
+              </span>
+              <span>
                 <button
                   type="button"
                   className="b"
-                  onClick={() => void window.api.documents.print(preview)}
+                  onClick={async () => {
+                    const html = await window.api.documents.render(
+                      'bill',
+                      detailBill.bill_no,
+                      activeBusinessId
+                    );
+                    void window.api.documents.print(html);
+                  }}
                 >
                   Print
                 </button>{' '}
                 <button
                   type="button"
                   className="b"
-                  onClick={() =>
-                    void window.api.documents.savePdf(preview, `bill-${previewNo}.pdf`)
-                  }
+                  onClick={async () => {
+                    const html = await window.api.documents.render(
+                      'bill',
+                      detailBill.bill_no,
+                      activeBusinessId
+                    );
+                    void window.api.documents.savePdf(html, `bill-${detailBill.bill_no}.pdf`);
+                  }}
                 >
                   Save as PDF
                 </button>
               </span>
-              <button type="button" className="b ol" onClick={() => setPreview(null)}>
-                Close
-              </button>
             </>
           }
         >
-          <div dangerouslySetInnerHTML={{ __html: preview }} />
+          <h2 className="sc">Bill Details</h2>
+          <table className="kv">
+            <tbody>
+              <tr>
+                <td>Bill #</td>
+                <td>{detailBill.bill_no}</td>
+              </tr>
+              <tr>
+                <td>Supplier</td>
+                <td>{detailBill.supplier_name || '–'}</td>
+              </tr>
+              <tr>
+                <td>Property</td>
+                <td>{detailBill.property_address || '–'}</td>
+              </tr>
+              <tr>
+                <td>Due</td>
+                <td>{formatDateAU(detailBill.due_date)}</td>
+              </tr>
+              <tr>
+                <td>Reference</td>
+                <td>{detailBill.reference || '–'}</td>
+              </tr>
+              <tr>
+                <td>Status</td>
+                <td>
+                  {detailBill.paid_date
+                    ? `Paid ${formatDateAU(detailBill.paid_date)}`
+                    : detailBill.due_date < today
+                      ? 'Overdue'
+                      : 'Due'}
+                </td>
+              </tr>
+              <tr>
+                <td>Net</td>
+                <td>{formatMoney(detailBill.net_cents)}</td>
+              </tr>
+              <tr>
+                <td>GST</td>
+                <td>{formatMoney(detailBill.gst_cents)}</td>
+              </tr>
+              <tr>
+                <td>Total</td>
+                <td>
+                  <b>{formatMoney(detailBill.total_cents)}</b>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          {detailBill.lines?.length ? (
+            <>
+              <h2 className="sc">Lines</h2>
+              <DataTable
+                headers={['Description', 'Qty', 'Unit', 'Net', 'GST', '>Total']}
+                rows={detailBill.lines.map((l, i) => ({
+                  key: i,
+                  cells: [
+                    l.description,
+                    l.quantity,
+                    formatMoney(l.unit_price_cents),
+                    formatMoney(l.net_cents ?? 0),
+                    formatMoney(l.gst_cents ?? 0),
+                    formatMoney(l.total_cents ?? 0),
+                  ],
+                }))}
+              />
+            </>
+          ) : detailBill.details ? (
+            <p className="mu">{detailBill.details}</p>
+          ) : null}
         </Modal>
       ) : null}
     </>
@@ -1482,18 +1451,18 @@ function AddBillForm({
   const setAccView = useAppStore((s) => s.setAccView);
   const showToast = useAppStore((s) => s.showToast);
   const bumpRefresh = useAppStore((s) => s.bumpRefresh);
-  const [suppliers, setSuppliers] = useState<Contact[]>([]);
   const [properties, setProperties] = useState<Property[]>([]);
-  const [jobs, setJobs] = useState<Array<{ job_no: number; summary: string; status: number }>>([]);
   const [accounts, setAccounts] = useState<Array<{ name: string }>>([]);
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
   const [date, setDate] = useState(getTodayISO());
   const [supplierId, setSupplierId] = useState(0);
+  const [supplierLabel, setSupplierLabel] = useState('');
   const [account, setAccount] = useState('');
   const [priority, setPriority] = useState('Normal');
   const [details, setDetails] = useState('');
   const [propertyId, setPropertyId] = useState<number | null>(null);
   const [jobNo, setJobNo] = useState<number | null>(null);
+  const [jobLabel, setJobLabel] = useState('');
   const [createClientInvoice, setCreateClientInvoice] = useState(false);
   const [ref, setRef] = useState('');
   const [taxInc, setTaxInc] = useState(true);
@@ -1511,21 +1480,56 @@ function AddBillForm({
   }, [accView.prefillAttachment]);
 
   useEffect(() => {
+    const prefillNo = accView.replaceBillNo ?? accView.copyBillNo;
+    if (!prefillNo) return;
     void (async () => {
-      const [s, p, a, t, j] = await Promise.all([
-        window.api.contacts.list(activeBusinessId, 'Contractor'),
+      const b = await window.api.bills.get(prefillNo);
+      if (!b) return;
+      setDate(b.created_date);
+      setSupplierId(b.supplier_id);
+      setAccount(b.chart_account);
+      setPriority(b.priority || 'Normal');
+      setDetails(b.details);
+      setPropertyId(b.property_id);
+      setJobNo(b.job_no);
+      const [supplier, job] = await Promise.all([
+        window.api.contacts.get(b.supplier_id),
+        b.job_no ? window.api.jobs.get(b.job_no) : Promise.resolve(null),
+      ]);
+      setSupplierLabel(supplier ? contactPickerLabel(supplier) : '');
+      setJobLabel(job ? `#${job.job_no} ${job.summary}` : '');
+      setRef(b.reference);
+      setTaxInc(b.price_mode !== 'exclusive');
+      const line = b.lines?.[0];
+      if (line) {
+        setAmount(String(line.unit_price_cents / 100));
+        if (line.tax_code_id) setTaxCodeId(line.tax_code_id);
+      } else {
+        setAmount(String(b.total_cents / 100));
+      }
+    })();
+  }, [accView.replaceBillNo, accView.copyBillNo]);
+
+  const loadSuppliers = useMemo(
+    () => makeContactLoadPage(activeBusinessId, { type: 'Contractor' }),
+    [activeBusinessId]
+  );
+  const loadBillJobs = useMemo(
+    () => makeJobLoadPage(activeBusinessId, { statusLt: 5 }),
+    [activeBusinessId]
+  );
+
+  useEffect(() => {
+    void (async () => {
+      const [p, a, t] = await Promise.all([
         window.api.properties.list(activeBusinessId),
         window.api.portfolio.listAccounts(activeBusinessId),
         window.api.tax.listCodes(),
-        window.api.jobs.list(activeBusinessId),
       ]);
-      setSuppliers(s);
       setProperties(p);
-      setJobs(j.filter((x) => x.status < 5).map((x) => ({ job_no: x.job_no, summary: x.summary, status: x.status })));
       const exp = a.filter((x: { type: string }) => x.type === 'Expense');
       setAccounts(exp);
       setTaxCodes(t.filter((x) => x.active));
-      if (s[0]) setSupplierId(s[0].id);
       if (exp[0]) setAccount(exp[0].name);
       const gst = t.find((x) => x.name === 'GST') || t[0];
       if (gst) setTaxCodeId(gst.id);
@@ -1554,6 +1558,7 @@ function AddBillForm({
       return false;
     }
     const res = await window.api.bills.create({
+      ...(accView.replaceBillNo ? { replace_bill_no: accView.replaceBillNo } : {}),
       business_id: activeBusinessId,
       supplier_id: supplierId,
       property_id: propertyId,
@@ -1582,6 +1587,19 @@ function AddBillForm({
       return false;
     }
     bumpRefresh();
+    if (accView.replaceBillNo) {
+      showToast(`Bill #${accView.replaceBillNo} replaced`);
+      onBack();
+      return false;
+    }
+    if (accView.copyBillNo) {
+      showToast('Bill copied as new bill');
+      setAccView({ kind: 'addBill' });
+      setDetails('');
+      setAmount('');
+      setRef('');
+      return false;
+    }
     showToast('Bill saved. Ready for the next one.');
     return true;
   };
@@ -1595,7 +1613,13 @@ function AddBillForm({
 
   return (
     <>
-      <h1 className="ti">Add Bills</h1>
+      <h1 className="ti">
+        {accView.replaceBillNo
+          ? `Edit & Replace Bill #${accView.replaceBillNo}`
+          : accView.copyBillNo
+            ? `Copy Bill #${accView.copyBillNo}`
+            : 'Add Bills'}
+      </h1>
       <p className="mu">Bills</p>
       <div className="form-wide" style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
       <div style={{ flex: '1 1 420px', minWidth: 280, maxWidth: 640 }}>
@@ -1603,17 +1627,16 @@ function AddBillForm({
           <input className="in" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </FieldRow>
         <FieldRow label="Supplier">
-          <select
-            className="in"
-            value={supplierId}
-            onChange={(e) => setSupplierId(Number(e.target.value))}
-          >
-            {suppliers.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
+          <AsyncSelect
+            value={supplierId || null}
+            selectedLabel={supplierLabel}
+            placeholder="Search suppliers…"
+            loadPage={loadSuppliers}
+            onChange={(id, item) => {
+              setSupplierId(id ? Number(id) : 0);
+              setSupplierLabel(item?.label || '');
+            }}
+          />
         </FieldRow>
         <FieldRow label="Account">
           <select className="in" value={account} onChange={(e) => setAccount(e.target.value)}>
@@ -1648,18 +1671,16 @@ function AddBillForm({
           </select>
         </FieldRow>
         <FieldRow label="Job to complete">
-          <select
-            className="in"
-            value={jobNo || ''}
-            onChange={(e) => setJobNo(e.target.value ? Number(e.target.value) : null)}
-          >
-            <option value="">None</option>
-            {jobs.map((j) => (
-              <option key={j.job_no} value={j.job_no}>
-                #{j.job_no} {j.summary}
-              </option>
-            ))}
-          </select>
+          <AsyncSelect
+            value={jobNo}
+            selectedLabel={jobLabel}
+            placeholder="None"
+            loadPage={loadBillJobs}
+            onChange={(id, item) => {
+              setJobNo(id != null ? Number(id) : null);
+              setJobLabel(item?.label || '');
+            }}
+          />
         </FieldRow>
         <p>
           <label>
@@ -1778,11 +1799,14 @@ function PayrollView() {
   > | null>(null);
   const [calculated, setCalculated] = useState(false);
   const [payslips, setPayslips] = useState<Payslip[]>([]);
+  const [payslipsCursor, setPayslipsCursor] = useState<string | null>(null);
+  const [payslipsLoadingMore, setPayslipsLoadingMore] = useState(false);
   const [genOpen, setGenOpen] = useState(false);
-  const [employees, setEmployees] = useState<Contact[]>([]);
+  const [staffCount, setStaffCount] = useState(0);
   const [payItems, setPayItems] = useState<ListItem[]>([]);
   const [templates, setTemplates] = useState<Array<{ id: number; name: string }>>([]);
   const [genEmp, setGenEmp] = useState(0);
+  const [genEmpLabel, setGenEmpLabel] = useState('');
   const [genTemplate, setGenTemplate] = useState('');
   const [genStart, setGenStart] = useState('');
   const [genEnd, setGenEnd] = useState('');
@@ -1826,18 +1850,38 @@ function PayrollView() {
     };
   }, [genStart, genEnd, genPaid, genTemplate, hoursByItem, genPayg]);
 
+  const loadPayrollEmployees = useMemo(() => {
+    return async ({ q, cursor }: { q: string; cursor: string | null }) => {
+      const query: Record<string, unknown> = {
+        limit: 50,
+        cursor,
+        type: 'Employee',
+      };
+      if (q.trim()) query.q = q.trim();
+      const page = await window.api.contacts.listPage(activeBusinessId, query);
+      return {
+        rows: page.rows.map((c) => ({
+          id: c.id,
+          label: `${c.name} – ${c.employee?.role_name || ''}`,
+        })),
+        nextCursor: page.nextCursor,
+      };
+    };
+  }, [activeBusinessId]);
+
   useEffect(() => {
     void (async () => {
-      const [p, slips, emps, tpls, items] = await Promise.all([
+      const [p, slipPage, stats, tpls, items] = await Promise.all([
         window.api.payroll.defaultPeriod(activeBusinessId),
-        window.api.payroll.listPayslips(activeBusinessId),
-        window.api.contacts.list(activeBusinessId, 'Employee'),
+        window.api.payroll.listPayslipsPage(activeBusinessId, { limit: 50 }),
+        window.api.contacts.stats(activeBusinessId),
         window.api.templates.list(activeBusinessId),
         window.api.lists.list('pay_items', false),
       ]);
       setPeriod(p);
-      setPayslips(slips);
-      setEmployees(emps);
+      setPayslips(slipPage.rows);
+      setPayslipsCursor(slipPage.nextCursor);
+      setStaffCount(stats.employees);
       const payslipTpls = tpls.filter((t: { kind: string }) => t.kind === 'payslip');
       setTemplates(payslipTpls);
       setPayItems(items);
@@ -1845,12 +1889,8 @@ function PayrollView() {
       setGenEnd(p.period_end);
       setGenPaid(p.date_paid);
       if (payslipTpls[0]) setGenTemplate(payslipTpls[0].name);
-      if (emps[0]) {
-        setGenEmp(emps[0].id);
-        await resetHoursForEmployee(emps[0].id, items);
-      }
     })();
-  }, [activeBusinessId, refreshTick, resetHoursForEmployee]);
+  }, [activeBusinessId, refreshTick]);
 
   useEffect(() => {
     if (!genOpen || !genEmp) return;
@@ -1859,6 +1899,21 @@ function PayrollView() {
     }, 250);
     return () => window.clearTimeout(t);
   }, [genOpen, genEmp, previewOptions]);
+
+  const loadMorePayslips = async () => {
+    if (!payslipsCursor || payslipsLoadingMore) return;
+    setPayslipsLoadingMore(true);
+    try {
+      const page = await window.api.payroll.listPayslipsPage(activeBusinessId, {
+        limit: 50,
+        cursor: payslipsCursor,
+      });
+      setPayslips((prev) => [...prev, ...page.rows]);
+      setPayslipsCursor(page.nextCursor);
+    } finally {
+      setPayslipsLoadingMore(false);
+    }
+  };
 
   const calc = async () => {
     const r = await window.api.payroll.calculateRun(activeBusinessId);
@@ -1911,7 +1966,7 @@ function PayrollView() {
               label: 'super',
               colour: 'b',
             },
-            { value: employees.length, label: 'staff', colour: 'p' },
+            { value: staffCount, label: 'staff', colour: 'p' },
           ]}
         />
       </div>
@@ -1953,6 +2008,7 @@ function PayrollView() {
       <Tabs items={['Pay run', 'Payslips']} active={tab} onChange={(v) => setTab('pr', v)} />
 
       {tab === 'Payslips' ? (
+        <>
         <DataTable
           headers={['#', 'Employee', 'Period', 'Date paid', 'Template', '>Gross', '>Net pay', '']}
           rows={payslips.map((p) => ({
@@ -1985,6 +2041,20 @@ function PayrollView() {
             ],
           }))}
         />
+        {payslipsCursor ? (
+          <div className="row" style={{ marginTop: 10 }}>
+            <button
+              type="button"
+              className="b ol"
+              disabled={payslipsLoadingMore}
+              onClick={() => void loadMorePayslips()}
+            >
+              {payslipsLoadingMore ? 'Loading…' : 'Load more'}
+            </button>
+            <span className="mu">Showing {payslips.length}</span>
+          </div>
+        ) : null}
+        </>
       ) : calculated && run ? (
         <>
           <DataTable
@@ -2109,21 +2179,18 @@ function PayrollView() {
             </select>
           </FieldRow>
           <FieldRow label="Employee">
-            <select
-              className="in"
-              value={genEmp}
-              onChange={(e) => {
-                const id = Number(e.target.value);
-                setGenEmp(id);
-                void resetHoursForEmployee(id, payItems);
+            <AsyncSelect
+              value={genEmp || null}
+              selectedLabel={genEmpLabel}
+              placeholder="Search staff…"
+              loadPage={loadPayrollEmployees}
+              onChange={(id, item) => {
+                const empId = id ? Number(id) : 0;
+                setGenEmp(empId);
+                setGenEmpLabel(item?.label || '');
+                if (empId) void resetHoursForEmployee(empId, payItems);
               }}
-            >
-              {employees.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.name} – {e.employee?.role_name || ''}
-                </option>
-              ))}
-            </select>
+            />
           </FieldRow>
           <FieldRow label="Period starting">
             <input

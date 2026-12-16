@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatMoney } from '../../shared/calc';
-import { BackupStatus, Contact } from '../../shared/types';
+import { BackupStatus } from '../../shared/types';
+import { AsyncSelect } from '../components/AsyncSelect';
 import { BarChart, DonutChart, Modal, Pill, SparkLine } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
 
@@ -53,8 +54,8 @@ export function DashboardPage() {
   const showToast = useAppStore((s) => s.showToast);
   const biz = businesses.find((b) => b.id === activeBusinessId);
   const [data, setData] = useState<DashData | null>(null);
-  const [employees, setEmployees] = useState<Contact[]>([]);
   const [staffId, setStaffId] = useState(0);
+  const [staffLabel, setStaffLabel] = useState('');
   const [editOpen, setEditOpen] = useState(false);
   const [editHidden, setEditHidden] = useState<string[]>([]);
 
@@ -64,10 +65,6 @@ export function DashboardPage() {
   );
 
   const isHidden = (id: string) => hidden.has(id);
-
-  useEffect(() => {
-    void window.api.contacts.list(activeBusinessId, 'Employee').then(setEmployees);
-  }, [activeBusinessId]);
 
   useEffect(() => {
     const staffContactId = staffId > 0 ? staffId : null;
@@ -165,20 +162,29 @@ export function DashboardPage() {
         <button type="button" className="b pl" onClick={openEdit}>
           Edit Dashboard
         </button>
-        <select
-          className="in"
-          style={{ width: 150 }}
-          aria-label="Staff filter"
-          value={staffId}
-          onChange={(e) => setStaffId(Number(e.target.value))}
-        >
-          <option value={0}>All staff</option>
-          {employees.map((e) => (
-            <option key={e.id} value={e.id}>
-              {e.name}
-            </option>
-          ))}
-        </select>
+        <div style={{ width: 180 }} aria-label="Staff filter">
+          <AsyncSelect
+            value={staffId || null}
+            selectedLabel={staffLabel}
+            placeholder="All staff"
+            loadPage={async ({ q, cursor }) => {
+              const page = await window.api.contacts.listPage(activeBusinessId, {
+                type: 'Employee',
+                q: q || undefined,
+                limit: 50,
+                cursor,
+              });
+              return {
+                rows: page.rows.map((e) => ({ id: e.id, label: e.name })),
+                nextCursor: page.nextCursor,
+              };
+            }}
+            onChange={(id, item) => {
+              setStaffId(id ? Number(id) : 0);
+              setStaffLabel(item?.label || '');
+            }}
+          />
+        </div>
       </div>
 
       <div className="g6">

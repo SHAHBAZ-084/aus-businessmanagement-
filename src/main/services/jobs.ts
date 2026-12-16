@@ -9,7 +9,6 @@ import {
   clampLimit,
   decodeCursor,
   encodeCursor,
-  MAX_PAGE_SIZE,
   PageQuery,
   PageResult,
 } from '../../shared/paging';
@@ -26,13 +25,14 @@ const JOB_LIST_COLS = `j.job_no, j.business_id, j.summary, j.description, j.prop
   c.name AS client_name,
   a.name AS assigned_name`;
 
-export function listJobs(businessId: number, db: Database.Database = getDb()): Job[] {
-  return listJobsPage(businessId, { limit: MAX_PAGE_SIZE }, db).rows;
-}
-
 export function listJobsPage(
   businessId: number,
-  query: PageQuery & { status?: number; activeOnly?: boolean } = {},
+  query: PageQuery & {
+    status?: number;
+    activeOnly?: boolean;
+    statusLt?: number;
+    q?: string;
+  } = {},
   db: Database.Database = getDb()
 ): PageResult<Job> {
   const limit = clampLimit(query.limit);
@@ -49,6 +49,15 @@ export function listJobsPage(
   } else if (query.status != null) {
     sql += ' AND j.status = ?';
     params.push(Number(query.status));
+  } else if (query.statusLt != null) {
+    sql += ' AND j.status < ?';
+    params.push(Number(query.statusLt));
+  }
+  if (query.q && String(query.q).trim()) {
+    const raw = String(query.q).trim();
+    const q = `%${raw.toLowerCase()}%`;
+    sql += ` AND (lower(j.summary) LIKE ? OR CAST(j.job_no AS TEXT) LIKE ?)`;
+    params.push(q, `%${raw}%`);
   }
   if (cursor && cursor[0] != null) {
     sql += ' AND j.job_no < ?';
@@ -353,13 +362,14 @@ const TASK_LIST_COLS = `t.task_no, t.business_id, t.summary, t.property_id, t.co
   p.address AS property_address,
   c.name AS contact_name`;
 
-export function listTasks(businessId: number, db: Database.Database = getDb()): Task[] {
-  return listTasksPage(businessId, { limit: MAX_PAGE_SIZE }, db).rows;
-}
-
 export function listTasksPage(
   businessId: number,
-  query: PageQuery & { status?: number; activeOnly?: boolean } = {},
+  query: PageQuery & {
+    status?: number;
+    activeOnly?: boolean;
+    contactId?: number;
+    q?: string;
+  } = {},
   db: Database.Database = getDb()
 ): PageResult<Task> {
   const limit = clampLimit(query.limit);
@@ -370,11 +380,20 @@ export function listTasksPage(
        LEFT JOIN properties p ON p.id = t.property_id
        LEFT JOIN contacts c ON c.id = t.contact_id
        WHERE t.business_id = ?`;
+  if (query.contactId != null) {
+    sql += ' AND t.contact_id = ?';
+    params.push(Number(query.contactId));
+  }
   if (query.activeOnly) {
     sql += ' AND t.status < 3';
   } else if (query.status != null) {
     sql += ' AND t.status = ?';
     params.push(Number(query.status));
+  }
+  if (query.q && String(query.q).trim()) {
+    const q = `%${String(query.q).trim().toLowerCase()}%`;
+    sql += ' AND lower(t.summary) LIKE ?';
+    params.push(q);
   }
   // Keyset on (due_date ASC NULLS LAST, task_no ASC)
   if (cursor && cursor.length >= 2) {

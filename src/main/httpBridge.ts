@@ -18,6 +18,7 @@ import * as docSvc from './services/documents';
 import * as auditSvc from './services/audit';
 import * as searchSvc from './services/search';
 import * as repeatingSvc from './services/repeating';
+import { seedPagingReachability } from '../seed/paging-reachability';
 
 export const BRIDGE_PORT = 17865;
 
@@ -50,8 +51,8 @@ const handlers: Record<string, Handler> = {
   'holidays:list': () => holidaySvc.listPublicHolidays(),
   'holidays:add': (date, name) => holidaySvc.addPublicHoliday(date, name),
   'holidays:remove': (date) => holidaySvc.removePublicHoliday(date),
-  'contacts:list': (businessId, type) => contactSvc.listContacts(businessId, type),
   'contacts:listPage': (businessId, query) => contactSvc.listContactsPage(businessId, query || {}),
+  'contacts:stats': (businessId) => contactSvc.getContactStats(businessId),
   'contacts:get': (id) => contactSvc.getContact(id),
   'contacts:save': (contact) => contactSvc.saveContact(contact),
   'contacts:folio': (id) => contactSvc.getContactFolio(id),
@@ -67,7 +68,6 @@ const handlers: Record<string, Handler> = {
   'leave:preview': (firstDay, lastDay) => leaveSvc.previewLeaveWorkingDays(firstDay, lastDay),
   'leave:record': (entry) => leaveSvc.recordLeave(entry),
   'leave:cancel': (id) => leaveSvc.cancelLeave(id),
-  'jobs:list': (businessId) => jobSvc.listJobs(businessId),
   'jobs:listPage': (businessId, query) => jobSvc.listJobsPage(businessId, query || {}),
   'jobs:get': (no) => jobSvc.getJob(no),
   'jobs:create': (job) => jobSvc.createJob(job),
@@ -76,7 +76,6 @@ const handlers: Record<string, Handler> = {
   'jobs:savePreset': (businessId, name, payload) =>
     jobSvc.savePresetTemplate(businessId, 'job', name, payload),
   'jobs:deletePreset': (id) => jobSvc.deletePresetTemplate(id),
-  'tasks:list': (businessId) => jobSvc.listTasks(businessId),
   'tasks:listPage': (businessId, query) => jobSvc.listTasksPage(businessId, query || {}),
   'tasks:save': (task) => jobSvc.saveTask(task),
   'tasks:setStatus': (no, status) => jobSvc.setTaskStatus(no, status),
@@ -84,7 +83,6 @@ const handlers: Record<string, Handler> = {
   'tasks:savePreset': (businessId, name, payload) =>
     jobSvc.savePresetTemplate(businessId, 'task', name, payload),
   'tasks:deletePreset': (id) => jobSvc.deletePresetTemplate(id),
-  'invoices:list': (businessId) => accSvc.listInvoices(businessId),
   'invoices:listPage': (businessId, query) => accSvc.listInvoicesPage(businessId, query || {}),
   'invoices:stats': (businessId) => accSvc.getInvoiceStats(businessId),
   'invoices:get': (number, businessId) => accSvc.getInvoiceByNumber(number, businessId),
@@ -98,14 +96,12 @@ const handlers: Record<string, Handler> = {
   'repeating:delete': (id) => repeatingSvc.deleteRepeatingInvoice(id),
   'repeating:generateDue': (businessId) =>
     repeatingSvc.generateDueRepeatingInvoices(businessId),
-  'bills:list': (businessId) => accSvc.listBills(businessId),
   'bills:listPage': (businessId, query) => accSvc.listBillsPage(businessId, query || {}),
   'bills:stats': (businessId) => accSvc.getBillStats(businessId),
   'bills:get': (no) => accSvc.getBill(no),
   'bills:create': (bill) => accSvc.saveBill(bill),
   'bills:pay': (nos) => accSvc.payBills(nos),
   'bills:delete': (no) => accSvc.deleteBill(no),
-  'transactions:list': (businessId) => accSvc.listTransactions(businessId),
   'transactions:listPage': (businessId, query) =>
     accSvc.listTransactionsPage(businessId, query || {}),
   'transactions:stats': (businessId, query) =>
@@ -121,7 +117,6 @@ const handlers: Record<string, Handler> = {
   'payroll:previewPayslip': (employeeId, options) => paySvc.previewPayslip(employeeId, options),
   'payroll:generatePayslip': (employeeId, options) =>
     paySvc.generatePayslip(employeeId, options),
-  'payroll:listPayslips': (businessId) => paySvc.listPayslips(businessId),
   'payroll:listPayslipsPage': (businessId, query) =>
     paySvc.listPayslipsPage(businessId, query || {}),
   'payroll:closePeriod': (businessId, periodStart, periodEnd, closed) =>
@@ -164,8 +159,15 @@ const handlers: Record<string, Handler> = {
   'portfolio:saveAccount': (acc) => portfolioSvc.saveChartAccount(acc),
   'portfolio:removeAccounts': (ids, businessId) =>
     portfolioSvc.removeChartAccounts(ids, businessId),
-  'audit:list': () => auditSvc.listAudit(),
   'audit:listPage': (query) => auditSvc.listAuditPage(query || {}),
+  'audit:exportCsv': (query) => auditSvc.exportAuditCsv(query || {}),
+  // E2E-only bulk seed (gated). Used by Playwright paging reachability.
+  'e2e:seedPagingReachability': () => {
+    if (process.env.PBM_E2E !== '1' && !process.env.PBM_DATA_DIR) {
+      throw new Error('e2e:seedPagingReachability is disabled outside E2E');
+    }
+    return seedPagingReachability();
+  },
 };
 
 /**

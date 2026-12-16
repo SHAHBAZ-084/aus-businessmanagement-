@@ -8,7 +8,6 @@ import {
   clampLimit,
   decodeCursor,
   encodeCursor,
-  MAX_PAGE_SIZE,
   PageQuery,
   PageResult,
 } from '../../shared/paging';
@@ -78,10 +77,6 @@ export function getBillStats(businessId: number, db: Database.Database = getDb()
     paid: Number(row.paid) || 0,
     total_due_cents: Number(row.total_due_cents) || 0,
   };
-}
-
-export function listInvoices(businessId: number, db: Database.Database = getDb()): Invoice[] {
-  return listInvoicesPage(businessId, { limit: MAX_PAGE_SIZE }, db).rows;
 }
 
 export function listInvoicesPage(
@@ -360,10 +355,6 @@ export function receiveInvoicePayment(
   });
   tx();
   return { ok: true };
-}
-
-export function listBills(businessId: number, db: Database.Database = getDb()): Bill[] {
-  return listBillsPage(businessId, { limit: MAX_PAGE_SIZE }, db).rows;
 }
 
 export function listBillsPage(
@@ -682,13 +673,6 @@ export function deleteBill(billNo: number, db: Database.Database = getDb()): { o
   });
   tx();
   return { ok: true };
-}
-
-export function listTransactions(
-  businessId: number,
-  db: Database.Database = getDb()
-): Transaction[] {
-  return listTransactionsPage(businessId, { limit: MAX_PAGE_SIZE }, db).rows;
 }
 
 function transactionDateFilterSql(
