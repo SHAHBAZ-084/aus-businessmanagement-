@@ -9,9 +9,11 @@ import {
   Property,
   Task,
 } from '../../shared/types';
+import { AsyncSelect } from '../components/AsyncSelect';
 import { DataTable } from '../components/DataTable';
 import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
+import { contactPickerLabel, makeContactLoadPage } from '../utils/asyncPickers';
 
 function invoiceStatus(inv: {
   paid_date: string | null;
@@ -140,6 +142,7 @@ export function ContactsPage() {
   };
 
   useEffect(() => {
+    if (tab === 'Properties') return;
     void (async () => {
       const [page, stats] = await Promise.all([
         window.api.contacts.listPage(activeBusinessId, contactListQuery()),
@@ -1058,6 +1061,52 @@ export function ContactsPage() {
     );
   }
 
+  if (tab === 'Properties') {
+    return (
+      <>
+        <div className="row">
+          <h1 className="ti" style={{ margin: 0 }}>
+            Contacts
+          </h1>
+          <StatBoxes
+            items={[
+              {
+                value: counts.clients,
+                label: 'clients',
+                colour: 'b',
+                onClick: () => setTab('con', 'Clients'),
+              },
+              {
+                value: counts.contractors,
+                label: 'contractors',
+                colour: 'o',
+                onClick: () => setTab('con', 'Contractors'),
+              },
+              {
+                value: counts.employees,
+                label: 'employees',
+                colour: 'g',
+                onClick: () => setTab('con', 'Employees'),
+              },
+              {
+                value: counts.alerts,
+                label: 'document alerts',
+                colour: 'r',
+                onClick: () => setTab('con', 'Employees'),
+              },
+            ]}
+          />
+        </div>
+        <Tabs
+          items={['All', 'Clients', 'Contractors', 'Employees', 'Properties']}
+          active={tab}
+          onChange={(v) => setTab('con', v)}
+        />
+        <PropertiesTab />
+      </>
+    );
+  }
+
   return (
     <>
       <div className="row">
@@ -1112,7 +1161,7 @@ export function ContactsPage() {
         />
       </div>
       <Tabs
-        items={['All', 'Clients', 'Contractors', 'Employees']}
+        items={['All', 'Clients', 'Contractors', 'Employees', 'Properties']}
         active={tab}
         onChange={(v) => setTab('con', v)}
       />
@@ -1145,6 +1194,197 @@ export function ContactsPage() {
           </button>
           <span className="mu">Showing {filtered.length}</span>
         </div>
+      ) : null}
+    </>
+  );
+}
+
+function PropertiesTab() {
+  const activeBusinessId = useAppStore((s) => s.activeBusinessId);
+  const refreshTick = useAppStore((s) => s.refreshTick);
+  const bumpRefresh = useAppStore((s) => s.bumpRefresh);
+  const showToast = useAppStore((s) => s.showToast);
+  const [rows, setRows] = useState<Property[]>([]);
+  const [filter, setFilter] = useState('');
+  const [edit, setEdit] = useState<{
+    id?: number;
+    owner_contact_id: number;
+    owner_label: string;
+    address: string;
+    building_name: string;
+    notes: string;
+  } | null>(null);
+
+  const loadOwners = useMemo(
+    () => makeContactLoadPage(activeBusinessId, { type: 'Client' }),
+    [activeBusinessId]
+  );
+
+  useEffect(() => {
+    void window.api.properties.list(activeBusinessId).then(setRows);
+  }, [activeBusinessId, refreshTick]);
+
+  const filtered = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    if (!q) return rows;
+    return rows.filter(
+      (p) =>
+        p.address.toLowerCase().includes(q) ||
+        (p.building_name || '').toLowerCase().includes(q) ||
+        (p.owner_name || '').toLowerCase().includes(q) ||
+        (p.notes || '').toLowerCase().includes(q)
+    );
+  }, [rows, filter]);
+
+  const openNew = () =>
+    setEdit({
+      owner_contact_id: 0,
+      owner_label: '',
+      address: '',
+      building_name: '',
+      notes: '',
+    });
+
+  const openEdit = (p: Property) =>
+    setEdit({
+      id: p.id,
+      owner_contact_id: p.owner_contact_id,
+      owner_label: p.owner_name
+        ? contactPickerLabel({ name: p.owner_name, folio_code: '', company: '' })
+        : `Client #${p.owner_contact_id}`,
+      address: p.address,
+      building_name: p.building_name || '',
+      notes: p.notes || '',
+    });
+
+  const save = async () => {
+    if (!edit) return;
+    if (!edit.owner_contact_id) {
+      showToast('Choose an owner (client)');
+      return;
+    }
+    if (!edit.address.trim()) {
+      showToast('Type the property address');
+      return;
+    }
+    const res = await window.api.properties.save({
+      id: edit.id,
+      business_id: activeBusinessId,
+      owner_contact_id: edit.owner_contact_id,
+      address: edit.address.trim(),
+      building_name: edit.building_name.trim(),
+      notes: edit.notes.trim(),
+    });
+    if (!res.ok) {
+      showToast(res.error || 'Could not save property');
+      return;
+    }
+    setEdit(null);
+    bumpRefresh();
+    showToast(edit.id ? 'Property updated' : 'Property added');
+  };
+
+  const remove = async (p: Property) => {
+    if (!window.confirm(`Delete property “${p.address}”?`)) return;
+    const res = await window.api.properties.delete(p.id, activeBusinessId);
+    if (!res.ok) showToast(res.error || 'Could not delete');
+    else {
+      showToast('Property deleted');
+      bumpRefresh();
+    }
+  };
+
+  return (
+    <>
+      <div className="row">
+        <button type="button" className="b pl" onClick={openNew}>
+          New Property
+        </button>
+        <span className="sp" />
+        <input
+          className="in"
+          style={{ width: 220 }}
+          placeholder="Filter properties…"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+      </div>
+      <DataTable
+        headers={['Address', 'Building', 'Owner', 'Notes', '']}
+        rows={filtered.map((p) => ({
+          key: p.id,
+          cells: [
+            p.address,
+            p.building_name || '–',
+            p.owner_name || '–',
+            p.notes || '–',
+            <span key="a">
+              <button type="button" className="b ol" onClick={() => openEdit(p)}>
+                Edit
+              </button>{' '}
+              <button type="button" className="b ol" onClick={() => void remove(p)}>
+                Delete
+              </button>
+            </span>,
+          ],
+        }))}
+      />
+      {!filtered.length ? <p className="mu">No properties yet. Add one with New Property.</p> : null}
+
+      {edit ? (
+        <Modal
+          title={edit.id ? 'Edit Property' : 'Add Property'}
+          onClose={() => setEdit(null)}
+          width={560}
+          footer={
+            <>
+              <button type="button" className="b" onClick={() => setEdit(null)}>
+                Cancel
+              </button>
+              <button type="button" className="b bl" onClick={() => void save()}>
+                Save
+              </button>
+            </>
+          }
+        >
+          <FieldRow label="Owner">
+            <AsyncSelect
+              value={edit.owner_contact_id || null}
+              selectedLabel={edit.owner_label}
+              placeholder="Search clients…"
+              loadPage={loadOwners}
+              onChange={(id, item) =>
+                setEdit({
+                  ...edit,
+                  owner_contact_id: id ? Number(id) : 0,
+                  owner_label: item?.label || '',
+                })
+              }
+            />
+          </FieldRow>
+          <FieldRow label="Address">
+            <input
+              className="in"
+              value={edit.address}
+              onChange={(e) => setEdit({ ...edit, address: e.target.value })}
+              placeholder="Street address"
+            />
+          </FieldRow>
+          <FieldRow label="Building name">
+            <input
+              className="in"
+              value={edit.building_name}
+              onChange={(e) => setEdit({ ...edit, building_name: e.target.value })}
+            />
+          </FieldRow>
+          <FieldRow label="Notes">
+            <textarea
+              className="in"
+              value={edit.notes}
+              onChange={(e) => setEdit({ ...edit, notes: e.target.value })}
+            />
+          </FieldRow>
+        </Modal>
       ) : null}
     </>
   );
@@ -1215,9 +1455,6 @@ function ContactEditForm({
   const [leaveOpeningHours, setLeaveOpeningHours] = useState<Record<number, string>>({});
   const [documents, setDocuments] = useState<DocFormRow[]>([]);
   const [docsExpiring, setDocsExpiring] = useState(false);
-  const [props, setProps] = useState<
-    Array<{ id?: number; address: string; building_name: string; notes: string }>
-  >([]);
   const [roles, setRoles] = useState<ListItem[]>([]);
   const [payTypes, setPayTypes] = useState<ListItem[]>([]);
   const [trades, setTrades] = useState<ListItem[]>([]);
@@ -1326,14 +1563,6 @@ function ContactEditForm({
         loMap[lo.leave_type_item_id] = String(lo.hours ?? 0);
       }
       setLeaveOpeningHours(loMap);
-      setProps(
-        (c.properties || []).map((p: Property) => ({
-          id: p.id,
-          address: p.address,
-          building_name: p.building_name,
-          notes: p.notes,
-        }))
-      );
     });
   }, [contactId, settings]);
 
@@ -1374,7 +1603,6 @@ function ContactEditForm({
     price_mode_default: type === 'Client' ? priceMode : null,
     website,
     gst_registered: gstRegistered,
-    properties: type === 'Client' ? props : undefined,
     leave_openings:
       type === 'Employee'
         ? balanceLeaveTypes.map((lt) => ({
@@ -1875,54 +2103,9 @@ function ContactEditForm({
                   width={140}
                 />
               </FieldRow>
-              <div className="sh">
-                <h3>Properties</h3>
-                <button
-                  type="button"
-                  className="b ol"
-                  onClick={() =>
-                    setProps([...props, { address: '', building_name: '', notes: '' }])
-                  }
-                >
-                  Add property
-                </button>
-              </div>
-              {props.map((p, i) => (
-                <div key={i} style={{ marginBottom: 10 }}>
-                  <input
-                    className="in"
-                    placeholder="Address"
-                    value={p.address}
-                    onChange={(e) => {
-                      const next = [...props];
-                      next[i] = { ...p, address: e.target.value };
-                      setProps(next);
-                    }}
-                  />
-                  <input
-                    className="in"
-                    style={{ marginTop: 6 }}
-                    placeholder="Building name"
-                    value={p.building_name}
-                    onChange={(e) => {
-                      const next = [...props];
-                      next[i] = { ...p, building_name: e.target.value };
-                      setProps(next);
-                    }}
-                  />
-                  <input
-                    className="in"
-                    style={{ marginTop: 6 }}
-                    placeholder="Notes"
-                    value={p.notes}
-                    onChange={(e) => {
-                      const next = [...props];
-                      next[i] = { ...p, notes: e.target.value };
-                      setProps(next);
-                    }}
-                  />
-                </div>
-              ))}
+              <p className="mu" style={{ marginTop: 8 }}>
+                Manage properties on the Contacts → Properties tab (linked to this client as owner).
+              </p>
             </>
           ) : null}
 

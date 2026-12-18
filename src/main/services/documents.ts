@@ -106,18 +106,21 @@ export function renderInvoiceHtml(
     const abs = path.join(getSubFilesDir('templates'), path.basename(tplRow.file_path));
     if (fs.existsSync(abs)) {
       const tplHtml = fs.readFileSync(abs, 'utf-8');
-      const gstText = !isTaxIncluded
-        ? 'Excludes taxes'
-        : settings.show_gst_on_docs
-        ? `Includes GST %${settings.gst_pct}: ${formatMoney(inv.gst_cents)}`
-        : '';
+      const gstText =
+        inv.gst_cents > 0 && settings.show_gst_on_docs
+          ? isTaxIncluded
+            ? `Includes GST %${settings.gst_pct}: ${formatMoney(inv.gst_cents)}`
+            : `GST %${settings.gst_pct}: ${formatMoney(inv.gst_cents)}`
+          : inv.gst_cents === 0 && !isTaxIncluded
+            ? 'Excludes taxes'
+            : '';
       return applyTemplatePlaceholders(
         tplHtml,
         {
           'business.name': biz.name,
           'business.address': biz.address,
           'business.abn': biz.abn,
-          'business.logo': renderLogoHtml(biz, 72),
+          'business.logo': renderLogoHtml(biz, 108),
           'bank.name': biz.bank_name,
           'bank.bsb': biz.bsb,
           'bank.account': biz.account_no,
@@ -159,25 +162,31 @@ export function renderInvoiceHtml(
     })
     .join('');
 
-  // Per user's rule #5:
-  // - If tax is excluded (price_mode === 'exclusive'): no tax amounts/lines shown, mention "Excludes taxes", Total = Net.
-  // - If tax is included (price_mode === 'inclusive'): Subtotal = Net, Tax = GST, Total = Net + Tax (unless show_gst_on_docs is false).
+  // Totals match Add Invoice: Subtotal (ex GST), GST, Total — amounts flush with Amount column.
+  const rates = Array.from(new Set(lines.filter((l) => l.rate_used > 0).map((l) => l.rate_used)));
+  const rateLabel = rates.length === 1 ? `GST %${rates[0]}` : `GST %${settings.gst_pct}`;
   let totalsHtml = '';
-  if (!isTaxIncluded) {
+  if (inv.gst_cents > 0 && (isTaxIncluded ? settings.show_gst_on_docs : true)) {
     totalsHtml = `
-      <div class="tot" style="color:#666;font-size:12px;border-top:1px solid #888">Excludes taxes</div>
-      <div class="tot"><b>Total: ${formatMoney(inv.total_cents)}</b></div>
+      <table class="tot-table">
+        <tr><td colspan="3" class="r">Subtotal</td><td class="r">${formatMoney(inv.net_cents)}</td></tr>
+        <tr><td colspan="3" class="r">${rateLabel}</td><td class="r">${formatMoney(inv.gst_cents)}</td></tr>
+        <tr><td colspan="3" class="r"><b>Total</b></td><td class="r"><b>${formatMoney(inv.total_cents)}</b></td></tr>
+      </table>
     `;
-  } else if (settings.show_gst_on_docs) {
-    const rates = Array.from(new Set(lines.filter((l) => l.rate_used > 0).map((l) => l.rate_used)));
-    const rateLabel = rates.length === 1 ? `GST %${rates[0]}` : `GST %${settings.gst_pct}`;
+  } else if (!isTaxIncluded && inv.gst_cents === 0) {
     totalsHtml = `
-      <div class="tot">Subtotal: ${formatMoney(inv.net_cents)}</div>
-      <div class="tot">${rateLabel}: ${formatMoney(inv.gst_cents)}</div>
-      <div class="tot"><b>Total: ${formatMoney(inv.total_cents)}</b></div>
+      <table class="tot-table">
+        <tr><td colspan="3" class="r" style="color:#666;font-size:12px">Excludes taxes</td><td class="r"></td></tr>
+        <tr><td colspan="3" class="r"><b>Total</b></td><td class="r"><b>${formatMoney(inv.total_cents)}</b></td></tr>
+      </table>
     `;
   } else {
-    totalsHtml = `<div class="tot"><b>Total: ${formatMoney(inv.total_cents)}</b></div>`;
+    totalsHtml = `
+      <table class="tot-table">
+        <tr><td colspan="3" class="r"><b>Total</b></td><td class="r"><b>${formatMoney(inv.total_cents)}</b></td></tr>
+      </table>
+    `;
   }
 
   const gstFreeNote =
@@ -202,19 +211,25 @@ export function renderInvoiceHtml(
     settings.show_job_no_on_invoices && inv.job_no ? ` (Job #${inv.job_no})` : '';
 
   return `<div class="pp">
-    <div class="tt">TAX INVOICE</div>
-    ${inv.property_building ? `<div class="sb">${escapeHtml(inv.property_building)}</div>` : ''}
-    <div class="ri">
-      <div class="inv-logo">${renderLogoHtml(biz, 72)}</div>
-      <div><b>${escapeHtml(biz.name)}</b></div>
-      <div>${escapeHtml(biz.address)}</div>
-      <div class="inv-gap"></div>
-      <div><b>Invoice No:</b> ${escapeHtml(inv.number)}</div>
-      <div><b>Invoice Ref:</b> ${escapeHtml(inv.reference)}${jobSuffix}</div>
-      <div><b>Date:</b> ${formatDateAU(inv.issue_date)}</div>
-      <div><b>ABN:</b> ${escapeHtml(biz.abn)}</div>
+    <div class="inv-top">
+      <div class="inv-top-left">
+        <div class="tt">TAX INVOICE</div>
+        ${inv.property_building ? `<div class="sb">${escapeHtml(inv.property_building)}</div>` : ''}
+      </div>
+      <div class="ri">
+        <div class="inv-logo">${renderLogoHtml(biz, 96)}</div>
+        <div class="ri-meta">
+          <div><b>${escapeHtml(biz.name)}</b></div>
+          <div>${escapeHtml(biz.address)}</div>
+          <div class="inv-gap"></div>
+          <div><b>Invoice No:</b> ${escapeHtml(inv.number)}</div>
+          <div><b>Invoice Ref:</b> ${escapeHtml(inv.reference)}${jobSuffix}</div>
+          <div><b>Date:</b> ${formatDateAU(inv.issue_date)}</div>
+          <div><b>ABN:</b> ${escapeHtml(biz.abn)}</div>
+        </div>
+      </div>
     </div>
-    <p style="clear:both">To<br><b>${escapeHtml(inv.client_name || '')}${
+    <p>To<br><b>${escapeHtml(inv.client_name || '')}${
     shortProp ? ` – ${escapeHtml(shortProp)}` : ''
   }</b></p>
     <table>
@@ -469,17 +484,24 @@ function wrapPrintHtml(innerHtml: string): string {
   @page { size: A4 portrait; margin: 15mm; }
   body { margin: 0; font-family: "Nunito Sans", "Segoe UI", Arial, sans-serif; color: #111; background: #fff; }
   .pp { background: #fff; color: #111; font-size: 13.5px; }
-  .pp .tt { text-align: center; font-size: 24px; font-weight: 800; margin: 6px 0 2px; }
-  .pp .sb { text-align: center; font-weight: 700; font-size: 12px; }
-  .pp .ri { float: right; clear: both; text-align: right; margin: 10px 0 16px; max-width: 55%; }
-  .pp .ri > div { text-align: right; white-space: nowrap; }
-  .pp .ri .inv-logo { margin-bottom: 8px; }
-  .pp .ri .inv-gap { height: 10px; }
+  .pp .inv-top { display: flex; flex-direction: row; justify-content: space-between; align-items: flex-start; gap: 16px; margin: 6px 0 20px; }
+  .pp .inv-top-left { flex: 1 1 auto; min-width: 0; text-align: center; padding-top: 6px; }
+  .pp .tt { text-align: center; font-size: 24px; font-weight: 800; margin: 0; }
+  .pp .sb { text-align: center; font-weight: 700; font-size: 12px; margin-top: 4px; }
+  .pp .ri { flex: 0 0 auto; align-self: flex-start; width: max-content; max-width: 48%; margin: 0 0 0 auto; text-align: left; }
+  .pp .ri .inv-logo { margin: 0 0 8px; display: block; }
+  .pp .ri .inv-logo img { display: block; height: 96px; max-width: 220px; width: auto; object-fit: contain; object-position: left top; }
+  .pp .ri .ri-meta { text-align: left; }
+  .pp .ri .ri-meta > div { text-align: left; white-space: nowrap; }
+  .pp .ri .inv-gap { height: 8px; }
   .pp table { width: 100%; border-collapse: collapse; margin: 16px 0; }
   .pp th { text-align: left; border-bottom: 2px solid #888; padding: 6px 4px; }
   .pp td { padding: 8px 4px; }
   .pp .r { text-align: right; }
   .pp .tot { text-align: right; border-top: 1px solid #888; padding-top: 8px; }
+  .pp .tot-table { width: 100%; border-collapse: collapse; margin: 0 0 8px; }
+  .pp .tot-table td { padding: 6px 4px; border-top: 1px solid #888; vertical-align: baseline; }
+  .pp .tot-table tr:first-child td { border-top: 1px solid #888; }
   .pp.ps { font-family: Arial, Helvetica, sans-serif; font-size: 12px; }
   .pp.ps .pbx { float: right; width: 46%; background: #f4f4f4; padding: 12px 14px; font-size: 12.5px; }
   .pp.ps .pbx b { display: block; margin-bottom: 6px; font-size: 13.5px; }

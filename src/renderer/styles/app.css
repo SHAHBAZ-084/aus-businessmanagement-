@@ -444,12 +444,119 @@ h2.sc {
   font: inherit;
 }
 
+.in::placeholder {
+  color: var(--mu);
+  opacity: 1;
+}
+
 select.in {
   padding: 7px;
+  color: var(--tx);
+  background-color: var(--sf);
+  /* Keep native option lists readable on Windows (avoids white-on-white). */
+  color-scheme: light;
+}
+
+select.in option,
+select.in optgroup {
+  color: #1a1a1a;
+  background-color: #ffffff;
 }
 
 textarea.in {
   min-height: 80px;
+}
+
+/* Async searchable select — menu items must not use .b (white text). */
+.async-select-menu {
+  position: absolute;
+  z-index: 40;
+  left: 0;
+  right: 0;
+  top: 100%;
+  max-height: 240px;
+  overflow: auto;
+  background: #ffffff;
+  border: 1px solid var(--ln);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}
+
+.async-select-option {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-radius: 0;
+  padding: 8px 12px;
+  font: inherit;
+  cursor: pointer;
+  color: #1a1a1a;
+  background: #ffffff;
+}
+
+.async-select-option:hover,
+.async-select-option.on {
+  background: #eef5ff;
+  color: #1a1a1a;
+}
+
+.async-select-more {
+  width: 100%;
+  border-radius: 0;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) select.in {
+    color-scheme: dark;
+  }
+
+  :root:not([data-theme="light"]) select.in option,
+  :root:not([data-theme="light"]) select.in optgroup {
+    color: #e3eaf0;
+    background-color: #16232f;
+  }
+
+  :root:not([data-theme="light"]) .async-select-menu {
+    background: #16232f;
+    border-color: var(--ln);
+  }
+
+  :root:not([data-theme="light"]) .async-select-option {
+    color: #e3eaf0;
+    background: #16232f;
+  }
+
+  :root:not([data-theme="light"]) .async-select-option:hover,
+  :root:not([data-theme="light"]) .async-select-option.on {
+    background: #1d3446;
+    color: #e3eaf0;
+  }
+}
+
+:root[data-theme="dark"] select.in {
+  color-scheme: dark;
+}
+
+:root[data-theme="dark"] select.in option,
+:root[data-theme="dark"] select.in optgroup {
+  color: #e3eaf0;
+  background-color: #16232f;
+}
+
+:root[data-theme="dark"] .async-select-menu {
+  background: #16232f;
+  border-color: var(--ln);
+}
+
+:root[data-theme="dark"] .async-select-option {
+  color: #e3eaf0;
+  background: #16232f;
+}
+
+:root[data-theme="dark"] .async-select-option:hover,
+:root[data-theme="dark"] .async-select-option.on {
+  background: #1d3446;
+  color: #e3eaf0;
 }
 
 .fl {
@@ -732,38 +839,70 @@ a.lk,
   font-size: 13.5px;
 }
 
+.pp .inv-top {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin: 6px 0 20px;
+}
+
+.pp .inv-top-left {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: center;
+  padding-top: 6px;
+}
+
 .pp .tt {
   text-align: center;
   font-size: 24px;
   font-weight: 800;
-  margin: 6px 0 2px;
+  margin: 0;
 }
 
 .pp .sb {
   text-align: center;
   font-weight: 700;
   font-size: 12px;
+  margin-top: 4px;
 }
 
 .pp .ri {
-  float: right;
-  clear: both;
-  text-align: right;
-  margin: 10px 0 16px;
-  max-width: 55%;
-}
-
-.pp .ri > div {
-  text-align: right;
-  white-space: nowrap;
+  flex: 0 0 auto;
+  align-self: flex-start;
+  width: max-content;
+  max-width: 48%;
+  margin: 0 0 0 auto;
+  text-align: left;
 }
 
 .pp .ri .inv-logo {
-  margin-bottom: 8px;
+  margin: 0 0 8px;
+  display: block;
+}
+
+.pp .ri .inv-logo img {
+  display: block;
+  height: 96px;
+  max-width: 220px;
+  width: auto;
+  object-fit: contain;
+  object-position: left top;
+}
+
+.pp .ri .ri-meta {
+  text-align: left;
+}
+
+.pp .ri .ri-meta > div {
+  text-align: left;
+  white-space: nowrap;
 }
 
 .pp .ri .inv-gap {
-  height: 10px;
+  height: 8px;
 }
 
 .pp table {
@@ -790,6 +929,18 @@ a.lk,
   text-align: right;
   border-top: 1px solid #888;
   padding-top: 8px;
+}
+
+.pp .tot-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 8px;
+}
+
+.pp .tot-table td {
+  padding: 6px 4px;
+  border-top: 1px solid #888;
+  vertical-align: baseline;
 }
 
 .pp.ps {

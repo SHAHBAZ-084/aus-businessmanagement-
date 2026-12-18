@@ -449,7 +449,7 @@ function mapPayslipRow(r: Record<string, unknown>): Payslip {
 
 export function listPayslipsPage(
   businessId: number,
-  query: PageQuery = {},
+  query: PageQuery & { dateFrom?: string; dateTo?: string } = {},
   db: Database.Database = getDb()
 ): PageResult<Payslip> {
   const limit = clampLimit(query.limit);
@@ -462,6 +462,14 @@ export function listPayslipsPage(
              FROM payslips p
              JOIN contacts c ON c.id = p.employee_id
              WHERE p.business_id = ?`;
+  if (query.dateFrom) {
+    sql += ' AND p.date_paid >= ?';
+    params.push(String(query.dateFrom));
+  }
+  if (query.dateTo) {
+    sql += ' AND p.date_paid <= ?';
+    params.push(String(query.dateTo));
+  }
   if (cursor && cursor[0] != null && cursor[1] != null) {
     sql += ` AND (p.date_paid < ? OR (p.date_paid = ? AND p.id < ?))`;
     params.push(String(cursor[0]), String(cursor[0]), Number(cursor[1]));

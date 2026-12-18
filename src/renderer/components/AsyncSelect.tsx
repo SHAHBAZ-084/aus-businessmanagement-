@@ -78,7 +78,7 @@ export function AsyncSelect({
   };
 
   return (
-    <div ref={wrapRef} style={{ position: 'relative', width }}>
+    <div ref={wrapRef} className="async-select" style={{ position: 'relative', width }}>
       <input
         className="in"
         style={{ width: '100%' }}
@@ -103,32 +103,12 @@ export function AsyncSelect({
         </button>
       ) : null}
       {open ? (
-        <div
-          style={{
-            position: 'absolute',
-            zIndex: 40,
-            left: 0,
-            right: 0,
-            top: '100%',
-            maxHeight: 240,
-            overflow: 'auto',
-            background: 'var(--panel, #fff)',
-            border: '1px solid var(--line, #ccc)',
-            boxShadow: '0 4px 12px rgba(0,0,0,0.12)',
-          }}
-        >
+        <div className="async-select-menu">
           {rows.map((r) => (
             <button
               key={String(r.id)}
               type="button"
-              className="b"
-              style={{
-                display: 'block',
-                width: '100%',
-                textAlign: 'left',
-                borderRadius: 0,
-                background: value === r.id ? 'var(--tint, #eef5ff)' : 'transparent',
-              }}
+              className={`async-select-option${value === r.id ? ' on' : ''}`}
               onClick={() => {
                 onChange(r.id, r);
                 setDisplay(r.label);
@@ -147,8 +127,7 @@ export function AsyncSelect({
           {nextCursor ? (
             <button
               type="button"
-              className="b ol"
-              style={{ width: '100%', borderRadius: 0 }}
+              className="b ol async-select-more"
               disabled={loading}
               onClick={() => void fetchPage(q, nextCursor, true)}
             >

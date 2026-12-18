@@ -81,21 +81,34 @@ export function saveChartAccount(
 ): { ok: boolean; error?: string; account?: ChartAccount } {
   const name = (input.name || '').trim();
   if (!name) return { ok: false, error: 'Type an account name' };
+  const number = Number(input.number || 0);
+  const type = input.type || 'Expense';
+  const taxMode = input.tax_mode || 'Inclusive';
+  const category = input.category || '(none)';
+  const hidden = input.hidden ? 1 : 0;
+  const description = input.description || '';
+
+  if (input.id) {
+    const existing = db
+      .prepare('SELECT id, system FROM chart_accounts WHERE id = ? AND business_id = ?')
+      .get(input.id, input.business_id) as { id: number; system: number } | undefined;
+    if (!existing) return { ok: false, error: 'Account not found' };
+    db.prepare(
+      `UPDATE chart_accounts
+       SET number = ?, name = ?, type = ?, tax_mode = ?, category = ?, hidden = ?, description = ?
+       WHERE id = ? AND business_id = ?`
+    ).run(number, name, type, taxMode, category, hidden, description, input.id, input.business_id);
+    addAudit(`Admin updated account ${name}`, input.business_id, db);
+    const account = db.prepare('SELECT * FROM chart_accounts WHERE id = ?').get(input.id) as ChartAccount;
+    return { ok: true, account };
+  }
+
   const res = db
     .prepare(
       `INSERT INTO chart_accounts (business_id, number, name, type, tax_mode, category, hidden, system, description)
        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`
     )
-    .run(
-      input.business_id,
-      Number(input.number || 0),
-      name,
-      input.type || 'Expense',
-      input.tax_mode || 'Inclusive',
-      input.category || '(none)',
-      input.hidden ? 1 : 0,
-      input.description || ''
-    );
+    .run(input.business_id, number, name, type, taxMode, category, hidden, description);
   const newId = Number(res.lastInsertRowid);
   addAudit(`Admin added account ${name}`, input.business_id, db);
   const account = db.prepare('SELECT * FROM chart_accounts WHERE id = ?').get(newId) as ChartAccount;

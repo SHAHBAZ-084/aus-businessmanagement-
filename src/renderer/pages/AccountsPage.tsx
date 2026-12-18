@@ -13,10 +13,11 @@ import {
 } from '../../shared/types';
 import { AsyncSelect } from '../components/AsyncSelect';
 import { DataTable } from '../components/DataTable';
-import { FieldRow, Modal, Pill, StatBoxes, Tabs } from '../components/UI';
+import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
 import {
   contactPickerLabel,
+  makeChartAccountLoadPage,
   makeContactLoadPage,
   makeJobLoadPage,
 } from '../utils/asyncPickers';
@@ -37,6 +38,48 @@ function transactionTabQuery(tab: string): Record<string, unknown> {
     q.datePrefix = lm;
   }
   return q;
+}
+
+/** Exact-day filter (overrides month prefix when set). */
+function withExactDate(
+  q: Record<string, unknown>,
+  date: string
+): Record<string, unknown> {
+  if (!date) return q;
+  const next = { ...q };
+  delete next.datePrefix;
+  next.dateFrom = date;
+  next.dateTo = date;
+  return next;
+}
+
+function DateFilterBar({
+  value,
+  onChange,
+  hint,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  hint?: string;
+}) {
+  return (
+    <div className="row" style={{ gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+      <span className="mu">{hint || 'Date'}</span>
+      <input
+        className="in"
+        type="date"
+        aria-label={hint || 'Filter by date'}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        style={{ width: 160 }}
+      />
+      {value ? (
+        <button type="button" className="b ol" onClick={() => onChange('')}>
+          Clear
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 type BankImportRow = {
@@ -151,13 +194,14 @@ function TransactionsView() {
   const [txStats, setTxStats] = useState({ in_cents: 0, out_cents: 0 });
   const [selInv, setSelInv] = useState('');
   const [selBill, setSelBill] = useState(0);
+  const [dateFilter, setDateFilter] = useState('');
   const csvInputRef = useRef<HTMLInputElement>(null);
 
   const tab = tabs.tr || 'This Month';
 
   useEffect(() => {
     void (async () => {
-      const q = transactionTabQuery(tab);
+      const q = withExactDate(transactionTabQuery(tab), dateFilter);
       const [page, st, invPage, billPage] = await Promise.all([
         window.api.transactions.listPage(activeBusinessId, q),
         window.api.transactions.stats(activeBusinessId, q),
@@ -170,14 +214,14 @@ function TransactionsView() {
       setInvoices(invPage.rows);
       setBills(billPage.rows);
     })();
-  }, [activeBusinessId, refreshTick, tab]);
+  }, [activeBusinessId, refreshTick, tab, dateFilter]);
 
   const loadMore = async () => {
     if (!nextCursor || loadingMore) return;
     setLoadingMore(true);
     try {
       const page = await window.api.transactions.listPage(activeBusinessId, {
-        ...transactionTabQuery(tab),
+        ...withExactDate(transactionTabQuery(tab), dateFilter),
         cursor: nextCursor,
       });
       setRows((prev) => [...prev, ...page.rows]);
@@ -309,6 +353,7 @@ function TransactionsView() {
         active={tab}
         onChange={(v) => setTab('tr', v)}
       />
+      <DateFilterBar value={dateFilter} onChange={setDateFilter} hint="Date" />
       <DataTable
         headers={['Audit #', 'Date', 'Ref', 'Type', 'Property', 'Summary', '>Amount']}
         rows={rows.map((x) => ({
@@ -570,8 +615,15 @@ function InvoicesView() {
   });
   const [preview, setPreview] = useState<string | null>(null);
   const [previewNo, setPreviewNo] = useState<string | null>(null);
+  const [dateFilter, setDateFilter] = useState('');
 
   const tab = tabs.inv || 'Due';
+
+  const invoiceQuery = (cursor?: string | null) =>
+    withExactDate(
+      { limit: 50, status: tab, ...(cursor ? { cursor } : {}) },
+      dateFilter
+    );
 
   const exportInvCsv = () => {
     const header = ['Invoice #', 'Client', 'Property', 'Ref', 'Due', 'Status', 'Amount'];
@@ -595,24 +647,24 @@ function InvoicesView() {
   useEffect(() => {
     void (async () => {
       const [page, st] = await Promise.all([
-        window.api.invoices.listPage(activeBusinessId, { limit: 50, status: tab }),
+        window.api.invoices.listPage(activeBusinessId, invoiceQuery()),
         window.api.invoices.stats(activeBusinessId),
       ]);
       setRows(page.rows);
       setNextCursor(page.nextCursor);
       setStats(st);
     })();
-  }, [activeBusinessId, refreshTick, tab]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBusinessId, refreshTick, tab, dateFilter]);
 
   const loadMore = async () => {
     if (!nextCursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const page = await window.api.invoices.listPage(activeBusinessId, {
-        limit: 50,
-        status: tab,
-        cursor: nextCursor,
-      });
+      const page = await window.api.invoices.listPage(
+        activeBusinessId,
+        invoiceQuery(nextCursor)
+      );
       setRows((prev) => [...prev, ...page.rows]);
       setNextCursor(page.nextCursor);
     } finally {
@@ -620,15 +672,24 @@ function InvoicesView() {
     }
   };
 
-  if (accView.kind === 'addInvoice') {
-    return <AddInvoiceForm onBack={() => setAccView({ kind: 'list' })} />;
-  }
-
   const openInv = async (n: string) => {
     const html = await window.api.documents.render('invoice', n, activeBusinessId);
     setPreview(html);
     setPreviewNo(n);
   };
+
+  if (accView.kind === 'addInvoice') {
+    return (
+      <AddInvoiceForm
+        onBack={() => setAccView({ kind: 'list' })}
+        onOpenDraft={(invoiceNumber) => {
+          setAccView({ kind: 'list' });
+          setTab('inv', 'Draft');
+          void openInv(invoiceNumber);
+        }}
+      />
+    );
+  }
 
   return (
     <>
@@ -698,6 +759,7 @@ function InvoicesView() {
         active={tab}
         onChange={(v) => setTab('inv', v)}
       />
+      <DateFilterBar value={dateFilter} onChange={setDateFilter} hint="Issue date" />
       <DataTable
         headers={['Invoice #', 'Client', 'Property', 'Ref', 'Due', 'Status', '>Amount']}
         rows={rows.map((i) => {
@@ -793,15 +855,28 @@ function InvoicesView() {
   );
 }
 
-function AddInvoiceForm({ onBack }: { onBack: () => void }) {
+function AddInvoiceForm({
+  onBack,
+  onOpenDraft,
+}: {
+  onBack: () => void;
+  onOpenDraft?: (invoiceNumber: string) => void;
+}) {
   const activeBusinessId = useAppStore((s) => s.activeBusinessId);
   const settings = useAppStore((s) => s.settings);
   const showToast = useAppStore((s) => s.showToast);
   const bumpRefresh = useAppStore((s) => s.bumpRefresh);
   const [properties, setProperties] = useState<Property[]>([]);
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
+  const [chartAccounts, setChartAccounts] = useState<
+    Array<{ id: number; number: number; name: string; type: string }>
+  >([]);
+  const [contactMode, setContactMode] = useState<'Owner' | 'Company'>('Owner');
   const [clientId, setClientId] = useState(0);
   const [clientLabel, setClientLabel] = useState('');
+  const [chartAccountId, setChartAccountId] = useState(0);
+  const [chartAccountLabel, setChartAccountLabel] = useState('');
+  const [nextInvoiceNo, setNextInvoiceNo] = useState('');
   const [propertyId, setPropertyId] = useState<number | null>(null);
   const [date, setDate] = useState(getTodayISO());
   const [details, setDetails] = useState('');
@@ -811,22 +886,54 @@ function AddInvoiceForm({ onBack }: { onBack: () => void }) {
   ]);
 
   const loadClients = useMemo(
-    () => makeContactLoadPage(activeBusinessId, { type: 'Client' }),
+    () =>
+      makeContactLoadPage(activeBusinessId, {
+        type: 'Client',
+        pickerMode: contactMode === 'Company' ? 'company' : 'owner',
+      }),
+    [activeBusinessId, contactMode]
+  );
+
+  const loadChartAccounts = useMemo(
+    () => makeChartAccountLoadPage(activeBusinessId, { type: 'Income' }),
     [activeBusinessId]
   );
 
+  const clientProperties = useMemo(() => {
+    if (!clientId) return properties;
+    return properties.filter((p) => p.owner_contact_id === clientId);
+  }, [properties, clientId]);
+
   useEffect(() => {
     void (async () => {
-      const [p, t] = await Promise.all([
+      const [p, t, accounts] = await Promise.all([
         window.api.properties.list(activeBusinessId),
         window.api.tax.listCodes(),
+        window.api.portfolio.listAccounts(activeBusinessId),
       ]);
       setProperties(p);
       setTaxCodes(t.filter((x) => x.active));
+      const income = accounts.filter((a: { type: string }) => a.type === 'Income');
+      setChartAccounts(income);
+      if (income[0] && !chartAccountId) {
+        setChartAccountId(income[0].id);
+        setChartAccountLabel(`${income[0].number} — ${income[0].name}`);
+      }
       const gst = t.find((x) => x.name === 'GST') || t[0];
       if (gst) setLines((ls) => ls.map((l) => ({ ...l, tax_code_id: gst.id })));
     })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeBusinessId]);
+
+  useEffect(() => {
+    if (!chartAccountId) {
+      setNextInvoiceNo('');
+      return;
+    }
+    void window.api.invoices
+      .previewCategoryNumber(activeBusinessId, chartAccountId)
+      .then((res) => setNextInvoiceNo(res.ok && res.number ? res.number : ''));
+  }, [activeBusinessId, chartAccountId]);
 
   const priceMode: PriceMode = taxInc ? 'inclusive' : 'exclusive';
   const computed = lines.map((l) => {
@@ -853,7 +960,16 @@ function AddInvoiceForm({ onBack }: { onBack: () => void }) {
     }))
   );
 
-  const save = async () => {
+  const save = async (mode: 'next' | 'openDraft' = 'next') => {
+    if (!clientId) {
+      showToast('Choose a client');
+      return;
+    }
+    if (!chartAccountId) {
+      showToast('Choose a chart of accounts category');
+      return;
+    }
+    const category = chartAccounts.find((a) => a.id === chartAccountId);
     const res = await window.api.invoices.create({
       business_id: activeBusinessId,
       client_id: clientId,
@@ -861,10 +977,12 @@ function AddInvoiceForm({ onBack }: { onBack: () => void }) {
       issue_date: date,
       price_mode: priceMode,
       is_draft: true,
+      chart_account_id: chartAccountId,
+      reference: category?.name,
       lines: computed
         .filter((l) => l.description.trim())
         .map((l) => ({
-          description: l.description || details,
+          description: l.description || details || category?.name || '',
           quantity: Number(l.quantity) || 1,
           unit_price_cents: l.unit_price_cents,
           tax_code_id: l.tax_code_id || null,
@@ -875,7 +993,17 @@ function AddInvoiceForm({ onBack }: { onBack: () => void }) {
       return;
     }
     bumpRefresh();
-    showToast('Invoice saved as Draft. Ready for the next one.');
+    const savedNo = res.invoice?.number || '';
+    if (mode === 'openDraft' && savedNo && onOpenDraft) {
+      showToast(`Invoice ${savedNo} saved as Draft`);
+      onOpenDraft(savedNo);
+      return;
+    }
+    showToast(
+      savedNo
+        ? `Invoice ${savedNo} saved as Draft. Ready for the next one.`
+        : 'Invoice saved as Draft. Ready for the next one.'
+    );
     setDetails('');
     setLines([
       {
@@ -885,6 +1013,13 @@ function AddInvoiceForm({ onBack }: { onBack: () => void }) {
         tax_code_id: taxCodes.find((t) => t.name === 'GST')?.id || taxCodes[0]?.id || 0,
       },
     ]);
+    if (chartAccountId) {
+      const preview = await window.api.invoices.previewCategoryNumber(
+        activeBusinessId,
+        chartAccountId
+      );
+      setNextInvoiceNo(preview.ok && preview.number ? preview.number : '');
+    }
   };
 
   // Single-line shortcut: details + amount fills first line
@@ -904,17 +1039,51 @@ function AddInvoiceForm({ onBack }: { onBack: () => void }) {
           <input className="in" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </FieldRow>
         <FieldRow label="Contact">
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', width: '100%' }}>
+            <Segmented
+              options={['Owner', 'Company']}
+              value={contactMode}
+              onChange={(v) => {
+                setContactMode(v as 'Owner' | 'Company');
+                setClientId(0);
+                setClientLabel('');
+                setPropertyId(null);
+              }}
+            />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <AsyncSelect
+                value={clientId || null}
+                selectedLabel={clientLabel}
+                placeholder={
+                  contactMode === 'Company' ? 'Search companies…' : 'Search owners…'
+                }
+                loadPage={loadClients}
+                onChange={(id, item) => {
+                  setClientId(id ? Number(id) : 0);
+                  setClientLabel(item?.label || '');
+                  setPropertyId(null);
+                }}
+              />
+            </div>
+          </div>
+        </FieldRow>
+        <FieldRow label="Category">
           <AsyncSelect
-            value={clientId || null}
-            selectedLabel={clientLabel}
-            placeholder="Search clients…"
-            loadPage={loadClients}
+            value={chartAccountId || null}
+            selectedLabel={chartAccountLabel}
+            placeholder="Search chart of accounts by code or name…"
+            loadPage={loadChartAccounts}
             onChange={(id, item) => {
-              setClientId(id ? Number(id) : 0);
-              setClientLabel(item?.label || '');
+              setChartAccountId(id ? Number(id) : 0);
+              setChartAccountLabel(item?.label || '');
             }}
           />
         </FieldRow>
+        {nextInvoiceNo ? (
+          <p className="mu" style={{ marginTop: -4 }}>
+            Next invoice number: <b>{nextInvoiceNo}</b>
+          </p>
+        ) : null}
         <FieldRow label="Property">
           <select
             className="in"
@@ -922,7 +1091,7 @@ function AddInvoiceForm({ onBack }: { onBack: () => void }) {
             onChange={(e) => setPropertyId(e.target.value ? Number(e.target.value) : null)}
           >
             <option value="">None</option>
-            {properties.map((p) => (
+            {clientProperties.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.address}
               </option>
@@ -1033,8 +1202,11 @@ function AddInvoiceForm({ onBack }: { onBack: () => void }) {
           </div>
         </div>
         <div className="row" style={{ marginTop: 14 }}>
-          <button type="button" className="b bl" onClick={() => void save()}>
+          <button type="button" className="b bl" onClick={() => void save('next')}>
             Save and Next
+          </button>
+          <button type="button" className="b pl" onClick={() => void save('openDraft')}>
+            Save & Open Draft
           </button>
           <button type="button" className="b ol" onClick={onBack}>
             Back
@@ -1069,20 +1241,23 @@ function BillsView() {
   const [billUploadQueue, setBillUploadQueue] = useState<
     Array<{ fileName: string; fileBytes: Uint8Array }>
   >([]);
+  const [dateFilter, setDateFilter] = useState('');
   const billsFileRef = useRef<HTMLInputElement>(null);
 
   const tab = tabs.bl || 'Due';
   const windowDays = Number(settings?.bill_due_window_days || 14);
   const today = getTodayISO();
 
+  const billQuery = (cursor?: string | null) =>
+    withExactDate(
+      { limit: 50, status: tab, windowDays, ...(cursor ? { cursor } : {}) },
+      dateFilter
+    );
+
   useEffect(() => {
     void (async () => {
       const [page, st] = await Promise.all([
-        window.api.bills.listPage(activeBusinessId, {
-          limit: 50,
-          status: tab,
-          windowDays,
-        }),
+        window.api.bills.listPage(activeBusinessId, billQuery()),
         window.api.bills.stats(activeBusinessId),
       ]);
       setRows(page.rows);
@@ -1090,18 +1265,14 @@ function BillsView() {
       setStats(st);
       setChecked([]);
     })();
-  }, [activeBusinessId, refreshTick, tab, windowDays]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBusinessId, refreshTick, tab, windowDays, dateFilter]);
 
   const loadMore = async () => {
     if (!nextCursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const page = await window.api.bills.listPage(activeBusinessId, {
-        limit: 50,
-        status: tab,
-        windowDays,
-        cursor: nextCursor,
-      });
+      const page = await window.api.bills.listPage(activeBusinessId, billQuery(nextCursor));
       setRows((prev) => [...prev, ...page.rows]);
       setNextCursor(page.nextCursor);
     } finally {
@@ -1201,6 +1372,7 @@ function BillsView() {
         </button>
       </div>
       <Tabs items={['Due', 'Future', 'Paid']} active={tab} onChange={(v) => setTab('bl', v)} />
+      <DateFilterBar value={dateFilter} onChange={setDateFilter} hint="Created date" />
       <DataTable
         headers={[
           '',
@@ -1817,6 +1989,7 @@ function PayrollView() {
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [previewSlip, setPreviewSlip] = useState<Payslip | null>(null);
   const [savedNote, setSavedNote] = useState(false);
+  const [dateFilter, setDateFilter] = useState('');
 
   const tab = tabs.pr || 'Pay run';
   const biz = businesses.find((b) => b.id === activeBusinessId);
@@ -1873,7 +2046,10 @@ function PayrollView() {
     void (async () => {
       const [p, slipPage, stats, tpls, items] = await Promise.all([
         window.api.payroll.defaultPeriod(activeBusinessId),
-        window.api.payroll.listPayslipsPage(activeBusinessId, { limit: 50 }),
+        window.api.payroll.listPayslipsPage(
+          activeBusinessId,
+          withExactDate({ limit: 50 }, dateFilter)
+        ),
         window.api.contacts.stats(activeBusinessId),
         window.api.templates.list(activeBusinessId),
         window.api.lists.list('pay_items', false),
@@ -1890,7 +2066,7 @@ function PayrollView() {
       setGenPaid(p.date_paid);
       if (payslipTpls[0]) setGenTemplate(payslipTpls[0].name);
     })();
-  }, [activeBusinessId, refreshTick]);
+  }, [activeBusinessId, refreshTick, dateFilter]);
 
   useEffect(() => {
     if (!genOpen || !genEmp) return;
@@ -1904,10 +2080,10 @@ function PayrollView() {
     if (!payslipsCursor || payslipsLoadingMore) return;
     setPayslipsLoadingMore(true);
     try {
-      const page = await window.api.payroll.listPayslipsPage(activeBusinessId, {
-        limit: 50,
-        cursor: payslipsCursor,
-      });
+      const page = await window.api.payroll.listPayslipsPage(
+        activeBusinessId,
+        withExactDate({ limit: 50, cursor: payslipsCursor }, dateFilter)
+      );
       setPayslips((prev) => [...prev, ...page.rows]);
       setPayslipsCursor(page.nextCursor);
     } finally {
@@ -2006,6 +2182,9 @@ function PayrollView() {
         {period?.closed ? <Pill label="Closed" /> : null}
       </div>
       <Tabs items={['Pay run', 'Payslips']} active={tab} onChange={(v) => setTab('pr', v)} />
+      {tab === 'Payslips' ? (
+        <DateFilterBar value={dateFilter} onChange={setDateFilter} hint="Date paid" />
+      ) : null}
 
       {tab === 'Payslips' ? (
         <>

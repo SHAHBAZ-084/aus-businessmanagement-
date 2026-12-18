@@ -75,6 +75,8 @@ const api = {
   properties: {
     list: (businessId: number) => ipcRenderer.invoke('properties:list', businessId),
     save: (prop: Record<string, unknown>) => ipcRenderer.invoke('properties:save', prop),
+    delete: (id: number, businessId: number) =>
+      ipcRenderer.invoke('properties:delete', id, businessId),
   },
   leave: {
     list: (businessId: number) => ipcRenderer.invoke('leave:list', businessId),
@@ -120,6 +122,7 @@ const api = {
       price_mode?: PriceMode;
       is_draft?: boolean;
       job_no?: number | null;
+      chart_account_id?: number | null;
       lines: Array<{
         description: string;
         quantity: number;
@@ -127,6 +130,8 @@ const api = {
         tax_code_id?: number | null;
       }>;
     }) => ipcRenderer.invoke('invoices:create', draft),
+    previewCategoryNumber: (businessId: number, chartAccountId: number) =>
+      ipcRenderer.invoke('invoices:previewCategoryNumber', businessId, chartAccountId),
     markIssued: (number: string, businessId: number) =>
       ipcRenderer.invoke('invoices:markIssued', number, businessId),
     receivePayment: (number: string, businessId: number, paidDate?: string) =>

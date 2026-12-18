@@ -203,48 +203,157 @@ function ChartView() {
       type: string;
       tax_mode: string;
       category: string;
+      hidden: number;
       system: number;
+      description: string;
     }>
   >([]);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [editId, setEditId] = useState<number | null>(null);
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({
+  const emptyForm = {
     number: 0,
     name: '',
     type: 'Expense',
     tax_mode: 'Inclusive',
     category: 'Services',
-  });
+    hidden: 'No',
+    description: '',
+  };
+  const [form, setForm] = useState(emptyForm);
+
+  const reload = async () => {
+    setRows(await window.api.portfolio.listAccounts(activeBusinessId));
+    setSelected([]);
+  };
 
   useEffect(() => {
-    void window.api.portfolio.listAccounts(activeBusinessId).then(setRows);
+    void reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeBusinessId, refreshTick]);
+
+  const openAdd = () => {
+    setEditId(null);
+    setForm(emptyForm);
+    setOpen(true);
+  };
+
+  const openEdit = (a: (typeof rows)[number]) => {
+    setEditId(a.id);
+    setForm({
+      number: a.number,
+      name: a.name,
+      type: a.type || 'Expense',
+      tax_mode: a.tax_mode || 'Inclusive',
+      category: a.category || '(none)',
+      hidden: a.hidden ? 'Yes' : 'No',
+      description: a.description || '',
+    });
+    setOpen(true);
+  };
+
+  const saveAccount = async () => {
+    const res = await window.api.portfolio.saveAccount({
+      id: editId || undefined,
+      business_id: activeBusinessId,
+      number: form.number,
+      name: form.name,
+      type: form.type,
+      tax_mode: form.tax_mode,
+      category: form.category,
+      hidden: form.hidden === 'Yes' ? 1 : 0,
+      description: form.description,
+      system: 0,
+    });
+    if (!res?.ok) {
+      showToast(res?.error || 'Could not save account');
+      return;
+    }
+    setOpen(false);
+    bumpRefresh();
+    showToast(editId ? 'Account updated' : 'Account added');
+  };
+
+  const deleteOne = async (a: (typeof rows)[number]) => {
+    if (a.system) {
+      showToast('System accounts cannot be removed');
+      return;
+    }
+    if (!window.confirm(`Delete “${a.name}”?`)) return;
+    const res = await window.api.portfolio.removeAccounts([a.id], activeBusinessId);
+    if (!res.ok) showToast(res.error || 'Could not delete');
+    else {
+      showToast('Deleted');
+      bumpRefresh();
+    }
+  };
+
+  const removeSelected = async () => {
+    if (!selected.length) {
+      showToast('Tick accounts to remove');
+      return;
+    }
+    const res = await window.api.portfolio.removeAccounts(selected, activeBusinessId);
+    if (!res.ok) showToast(res.error || 'System accounts cannot be removed');
+    else {
+      showToast('Removed');
+      bumpRefresh();
+    }
+  };
+
+  const toggleSelect = (id: number, system: number) => {
+    if (system) {
+      showToast('System accounts cannot be removed');
+      return;
+    }
+    setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
 
   return (
     <>
       <h1 className="ti">Chart of Accounts</h1>
       <div className="row">
-        <button type="button" className="b st" onClick={() => setOpen(true)}>
+        <button type="button" className="b st" onClick={openAdd}>
           🏷 Add Account
         </button>
-        <button
-          type="button"
-          className="b ol"
-          onClick={() => showToast('System accounts cannot be removed')}
-        >
+        <button type="button" className="b ol" onClick={() => void removeSelected()}>
           Remove
         </button>
       </div>
       <DataTable
-        headers={['No.', 'Name', 'Type', 'Tax', 'Category', 'System Account']}
+        headers={['', 'No.', 'Name', 'Type', 'Tax', 'Category', 'System Account', '']}
         rows={rows.map((a) => ({
           key: a.id,
-          cells: [a.number, a.name, a.type, a.tax_mode, a.category, a.system ? '✔' : ''],
+          cells: [
+            <input
+              key="c"
+              type="checkbox"
+              checked={selected.includes(a.id)}
+              disabled={!!a.system}
+              onChange={() => toggleSelect(a.id, a.system)}
+              aria-label={`Select ${a.name}`}
+            />,
+            a.number,
+            a.name,
+            <Pill key="t" label={a.type} colour={a.type === 'Income' ? 'g' : 'r'} />,
+            a.tax_mode,
+            a.category,
+            a.system ? '✔' : '',
+            <span key="a">
+              <button type="button" className="b ol" onClick={() => openEdit(a)}>
+                Edit
+              </button>{' '}
+              <button type="button" className="b ol" onClick={() => void deleteOne(a)}>
+                Delete
+              </button>
+            </span>,
+          ],
         }))}
       />
 
       {open ? (
         <Modal
-          title="Add Account"
+          title={editId ? 'Edit Account' : 'Add Account'}
           onClose={() => setOpen(false)}
           width={520}
           footer={
@@ -252,23 +361,7 @@ function ChartView() {
               <button type="button" className="b" onClick={() => setOpen(false)}>
                 ✖ Cancel
               </button>
-              <button
-                type="button"
-                className="b bl"
-                onClick={async () => {
-                  await window.api.portfolio.saveAccount({
-                    business_id: activeBusinessId,
-                    number: form.number,
-                    name: form.name,
-                    type: form.type,
-                    tax_mode: form.tax_mode,
-                    category: form.category,
-                    system: 0,
-                  });
-                  setOpen(false);
-                  bumpRefresh();
-                }}
-              >
+              <button type="button" className="b bl" onClick={() => void saveAccount()}>
                 Save
               </button>
             </>
@@ -315,6 +408,20 @@ function ChartView() {
               <option>Vehicles</option>
               <option>Payroll</option>
             </select>
+          </FieldRow>
+          <b>Hidden</b>
+          <Segmented
+            options={['Yes', 'No']}
+            value={form.hidden}
+            onChange={(v) => setForm({ ...form, hidden: v })}
+          />
+          <FieldRow label="Description">
+            <input
+              className="in"
+              placeholder="Bill details (optional)"
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+            />
           </FieldRow>
         </Modal>
       ) : null}

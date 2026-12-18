@@ -4,6 +4,7 @@ import Database from 'better-sqlite3';
 import { getDb, getSubFilesDir } from '../db';
 import { Bill, DocumentLineInput, Invoice, PriceMode, Transaction } from '../../shared/types';
 import { addDaysISO, calcDocumentLine, getTodayISO, sumDocumentLines } from '../../shared/calc';
+import { formatCategoryInvoiceNumber } from '../../shared/invoiceNumber';
 import {
   clampLimit,
   decodeCursor,
@@ -14,6 +15,73 @@ import {
 import { addAudit } from './audit';
 import { getAllSettings, nextCounter } from './settings';
 import { getEffectiveTaxRate } from './tax';
+
+/** Peek next category invoice number without consuming the sequence. */
+export function previewCategoryInvoiceNumber(
+  businessId: number,
+  chartAccountId: number,
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string; number?: string; account_number?: number; account_name?: string } {
+  const acc = db
+    .prepare(
+      `SELECT id, number, name FROM chart_accounts WHERE id = ? AND business_id = ?`
+    )
+    .get(chartAccountId, businessId) as
+    | { id: number; number: number; name: string }
+    | undefined;
+  if (!acc) return { ok: false, error: 'Choose a chart of accounts category' };
+  const row = db
+    .prepare(
+      `SELECT next_seq FROM invoice_category_counters
+       WHERE business_id = ? AND account_number = ?`
+    )
+    .get(businessId, acc.number) as { next_seq: number } | undefined;
+  const seq = row?.next_seq ?? 1;
+  return {
+    ok: true,
+    number: formatCategoryInvoiceNumber(acc.number, seq),
+    account_number: acc.number,
+    account_name: acc.name,
+  };
+}
+
+function allocateCategoryInvoiceNumber(
+  businessId: number,
+  chartAccountId: number,
+  db: Database.Database
+): { ok: true; number: string; account: { id: number; number: number; name: string } } | { ok: false; error: string } {
+  const acc = db
+    .prepare(
+      `SELECT id, number, name FROM chart_accounts WHERE id = ? AND business_id = ?`
+    )
+    .get(chartAccountId, businessId) as
+    | { id: number; number: number; name: string }
+    | undefined;
+  if (!acc) return { ok: false, error: 'Choose a chart of accounts category' };
+
+  db.prepare(
+    `INSERT INTO invoice_category_counters (business_id, account_number, next_seq)
+     VALUES (?, ?, 1)
+     ON CONFLICT(business_id, account_number) DO NOTHING`
+  ).run(businessId, acc.number);
+
+  const row = db
+    .prepare(
+      `SELECT next_seq FROM invoice_category_counters
+       WHERE business_id = ? AND account_number = ?`
+    )
+    .get(businessId, acc.number) as { next_seq: number };
+  const seq = Number(row.next_seq) || 1;
+  db.prepare(
+    `UPDATE invoice_category_counters SET next_seq = ? WHERE business_id = ? AND account_number = ?`
+  ).run(seq + 1, businessId, acc.number);
+
+  return {
+    ok: true,
+    number: formatCategoryInvoiceNumber(acc.number, seq),
+    account: acc,
+  };
+}
 
 export type InvoiceListStatus = 'Due' | 'Overdue' | 'Paid' | 'Draft' | 'All';
 
@@ -81,7 +149,12 @@ export function getBillStats(businessId: number, db: Database.Database = getDb()
 
 export function listInvoicesPage(
   businessId: number,
-  query: PageQuery & { status?: InvoiceListStatus; includeLines?: boolean } = {},
+  query: PageQuery & {
+    status?: InvoiceListStatus;
+    includeLines?: boolean;
+    dateFrom?: string;
+    dateTo?: string;
+  } = {},
   db: Database.Database = getDb()
 ): PageResult<Invoice> {
   const limit = clampLimit(query.limit);
@@ -109,6 +182,14 @@ export function listInvoicesPage(
   } else if (status === 'Due') {
     // Due tab shows Due + Overdue unpaid issued invoices (matches prior UI)
     sql += ' AND i.paid_date IS NULL AND i.is_draft = 0';
+  }
+  if (query.dateFrom) {
+    sql += ' AND i.issue_date >= ?';
+    params.push(String(query.dateFrom));
+  }
+  if (query.dateTo) {
+    sql += ' AND i.issue_date <= ?';
+    params.push(String(query.dateTo));
   }
   if (cursor && cursor[0] != null && cursor[1] != null) {
     sql += ` AND (i.issue_date < ? OR (i.issue_date = ? AND i.id < ?))`;
@@ -201,6 +282,8 @@ export function createInvoice(
     price_mode?: PriceMode;
     is_draft?: boolean;
     job_no?: number | null;
+    /** Chart of accounts category — drives category invoice numbers (e.g. 00001001). */
+    chart_account_id?: number | null;
     lines: Array<{
       description: string;
       quantity: number;
@@ -233,7 +316,7 @@ export function createInvoice(
 
   const computedLines: DocumentLineInput[] = validLines.map((l) => {
     const tcId = l.tax_code_id ?? defaultGst?.id ?? null;
-    const rate = priceMode === 'exclusive' ? 0 : getEffectiveTaxRate(tcId, db);
+    const rate = getEffectiveTaxRate(tcId, db);
     const calc = calcDocumentLine(Number(l.quantity), Math.round(l.unit_price_cents), rate, priceMode);
     return {
       description: l.description.trim(),
@@ -250,26 +333,42 @@ export function createInvoice(
   const totals = sumDocumentLines(computedLines);
 
   const tx = db.transaction(() => {
-    const biz = db
-      .prepare('SELECT next_invoice_no FROM businesses WHERE id = ?')
-      .get(input.business_id) as { next_invoice_no: number };
-    const invNum = String(biz.next_invoice_no).padStart(7, '0');
-    db.prepare('UPDATE businesses SET next_invoice_no = next_invoice_no + 1 WHERE id = ?').run(
-      input.business_id
-    );
+    let invNum: string;
+    let chartAccountId: number | null = null;
+    let reference = input.reference?.trim() || 'General';
+
+    if (input.chart_account_id) {
+      const allocated = allocateCategoryInvoiceNumber(
+        input.business_id,
+        Number(input.chart_account_id),
+        db
+      );
+      if (!allocated.ok) throw new Error(allocated.error);
+      invNum = allocated.number;
+      chartAccountId = allocated.account.id;
+      if (!input.reference?.trim()) reference = allocated.account.name;
+    } else {
+      const biz = db
+        .prepare('SELECT next_invoice_no FROM businesses WHERE id = ?')
+        .get(input.business_id) as { next_invoice_no: number };
+      invNum = String(biz.next_invoice_no).padStart(7, '0');
+      db.prepare('UPDATE businesses SET next_invoice_no = next_invoice_no + 1 WHERE id = ?').run(
+        input.business_id
+      );
+    }
 
     const res = db
       .prepare(
         `INSERT INTO invoices
-         (business_id, number, client_id, property_id, reference, issue_date, due_date, is_draft, paid_date, job_no, price_mode, net_cents, gst_cents, total_cents)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`
+         (business_id, number, client_id, property_id, reference, issue_date, due_date, is_draft, paid_date, job_no, price_mode, net_cents, gst_cents, total_cents, chart_account_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         input.business_id,
         invNum,
         input.client_id,
         input.property_id || null,
-        input.reference || 'General',
+        reference,
         issueDate,
         dueDate,
         input.is_draft === false ? 0 : 1,
@@ -277,7 +376,8 @@ export function createInvoice(
         priceMode,
         totals.net_cents,
         totals.gst_cents,
-        totals.total_cents
+        totals.total_cents,
+        chartAccountId
       );
     const invId = Number(res.lastInsertRowid);
     const insLine = db.prepare(
@@ -303,8 +403,15 @@ export function createInvoice(
     return invNum;
   });
 
-  const invNum = tx();
-  return { ok: true, invoice: getInvoiceByNumber(invNum, input.business_id, db)! };
+  try {
+    const invNum = tx();
+    return { ok: true, invoice: getInvoiceByNumber(invNum, input.business_id, db)! };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Could not save invoice',
+    };
+  }
 }
 
 export function markInvoiceIssued(
@@ -363,6 +470,8 @@ export function listBillsPage(
     status?: 'Due' | 'Overdue' | 'Future' | 'Paid' | 'All';
     includeLines?: boolean;
     windowDays?: number;
+    dateFrom?: string;
+    dateTo?: string;
   } = {},
   db: Database.Database = getDb()
 ): PageResult<Bill> {
@@ -397,6 +506,14 @@ export function listBillsPage(
     // Unpaid and due within window (includes overdue)
     sql += ' AND b.paid_date IS NULL AND b.due_date <= ?';
     params.push(windowEnd);
+  }
+  if (query.dateFrom) {
+    sql += ' AND b.created_date >= ?';
+    params.push(String(query.dateFrom));
+  }
+  if (query.dateTo) {
+    sql += ' AND b.created_date <= ?';
+    params.push(String(query.dateTo));
   }
   if (cursor && cursor[0] != null && cursor[1] != null) {
     sql += ` AND (b.due_date < ? OR (b.due_date = ? AND b.bill_no < ?))`;
@@ -509,7 +626,7 @@ export function saveBill(
 
   const computedLines: DocumentLineInput[] = validLines.map((l) => {
     const tcId = l.tax_code_id ?? defaultGst?.id ?? null;
-    const rate = priceMode === 'exclusive' ? 0 : getEffectiveTaxRate(tcId, db);
+    const rate = getEffectiveTaxRate(tcId, db);
     const calc = calcDocumentLine(Number(l.quantity), Math.round(l.unit_price_cents), rate, priceMode);
     return {
       description: (l.description || '').trim() || '–',

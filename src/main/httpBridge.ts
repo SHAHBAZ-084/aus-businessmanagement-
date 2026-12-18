@@ -64,6 +64,7 @@ const handlers: Record<string, Handler> = {
   'contacts:nextEmployeeNo': () => contactSvc.getNextEmployeeNo(),
   'properties:list': (businessId) => contactSvc.listProperties(businessId),
   'properties:save': (prop) => contactSvc.saveProperty(prop),
+  'properties:delete': (id, businessId) => contactSvc.deleteProperty(id, businessId),
   'leave:list': (businessId) => leaveSvc.listLeaveEntries(businessId),
   'leave:preview': (firstDay, lastDay) => leaveSvc.previewLeaveWorkingDays(firstDay, lastDay),
   'leave:record': (entry) => leaveSvc.recordLeave(entry),
@@ -87,6 +88,8 @@ const handlers: Record<string, Handler> = {
   'invoices:stats': (businessId) => accSvc.getInvoiceStats(businessId),
   'invoices:get': (number, businessId) => accSvc.getInvoiceByNumber(number, businessId),
   'invoices:create': (draft) => accSvc.createInvoice(draft),
+  'invoices:previewCategoryNumber': (businessId, chartAccountId) =>
+    accSvc.previewCategoryInvoiceNumber(businessId, chartAccountId),
   'invoices:markIssued': (number, businessId) => accSvc.markInvoiceIssued(number, businessId),
   'invoices:receivePayment': (number, businessId, paidDate) =>
     accSvc.receiveInvoicePayment(number, businessId, paidDate),

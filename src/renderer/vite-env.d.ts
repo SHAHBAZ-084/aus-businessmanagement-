@@ -120,7 +120,8 @@ interface WindowApi {
   };
   properties: {
     list: (businessId: number) => Promise<Property[]>;
-    save: (prop: Record<string, unknown>) => Promise<OkResult>;
+    save: (prop: Record<string, unknown>) => Promise<OkResult<{ property?: Property }>>;
+    delete: (id: number, businessId: number) => Promise<OkResult>;
   };
   leave: {
     list: (businessId: number) => Promise<LeaveEntry[]>;
@@ -184,6 +185,7 @@ interface WindowApi {
       price_mode?: PriceMode;
       is_draft?: boolean;
       job_no?: number | null;
+      chart_account_id?: number | null;
       lines: Array<{
         description: string;
         quantity: number;
@@ -191,6 +193,16 @@ interface WindowApi {
         tax_code_id?: number | null;
       }>;
     }) => Promise<OkResult<{ invoice?: Invoice }>>;
+    previewCategoryNumber: (
+      businessId: number,
+      chartAccountId: number
+    ) => Promise<{
+      ok: boolean;
+      error?: string;
+      number?: string;
+      account_number?: number;
+      account_name?: string;
+    }>;
     markIssued: (number: string, businessId: number) => Promise<OkResult>;
     receivePayment: (
       number: string,

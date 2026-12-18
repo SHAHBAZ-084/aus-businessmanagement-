@@ -165,6 +165,8 @@ export function listContactsPage(
     includeArchived?: boolean;
     q?: string;
     withSummary?: boolean;
+    /** Invoice picker: Owner = person name; Company = contacts with a company name. */
+    pickerMode?: 'owner' | 'company';
   } = {},
   db: Database.Database = getDb()
 ): PageResult<Contact> & {
@@ -178,6 +180,7 @@ export function listContactsPage(
   const type = query.type;
   const types = query.types?.length ? query.types : type ? [type] : undefined;
   const includeArchived = Boolean(query.includeArchived);
+  const pickerMode = query.pickerMode;
   let sql = `SELECT c.id, c.folio_code, c.business_id, c.type, c.name, c.first_name, c.last_name,
                     c.salutation, c.company, c.mobile, c.work_phone, c.home_phone, c.email,
                     c.additional_email, c.abn, c.billing_address, c.payment_terms_days,
@@ -193,13 +196,36 @@ export function listContactsPage(
     sql += ` AND c.type IN (${types.map(() => '?').join(',')})`;
     params.push(...types);
   }
+  if (pickerMode === 'company') {
+    // Company picker: only clients that have a company name filled in.
+    sql += ` AND trim(IFNULL(c.company, '')) != ''`;
+  } else if (pickerMode === 'owner') {
+    // Owner picker: only contacts with a person name (first and/or last).
+    sql += ` AND (trim(IFNULL(c.first_name, '')) != '' OR trim(IFNULL(c.last_name, '')) != '')`;
+  }
   if (query.q && String(query.q).trim()) {
     const q = `%${String(query.q).trim().toLowerCase()}%`;
-    sql += ` AND (
-      lower(c.name) LIKE ? OR lower(c.folio_code) LIKE ? OR lower(IFNULL(c.company,'')) LIKE ?
-      OR lower(IFNULL(c.email,'')) LIKE ? OR lower(IFNULL(c.mobile,'')) LIKE ?
-    )`;
-    params.push(q, q, q, q, q);
+    if (pickerMode === 'company') {
+      sql += ` AND (
+        lower(IFNULL(c.company,'')) LIKE ? OR lower(c.folio_code) LIKE ?
+      )`;
+      params.push(q, q);
+    } else if (pickerMode === 'owner') {
+      const personExpr = `trim(IFNULL(c.first_name,'') || ' ' || IFNULL(c.last_name,''))`;
+      sql += ` AND (
+        lower(${personExpr}) LIKE ?
+        OR lower(IFNULL(c.first_name,'')) LIKE ?
+        OR lower(IFNULL(c.last_name,'')) LIKE ?
+        OR lower(c.folio_code) LIKE ?
+      )`;
+      params.push(q, q, q, q);
+    } else {
+      sql += ` AND (
+        lower(c.name) LIKE ? OR lower(c.folio_code) LIKE ? OR lower(IFNULL(c.company,'')) LIKE ?
+        OR lower(IFNULL(c.email,'')) LIKE ? OR lower(IFNULL(c.mobile,'')) LIKE ?
+      )`;
+      params.push(q, q, q, q, q);
+    }
   }
   if (cursor && cursor[0] != null) {
     sql += ' AND c.id > ?';
@@ -1047,18 +1073,34 @@ export function listProperties(businessId: number, db: Database.Database = getDb
 export function saveProperty(
   input: Partial<Property> & { business_id: number; owner_contact_id: number; address: string },
   db: Database.Database = getDb()
-): Property {
+): { ok: boolean; error?: string; property?: Property } {
+  const address = (input.address || '').trim();
+  if (!address) return { ok: false, error: 'Type the property address' };
+  if (!input.owner_contact_id) return { ok: false, error: 'Choose an owner (client)' };
+  const owner = db
+    .prepare(
+      `SELECT id FROM contacts WHERE id = ? AND business_id = ? AND type = 'Client' AND archived = 0`
+    )
+    .get(input.owner_contact_id, input.business_id) as { id: number } | undefined;
+  if (!owner) return { ok: false, error: 'Owner must be a client of this business' };
+
   if (input.id) {
+    const existing = db
+      .prepare('SELECT id FROM properties WHERE id = ? AND business_id = ?')
+      .get(input.id, input.business_id) as { id: number } | undefined;
+    if (!existing) return { ok: false, error: 'Property not found' };
     db.prepare(
       'UPDATE properties SET owner_contact_id = ?, address = ?, building_name = ?, notes = ? WHERE id = ?'
     ).run(
       input.owner_contact_id,
-      input.address.trim(),
+      address,
       input.building_name || '',
       input.notes || '',
       input.id
     );
-    return db.prepare('SELECT * FROM properties WHERE id = ?').get(input.id) as Property;
+    addAudit(`Admin updated property ${address}`, input.business_id, db);
+    const property = db.prepare('SELECT * FROM properties WHERE id = ?').get(input.id) as Property;
+    return { ok: true, property };
   }
   const res = db
     .prepare(
@@ -1067,11 +1109,49 @@ export function saveProperty(
     .run(
       input.business_id,
       input.owner_contact_id,
-      input.address.trim(),
+      address,
       input.building_name || '',
       input.notes || ''
     );
-  return db.prepare('SELECT * FROM properties WHERE id = ?').get(Number(res.lastInsertRowid)) as Property;
+  addAudit(`Admin added property ${address}`, input.business_id, db);
+  const property = db
+    .prepare('SELECT * FROM properties WHERE id = ?')
+    .get(Number(res.lastInsertRowid)) as Property;
+  return { ok: true, property };
+}
+
+export function deleteProperty(
+  id: number,
+  businessId: number,
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string } {
+  const row = db
+    .prepare('SELECT id, address FROM properties WHERE id = ? AND business_id = ?')
+    .get(id, businessId) as { id: number; address: string } | undefined;
+  if (!row) return { ok: false, error: 'Property not found' };
+
+  const used =
+    (
+      db
+        .prepare(
+          `SELECT
+             (SELECT COUNT(*) FROM jobs WHERE property_id = ?) +
+             (SELECT COUNT(*) FROM invoices WHERE property_id = ?) +
+             (SELECT COUNT(*) FROM bills WHERE property_id = ?) +
+             (SELECT COUNT(*) FROM tasks WHERE property_id = ?) +
+             (SELECT COUNT(*) FROM transactions WHERE property_id = ?) AS c`
+        )
+        .get(id, id, id, id, id) as { c: number }
+    ).c > 0;
+  if (used) {
+    return {
+      ok: false,
+      error: 'This property is used on jobs, invoices, bills or tasks. It cannot be deleted.',
+    };
+  }
+  db.prepare('DELETE FROM properties WHERE id = ?').run(id);
+  addAudit(`Admin removed property ${row.address}`, businessId, db);
+  return { ok: true };
 }
 
 export function getContactFolio(

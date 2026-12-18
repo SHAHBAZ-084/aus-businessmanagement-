@@ -99,6 +99,9 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
     contactSvc.listProperties(businessId)
   );
   ipcMain.handle('properties:save', (_e, prop) => contactSvc.saveProperty(prop));
+  ipcMain.handle('properties:delete', (_e, id: number, businessId: number) =>
+    contactSvc.deleteProperty(id, businessId)
+  );
 
   // Leave
   ipcMain.handle('leave:list', (_e, businessId: number) => leaveSvc.listLeaveEntries(businessId));
@@ -147,6 +150,11 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
     accSvc.getInvoiceByNumber(number, businessId)
   );
   ipcMain.handle('invoices:create', (_e, draft) => accSvc.createInvoice(draft));
+  ipcMain.handle(
+    'invoices:previewCategoryNumber',
+    (_e, businessId: number, chartAccountId: number) =>
+      accSvc.previewCategoryInvoiceNumber(businessId, chartAccountId)
+  );
   ipcMain.handle('invoices:markIssued', (_e, number: string, businessId: number) =>
     accSvc.markInvoiceIssued(number, businessId)
   );

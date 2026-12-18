@@ -32,6 +32,7 @@ describe('migrations', () => {
       '002_performance.sql',
       '003_fts_per_entity.sql',
       '004_audit_contact.sql',
+      '005_invoice_category.sql',
     ]);
 
     const idx = db
