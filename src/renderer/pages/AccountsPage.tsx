@@ -11,8 +11,10 @@ import {
   TaxMethod,
   Transaction,
 } from '../../shared/types';
+import { TABLE_PAGE_SIZE } from '../../shared/paging';
 import { AsyncSelect } from '../components/AsyncSelect';
 import { DataTable } from '../components/DataTable';
+import { TablePager } from '../components/TablePager';
 import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
 import {
@@ -189,8 +191,9 @@ function TransactionsView() {
   const [importRows, setImportRows] = useState<BankImportRow[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [bills, setBills] = useState<Bill[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [loadingPage, setLoadingPage] = useState(false);
   const [txStats, setTxStats] = useState({ in_cents: 0, out_cents: 0 });
   const [selInv, setSelInv] = useState('');
   const [selBill, setSelBill] = useState(0);
@@ -200,36 +203,33 @@ function TransactionsView() {
   const tab = tabs.tr || 'This Month';
 
   useEffect(() => {
-    void (async () => {
-      const q = withExactDate(transactionTabQuery(tab), dateFilter);
-      const [page, st, invPage, billPage] = await Promise.all([
-        window.api.transactions.listPage(activeBusinessId, q),
-        window.api.transactions.stats(activeBusinessId, q),
-        window.api.invoices.listPage(activeBusinessId, { limit: 50, status: 'Due' }),
-        window.api.bills.listPage(activeBusinessId, { limit: 50, status: 'Due', windowDays: 36500 }),
-      ]);
-      setRows(page.rows);
-      setNextCursor(page.nextCursor);
-      setTxStats(st);
-      setInvoices(invPage.rows);
-      setBills(billPage.rows);
-    })();
-  }, [activeBusinessId, refreshTick, tab, dateFilter]);
+    setPage(1);
+  }, [activeBusinessId, tab, dateFilter]);
 
-  const loadMore = async () => {
-    if (!nextCursor || loadingMore) return;
-    setLoadingMore(true);
-    try {
-      const page = await window.api.transactions.listPage(activeBusinessId, {
-        ...withExactDate(transactionTabQuery(tab), dateFilter),
-        cursor: nextCursor,
-      });
-      setRows((prev) => [...prev, ...page.rows]);
-      setNextCursor(page.nextCursor);
-    } finally {
-      setLoadingMore(false);
-    }
-  };
+  useEffect(() => {
+    void (async () => {
+      setLoadingPage(true);
+      try {
+        const q = withExactDate(
+          { ...transactionTabQuery(tab), limit: TABLE_PAGE_SIZE, page },
+          dateFilter
+        );
+        const [pg, st, invPage, billPage] = await Promise.all([
+          window.api.transactions.listPage(activeBusinessId, q),
+          window.api.transactions.stats(activeBusinessId, q),
+          window.api.invoices.listPage(activeBusinessId, { limit: 50, status: 'Due' }),
+          window.api.bills.listPage(activeBusinessId, { limit: 50, status: 'Due', windowDays: 36500 }),
+        ]);
+        setRows(pg.rows);
+        setTotal(pg.total ?? pg.rows.length);
+        setTxStats(st);
+        setInvoices(invPage.rows);
+        setBills(billPage.rows);
+      } finally {
+        setLoadingPage(false);
+      }
+    })();
+  }, [activeBusinessId, refreshTick, tab, dateFilter, page]);
 
   const inn = txStats.in_cents;
   const out = txStats.out_cents;
@@ -373,14 +373,13 @@ function TransactionsView() {
           ],
         }))}
       />
-      {nextCursor ? (
-        <div className="row" style={{ marginTop: 10 }}>
-          <button type="button" className="b ol" disabled={loadingMore} onClick={() => void loadMore()}>
-            {loadingMore ? 'Loading…' : 'Load more'}
-          </button>
-          <span className="mu">Showing {rows.length}</span>
-        </div>
-      ) : null}
+      <TablePager
+        page={page}
+        pageSize={TABLE_PAGE_SIZE}
+        total={total}
+        disabled={loadingPage}
+        onChange={setPage}
+      />
 
       {receiptOpen ? (
         <Modal
@@ -604,8 +603,9 @@ function InvoicesView() {
   const showToast = useAppStore((s) => s.showToast);
   const bumpRefresh = useAppStore((s) => s.bumpRefresh);
   const [rows, setRows] = useState<Invoice[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [loadingPage, setLoadingPage] = useState(false);
   const [stats, setStats] = useState({
     overdue: 0,
     due: 0,
@@ -619,11 +619,8 @@ function InvoicesView() {
 
   const tab = tabs.inv || 'Due';
 
-  const invoiceQuery = (cursor?: string | null) =>
-    withExactDate(
-      { limit: 50, status: tab, ...(cursor ? { cursor } : {}) },
-      dateFilter
-    );
+  const invoiceQuery = (pageNo: number) =>
+    withExactDate({ limit: TABLE_PAGE_SIZE, page: pageNo, status: tab }, dateFilter);
 
   const exportInvCsv = () => {
     const header = ['Invoice #', 'Client', 'Property', 'Ref', 'Due', 'Status', 'Amount'];
@@ -645,32 +642,26 @@ function InvoicesView() {
   };
 
   useEffect(() => {
+    setPage(1);
+  }, [activeBusinessId, tab, dateFilter]);
+
+  useEffect(() => {
     void (async () => {
-      const [page, st] = await Promise.all([
-        window.api.invoices.listPage(activeBusinessId, invoiceQuery()),
-        window.api.invoices.stats(activeBusinessId),
-      ]);
-      setRows(page.rows);
-      setNextCursor(page.nextCursor);
-      setStats(st);
+      setLoadingPage(true);
+      try {
+        const [pg, st] = await Promise.all([
+          window.api.invoices.listPage(activeBusinessId, invoiceQuery(page)),
+          window.api.invoices.stats(activeBusinessId),
+        ]);
+        setRows(pg.rows);
+        setTotal(pg.total ?? pg.rows.length);
+        setStats(st);
+      } finally {
+        setLoadingPage(false);
+      }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeBusinessId, refreshTick, tab, dateFilter]);
-
-  const loadMore = async () => {
-    if (!nextCursor || loadingMore) return;
-    setLoadingMore(true);
-    try {
-      const page = await window.api.invoices.listPage(
-        activeBusinessId,
-        invoiceQuery(nextCursor)
-      );
-      setRows((prev) => [...prev, ...page.rows]);
-      setNextCursor(page.nextCursor);
-    } finally {
-      setLoadingMore(false);
-    }
-  };
+  }, [activeBusinessId, refreshTick, tab, dateFilter, page]);
 
   const openInv = async (n: string) => {
     const html = await window.api.documents.render('invoice', n, activeBusinessId);
@@ -781,14 +772,13 @@ function InvoicesView() {
           };
         })}
       />
-      {nextCursor ? (
-        <div className="row" style={{ marginTop: 10 }}>
-          <button type="button" className="b ol" disabled={loadingMore} onClick={() => void loadMore()}>
-            {loadingMore ? 'Loading…' : 'Load more'}
-          </button>
-          <span className="mu">Showing {rows.length}</span>
-        </div>
-      ) : null}
+      <TablePager
+        page={page}
+        pageSize={TABLE_PAGE_SIZE}
+        total={total}
+        disabled={loadingPage}
+        onChange={setPage}
+      />
 
       {preview && previewNo ? (
         <Modal
@@ -1228,8 +1218,9 @@ function BillsView() {
   const showToast = useAppStore((s) => s.showToast);
   const bumpRefresh = useAppStore((s) => s.bumpRefresh);
   const [rows, setRows] = useState<Bill[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [loadingPage, setLoadingPage] = useState(false);
   const [stats, setStats] = useState({
     overdue: 0,
     due: 0,
@@ -1248,37 +1239,34 @@ function BillsView() {
   const windowDays = Number(settings?.bill_due_window_days || 14);
   const today = getTodayISO();
 
-  const billQuery = (cursor?: string | null) =>
+  const billQuery = (pageNo: number) =>
     withExactDate(
-      { limit: 50, status: tab, windowDays, ...(cursor ? { cursor } : {}) },
+      { limit: TABLE_PAGE_SIZE, page: pageNo, status: tab, windowDays },
       dateFilter
     );
 
   useEffect(() => {
+    setPage(1);
+  }, [activeBusinessId, tab, windowDays, dateFilter]);
+
+  useEffect(() => {
     void (async () => {
-      const [page, st] = await Promise.all([
-        window.api.bills.listPage(activeBusinessId, billQuery()),
-        window.api.bills.stats(activeBusinessId),
-      ]);
-      setRows(page.rows);
-      setNextCursor(page.nextCursor);
-      setStats(st);
-      setChecked([]);
+      setLoadingPage(true);
+      try {
+        const [pg, st] = await Promise.all([
+          window.api.bills.listPage(activeBusinessId, billQuery(page)),
+          window.api.bills.stats(activeBusinessId),
+        ]);
+        setRows(pg.rows);
+        setTotal(pg.total ?? pg.rows.length);
+        setStats(st);
+        setChecked([]);
+      } finally {
+        setLoadingPage(false);
+      }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeBusinessId, refreshTick, tab, windowDays, dateFilter]);
-
-  const loadMore = async () => {
-    if (!nextCursor || loadingMore) return;
-    setLoadingMore(true);
-    try {
-      const page = await window.api.bills.listPage(activeBusinessId, billQuery(nextCursor));
-      setRows((prev) => [...prev, ...page.rows]);
-      setNextCursor(page.nextCursor);
-    } finally {
-      setLoadingMore(false);
-    }
-  };
+  }, [activeBusinessId, refreshTick, tab, windowDays, dateFilter, page]);
 
   if (accView.kind === 'addBill') {
     return (
@@ -1426,14 +1414,13 @@ function BillsView() {
           };
         })}
       />
-      {nextCursor ? (
-        <div className="row" style={{ marginTop: 10 }}>
-          <button type="button" className="b ol" disabled={loadingMore} onClick={() => void loadMore()}>
-            {loadingMore ? 'Loading…' : 'Load more'}
-          </button>
-          <span className="mu">Showing {rows.length}</span>
-        </div>
-      ) : null}
+      <TablePager
+        page={page}
+        pageSize={TABLE_PAGE_SIZE}
+        total={total}
+        disabled={loadingPage}
+        onChange={setPage}
+      />
 
       {detailBill ? (
         <Modal
@@ -1624,7 +1611,7 @@ function AddBillForm({
   const showToast = useAppStore((s) => s.showToast);
   const bumpRefresh = useAppStore((s) => s.bumpRefresh);
   const [properties, setProperties] = useState<Property[]>([]);
-  const [accounts, setAccounts] = useState<Array<{ name: string }>>([]);
+  const [accounts, setAccounts] = useState<Array<{ id: number; name: string }>>([]);
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
   const [date, setDate] = useState(getTodayISO());
   const [supplierId, setSupplierId] = useState(0);
@@ -1739,6 +1726,7 @@ function AddBillForm({
       details,
       priority,
       chart_account: account,
+      chart_account_id: accounts.find((a) => a.name === account)?.id ?? null,
       job_no: jobNo,
       create_client_invoice: createClientInvoice,
       price_mode: taxInc ? 'inclusive' : 'exclusive',
@@ -1971,8 +1959,9 @@ function PayrollView() {
   > | null>(null);
   const [calculated, setCalculated] = useState(false);
   const [payslips, setPayslips] = useState<Payslip[]>([]);
-  const [payslipsCursor, setPayslipsCursor] = useState<string | null>(null);
-  const [payslipsLoadingMore, setPayslipsLoadingMore] = useState(false);
+  const [payslipPage, setPayslipPage] = useState(1);
+  const [payslipTotal, setPayslipTotal] = useState(0);
+  const [payslipsLoading, setPayslipsLoading] = useState(false);
   const [genOpen, setGenOpen] = useState(false);
   const [staffCount, setStaffCount] = useState(0);
   const [payItems, setPayItems] = useState<ListItem[]>([]);
@@ -2043,30 +2032,39 @@ function PayrollView() {
   }, [activeBusinessId]);
 
   useEffect(() => {
+    setPayslipPage(1);
+  }, [activeBusinessId, dateFilter]);
+
+  useEffect(() => {
     void (async () => {
-      const [p, slipPage, stats, tpls, items] = await Promise.all([
-        window.api.payroll.defaultPeriod(activeBusinessId),
-        window.api.payroll.listPayslipsPage(
-          activeBusinessId,
-          withExactDate({ limit: 50 }, dateFilter)
-        ),
-        window.api.contacts.stats(activeBusinessId),
-        window.api.templates.list(activeBusinessId),
-        window.api.lists.list('pay_items', false),
-      ]);
-      setPeriod(p);
-      setPayslips(slipPage.rows);
-      setPayslipsCursor(slipPage.nextCursor);
-      setStaffCount(stats.employees);
-      const payslipTpls = tpls.filter((t: { kind: string }) => t.kind === 'payslip');
-      setTemplates(payslipTpls);
-      setPayItems(items);
-      setGenStart(p.period_start);
-      setGenEnd(p.period_end);
-      setGenPaid(p.date_paid);
-      if (payslipTpls[0]) setGenTemplate(payslipTpls[0].name);
+      setPayslipsLoading(true);
+      try {
+        const [p, slipPage, stats, tpls, items] = await Promise.all([
+          window.api.payroll.defaultPeriod(activeBusinessId),
+          window.api.payroll.listPayslipsPage(
+            activeBusinessId,
+            withExactDate({ limit: TABLE_PAGE_SIZE, page: payslipPage }, dateFilter)
+          ),
+          window.api.contacts.stats(activeBusinessId),
+          window.api.templates.list(activeBusinessId),
+          window.api.lists.list('pay_items', false),
+        ]);
+        setPeriod(p);
+        setPayslips(slipPage.rows);
+        setPayslipTotal(slipPage.total ?? slipPage.rows.length);
+        setStaffCount(stats.employees);
+        const payslipTpls = tpls.filter((t: { kind: string }) => t.kind === 'payslip');
+        setTemplates(payslipTpls);
+        setPayItems(items);
+        setGenStart(p.period_start);
+        setGenEnd(p.period_end);
+        setGenPaid(p.date_paid);
+        if (payslipTpls[0]) setGenTemplate(payslipTpls[0].name);
+      } finally {
+        setPayslipsLoading(false);
+      }
     })();
-  }, [activeBusinessId, refreshTick, dateFilter]);
+  }, [activeBusinessId, refreshTick, dateFilter, payslipPage]);
 
   useEffect(() => {
     if (!genOpen || !genEmp) return;
@@ -2075,21 +2073,6 @@ function PayrollView() {
     }, 250);
     return () => window.clearTimeout(t);
   }, [genOpen, genEmp, previewOptions]);
-
-  const loadMorePayslips = async () => {
-    if (!payslipsCursor || payslipsLoadingMore) return;
-    setPayslipsLoadingMore(true);
-    try {
-      const page = await window.api.payroll.listPayslipsPage(
-        activeBusinessId,
-        withExactDate({ limit: 50, cursor: payslipsCursor }, dateFilter)
-      );
-      setPayslips((prev) => [...prev, ...page.rows]);
-      setPayslipsCursor(page.nextCursor);
-    } finally {
-      setPayslipsLoadingMore(false);
-    }
-  };
 
   const calc = async () => {
     const r = await window.api.payroll.calculateRun(activeBusinessId);
@@ -2220,19 +2203,13 @@ function PayrollView() {
             ],
           }))}
         />
-        {payslipsCursor ? (
-          <div className="row" style={{ marginTop: 10 }}>
-            <button
-              type="button"
-              className="b ol"
-              disabled={payslipsLoadingMore}
-              onClick={() => void loadMorePayslips()}
-            >
-              {payslipsLoadingMore ? 'Loading…' : 'Load more'}
-            </button>
-            <span className="mu">Showing {payslips.length}</span>
-          </div>
-        ) : null}
+        <TablePager
+          page={payslipPage}
+          pageSize={TABLE_PAGE_SIZE}
+          total={payslipTotal}
+          disabled={payslipsLoading}
+          onChange={setPayslipPage}
+        />
         </>
       ) : calculated && run ? (
         <>

@@ -1,10 +1,12 @@
 import path from 'path';
 import { app, BrowserWindow, dialog, session } from 'electron';
 import { initDatabase, closeDb } from './db';
-import { startHttpBridge } from './httpBridge';
+import { shouldStartHttpBridge, startHttpBridge } from './httpBridge';
 import { registerIpcHandlers } from './ipc';
 import { startBackupScheduler, stopBackupScheduler } from './services/backup';
+import { verifyAuditChainAtStartup } from './services/audit';
 import { APP_TITLE } from '../shared/constants';
+import { DEV_CSP, PRODUCTION_CSP } from '../shared/csp';
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -79,17 +81,14 @@ app.whenReady().then(() => {
     callback({
       responseHeaders: {
         ...details.responseHeaders,
-        'Content-Security-Policy': [
-          app.isPackaged
-            ? "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' http://127.0.0.1:17865"
-            : "default-src 'self' http://localhost:5173 ws://localhost:5173 ws://127.0.0.1:5173; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' http://localhost:5173; connect-src 'self' http://localhost:5173 ws://localhost:5173 ws://127.0.0.1:5173 http://127.0.0.1:17865",
-        ],
+        'Content-Security-Policy': [app.isPackaged ? PRODUCTION_CSP : DEV_CSP],
       },
     });
   });
 
   try {
     initDatabase();
+    verifyAuditChainAtStartup();
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error('Database init failed:', err);
@@ -102,7 +101,11 @@ app.whenReady().then(() => {
       mainWindow.webContents.reload();
     }
   });
-  startHttpBridge();
+  if (shouldStartHttpBridge({ isPackaged: app.isPackaged, env: process.env })) {
+    startHttpBridge();
+  } else {
+    console.log('HTTP API bridge not started (packaged or PBM_DEV_BRIDGE unset)');
+  }
   startBackupScheduler();
   createMainWindow();
 });

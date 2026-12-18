@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { BUSINESS_COLOUR_NAMES } from '../../shared/constants';
 import { formatDateAU, getTodayISO } from '../../shared/calc';
+import { TABLE_PAGE_SIZE } from '../../shared/paging';
 import {
   BackupRow,
   BackupStatus,
@@ -13,6 +14,7 @@ import {
   TaxScaleRow,
 } from '../../shared/types';
 import { DataTable } from '../components/DataTable';
+import { TablePager } from '../components/TablePager';
 import { BusinessLogo, FieldRow, Modal, Pill, Segmented, Tabs } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
 
@@ -1593,35 +1595,30 @@ function AuditAdmin() {
   const showToast = useAppStore((s) => s.showToast);
   const [rows, setRows] = useState<Array<{ audit_no: number; at: string; text: string }>>([]);
   const [filter, setFilter] = useState('');
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [loadingPage, setLoadingPage] = useState(false);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filter]);
 
   useEffect(() => {
     void (async () => {
-      const page = await window.api.audit.listPage({
-        limit: 50,
-        q: filter.trim() || undefined,
-      });
-      setRows(page.rows);
-      setNextCursor(page.nextCursor);
+      setLoadingPage(true);
+      try {
+        const pg = await window.api.audit.listPage({
+          limit: TABLE_PAGE_SIZE,
+          page,
+          q: filter.trim() || undefined,
+        });
+        setRows(pg.rows);
+        setTotal(pg.total ?? pg.rows.length);
+      } finally {
+        setLoadingPage(false);
+      }
     })();
-  }, [filter]);
-
-  const loadMore = async () => {
-    if (!nextCursor || loadingMore) return;
-    setLoadingMore(true);
-    try {
-      const page = await window.api.audit.listPage({
-        limit: 50,
-        cursor: nextCursor,
-        q: filter.trim() || undefined,
-      });
-      setRows((prev) => [...prev, ...page.rows]);
-      setNextCursor(page.nextCursor);
-    } finally {
-      setLoadingMore(false);
-    }
-  };
+  }, [filter, page]);
 
   const exportCsv = async () => {
     const csv = await window.api.audit.exportCsv({ q: filter.trim() || undefined });
@@ -1658,14 +1655,13 @@ function AuditAdmin() {
           cells: [a.at, a.text],
         }))}
       />
-      {nextCursor ? (
-        <div className="row" style={{ marginTop: 10 }}>
-          <button type="button" className="b ol" disabled={loadingMore} onClick={() => void loadMore()}>
-            {loadingMore ? 'Loading…' : 'Load more'}
-          </button>
-          <span className="mu">Showing {rows.length}</span>
-        </div>
-      ) : null}
+      <TablePager
+        page={page}
+        pageSize={TABLE_PAGE_SIZE}
+        total={total}
+        disabled={loadingPage}
+        onChange={setPage}
+      />
     </>
   );
 }

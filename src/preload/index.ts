@@ -16,6 +16,7 @@ const api = {
     changeCredentials: (current: string, newUser: string, newPass: string) =>
       ipcRenderer.invoke('auth:changeCredentials', current, newUser, newPass),
     lock: () => ipcRenderer.invoke('auth:lock'),
+    clearAdmin: () => ipcRenderer.invoke('auth:clearAdmin'),
     getUsername: () => ipcRenderer.invoke('auth:getUsername'),
   },
   settings: {
@@ -198,6 +199,8 @@ const api = {
       ipcRenderer.invoke('reports:saveCustom', name, def),
     runCustom: (def: Record<string, unknown>, businessId: number) =>
       ipcRenderer.invoke('reports:runCustom', def, businessId),
+    exportCsv: (reportKey: string, businessId: number, filters?: Record<string, unknown>) =>
+      ipcRenderer.invoke('reports:exportCsv', reportKey, businessId, filters),
   },
   notifications: {
     list: (businessId: number) => ipcRenderer.invoke('notifications:list', businessId),

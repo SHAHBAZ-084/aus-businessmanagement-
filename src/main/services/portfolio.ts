@@ -6,10 +6,35 @@ import { ChartAccount, Fee, TemplateRecord } from '../../shared/types';
 import { getTodayISO } from '../../shared/calc';
 import { addAudit } from './audit';
 
+function feeSelectSql(): string {
+  return `SELECT f.id, f.business_id, f.name, f.charging, f.type, f.value_cents, f.price_mode,
+                 f.account_id, f.active,
+                 COALESCE(ca.name, f.account_name, '') AS account_name
+          FROM fees f
+          LEFT JOIN chart_accounts ca ON ca.id = f.account_id`;
+}
+
 export function listFees(businessId: number, db: Database.Database = getDb()): Fee[] {
   return db
-    .prepare('SELECT * FROM fees WHERE business_id = ? ORDER BY id ASC')
+    .prepare(`${feeSelectSql()} WHERE f.business_id = ? ORDER BY f.id ASC`)
     .all(businessId) as Fee[];
+}
+
+function resolveFeeAccountId(
+  businessId: number,
+  accountId: number | null | undefined,
+  accountName: string | undefined,
+  db: Database.Database
+): number | null {
+  if (accountId != null) return Number(accountId);
+  const n = (accountName || '').trim();
+  if (!n) return null;
+  const row = db
+    .prepare(
+      `SELECT id FROM chart_accounts WHERE business_id = ? AND name = ? LIMIT 1`
+    )
+    .get(businessId, n) as { id: number } | undefined;
+  return row?.id ?? null;
 }
 
 export function saveFee(
@@ -19,10 +44,17 @@ export function saveFee(
   const name = (input.name || '').trim();
   if (!name) return { ok: false, error: 'Type a fee name' };
   const valueCents = Math.round(Number(input.value_cents || 0));
+  const accountId = resolveFeeAccountId(
+    input.business_id,
+    input.account_id,
+    input.account_name,
+    db
+  );
 
   if (input.id) {
     db.prepare(
-      `UPDATE fees SET name = ?, charging = ?, type = ?, value_cents = ?, price_mode = ?, account_name = ?, active = ?
+      `UPDATE fees SET name = ?, charging = ?, type = ?, value_cents = ?, price_mode = ?,
+       account_name = '', account_id = ?, active = ?
        WHERE id = ?`
     ).run(
       name,
@@ -30,19 +62,19 @@ export function saveFee(
       input.type || 'Manual',
       valueCents,
       input.price_mode || 'inclusive',
-      input.account_name || '',
+      accountId,
       input.active ?? 1,
       input.id
     );
     addAudit(`Admin saved fee ${name}`, input.business_id, db);
-    const fee = db.prepare('SELECT * FROM fees WHERE id = ?').get(input.id) as Fee;
+    const fee = db.prepare(`${feeSelectSql()} WHERE f.id = ?`).get(input.id) as Fee;
     return { ok: true, fee };
   }
 
   const res = db
     .prepare(
-      `INSERT INTO fees (business_id, name, charging, type, value_cents, price_mode, account_name, active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO fees (business_id, name, charging, type, value_cents, price_mode, account_name, account_id, active)
+       VALUES (?, ?, ?, ?, ?, ?, '', ?, ?)`
     )
     .run(
       input.business_id,
@@ -51,12 +83,12 @@ export function saveFee(
       input.type || 'Manual',
       valueCents,
       input.price_mode || 'inclusive',
-      input.account_name || '',
+      accountId,
       input.active ?? 1
     );
   const newId = Number(res.lastInsertRowid);
   addAudit(`Admin saved fee ${name}`, input.business_id, db);
-  const fee = db.prepare('SELECT * FROM fees WHERE id = ?').get(newId) as Fee;
+  const fee = db.prepare(`${feeSelectSql()} WHERE f.id = ?`).get(newId) as Fee;
   return { ok: true, fee };
 }
 

@@ -1,4 +1,15 @@
 /**
+ * Invoice numbering mode.
+ * - `category` (default): per chart-of-accounts counter (migration 005) — see docs/DEVIATIONS.md
+ * - `business`: spec behaviour — businesses.next_invoice_no only
+ *
+ * One-line switch: process.env.PBM_INVOICE_NUMBERING = 'business'
+ */
+export function invoiceNumberingMode(): 'category' | 'business' {
+  return process.env.PBM_INVOICE_NUMBERING === 'business' ? 'business' : 'category';
+}
+
+/**
  * Category invoice numbers from chart-of-accounts code + per-category sequence.
  *
  * Examples (code 100):

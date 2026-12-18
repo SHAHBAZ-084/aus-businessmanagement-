@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { diffDaysISO, formatDateAU, formatMoney, getTodayISO } from '../../shared/calc';
+import { TABLE_PAGE_SIZE } from '../../shared/paging';
 import {
   Contact,
   ContactDocument,
@@ -11,6 +12,7 @@ import {
 } from '../../shared/types';
 import { AsyncSelect } from '../components/AsyncSelect';
 import { DataTable } from '../components/DataTable';
+import { TablePager } from '../components/TablePager';
 import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
 import { contactPickerLabel, makeContactLoadPage } from '../utils/asyncPickers';
@@ -116,15 +118,18 @@ export function ContactsPage() {
   const [labelItems, setLabelItems] = useState<ListItem[]>([]);
   const [attachments, setAttachments] = useState<Array<{ id: number; file_name: string }>>([]);
   const [cardTasks, setCardTasks] = useState<Task[]>([]);
-  const [cardTasksCursor, setCardTasksCursor] = useState<string | null>(null);
-  const [cardTasksLoadingMore, setCardTasksLoadingMore] = useState(false);
+  const [cardTasksPage, setCardTasksPage] = useState(1);
+  const [cardTasksTotal, setCardTasksTotal] = useState(0);
+  const [cardTasksLoadingPage, setCardTasksLoadingPage] = useState(false);
   const [auditLines, setAuditLines] = useState<Array<{ at: string; text: string; audit_no?: number }>>([]);
-  const [auditCursor, setAuditCursor] = useState<string | null>(null);
-  const [auditLoadingMore, setAuditLoadingMore] = useState(false);
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditLoadingPage, setAuditLoadingPage] = useState(false);
 
   const tab = tabs.con || 'All';
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [loadingPage, setLoadingPage] = useState(false);
   const [contactStats, setContactStats] = useState({
     clients: 0,
     contractors: 0,
@@ -132,8 +137,8 @@ export function ContactsPage() {
     alerts: 0,
   });
 
-  const contactListQuery = (): Record<string, unknown> => {
-    const q: Record<string, unknown> = { limit: 50 };
+  const contactListQuery = (pageNo: number): Record<string, unknown> => {
+    const q: Record<string, unknown> = { limit: TABLE_PAGE_SIZE, page: pageNo };
     if (tab === 'Clients') q.type = 'Client';
     else if (tab === 'Contractors') q.type = 'Contractor';
     else if (tab === 'Employees') q.type = 'Employee';
@@ -142,69 +147,27 @@ export function ContactsPage() {
   };
 
   useEffect(() => {
+    setPage(1);
+  }, [activeBusinessId, tab, filter]);
+
+  useEffect(() => {
     if (tab === 'Properties') return;
     void (async () => {
-      const [page, stats] = await Promise.all([
-        window.api.contacts.listPage(activeBusinessId, contactListQuery()),
-        window.api.contacts.stats(activeBusinessId),
-      ]);
-      setContacts(page.rows);
-      setNextCursor(page.nextCursor);
-      setContactStats(stats);
+      setLoadingPage(true);
+      try {
+        const [pg, stats] = await Promise.all([
+          window.api.contacts.listPage(activeBusinessId, contactListQuery(page)),
+          window.api.contacts.stats(activeBusinessId),
+        ]);
+        setContacts(pg.rows);
+        setTotal(pg.total ?? pg.rows.length);
+        setContactStats(stats);
+      } finally {
+        setLoadingPage(false);
+      }
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload on tab/filter/tick
-  }, [activeBusinessId, refreshTick, tab, filter]);
-
-  const loadMoreContacts = async () => {
-    if (!nextCursor || loadingMore) return;
-    setLoadingMore(true);
-    try {
-      const page = await window.api.contacts.listPage(activeBusinessId, {
-        ...contactListQuery(),
-        cursor: nextCursor,
-      });
-      setContacts((prev) => [...prev, ...page.rows]);
-      setNextCursor(page.nextCursor);
-    } finally {
-      setLoadingMore(false);
-    }
-  };
-
-  const loadMoreCardTasks = async () => {
-    if (!detail || !cardTasksCursor || cardTasksLoadingMore) return;
-    setCardTasksLoadingMore(true);
-    try {
-      const page = await window.api.tasks.listPage(activeBusinessId, {
-        contactId: detail.id,
-        activeOnly: true,
-        limit: 50,
-        cursor: cardTasksCursor,
-      });
-      setCardTasks((prev) => [...prev, ...page.rows]);
-      setCardTasksCursor(page.nextCursor);
-    } finally {
-      setCardTasksLoadingMore(false);
-    }
-  };
-
-  const loadMoreCardAudit = async () => {
-    if (!detail || !auditCursor || auditLoadingMore) return;
-    setAuditLoadingMore(true);
-    try {
-      const page = await window.api.audit.listPage({
-        contactId: detail.id,
-        limit: 50,
-        cursor: auditCursor,
-      });
-      setAuditLines((prev) => [
-        ...prev,
-        ...page.rows.map((a) => ({ at: a.at, text: a.text, audit_no: a.audit_no })),
-      ]);
-      setAuditCursor(page.nextCursor);
-    } finally {
-      setAuditLoadingMore(false);
-    }
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload on tab/filter/tick/page
+  }, [activeBusinessId, refreshTick, tab, filter, page]);
 
   useEffect(() => {
     if (!actionsOpen) return;
@@ -214,33 +177,28 @@ export function ContactsPage() {
   }, [actionsOpen]);
 
   useEffect(() => {
+    setCardTasksPage(1);
+    setAuditPage(1);
+  }, [contactView.kind, contactView.id]);
+
+  useEffect(() => {
     if (contactView.kind === 'list' || !contactView.id) {
       setDetail(null);
       setCardTasks([]);
-      setCardTasksCursor(null);
+      setCardTasksTotal(0);
       setAuditLines([]);
-      setAuditCursor(null);
+      setAuditTotal(0);
       return;
     }
     void (async () => {
       const c = await window.api.contacts.get(contactView.id!);
       setDetail(c);
       if (c) {
-        const [atts, taskPage, auditPage, labels] = await Promise.all([
+        const [atts, labels] = await Promise.all([
           window.api.contacts.listAttachments(c.id),
-          window.api.tasks.listPage(activeBusinessId, {
-            contactId: c.id,
-            activeOnly: true,
-            limit: 50,
-          }),
-          window.api.audit.listPage({ contactId: c.id, limit: 50 }),
           window.api.lists.list('labels', false),
         ]);
         setAttachments(atts);
-        setCardTasks(taskPage.rows);
-        setCardTasksCursor(taskPage.nextCursor);
-        setAuditLines(auditPage.rows.map((a) => ({ at: a.at, text: a.text, audit_no: a.audit_no })));
-        setAuditCursor(auditPage.nextCursor);
         setLabelItems(labels);
       }
       if (c?.type === 'Employee') {
@@ -267,6 +225,51 @@ export function ContactsPage() {
       }
     })();
   }, [contactView, activeBusinessId, refreshTick]);
+
+  useEffect(() => {
+    if (!detail?.id) {
+      setCardTasks([]);
+      setCardTasksTotal(0);
+      return;
+    }
+    void (async () => {
+      setCardTasksLoadingPage(true);
+      try {
+        const pg = await window.api.tasks.listPage(activeBusinessId, {
+          contactId: detail.id,
+          activeOnly: true,
+          limit: TABLE_PAGE_SIZE,
+          page: cardTasksPage,
+        });
+        setCardTasks(pg.rows);
+        setCardTasksTotal(pg.total ?? pg.rows.length);
+      } finally {
+        setCardTasksLoadingPage(false);
+      }
+    })();
+  }, [detail?.id, activeBusinessId, refreshTick, cardTasksPage]);
+
+  useEffect(() => {
+    if (!detail?.id) {
+      setAuditLines([]);
+      setAuditTotal(0);
+      return;
+    }
+    void (async () => {
+      setAuditLoadingPage(true);
+      try {
+        const pg = await window.api.audit.listPage({
+          contactId: detail.id,
+          limit: TABLE_PAGE_SIZE,
+          page: auditPage,
+        });
+        setAuditLines(pg.rows.map((a) => ({ at: a.at, text: a.text, audit_no: a.audit_no })));
+        setAuditTotal(pg.total ?? pg.rows.length);
+      } finally {
+        setAuditLoadingPage(false);
+      }
+    })();
+  }, [detail?.id, refreshTick, auditPage]);
 
   useEffect(() => {
     void window.api.lists.list('leave_types', false).then((items) => {
@@ -885,16 +888,13 @@ export function ContactsPage() {
                     <i>No tasks</i>
                   </p>
                 )}
-                {cardTasksCursor ? (
-                  <button
-                    type="button"
-                    className="b ol"
-                    disabled={cardTasksLoadingMore}
-                    onClick={() => void loadMoreCardTasks()}
-                  >
-                    {cardTasksLoadingMore ? 'Loading…' : 'Load more'}
-                  </button>
-                ) : null}
+                <TablePager
+                  page={cardTasksPage}
+                  pageSize={TABLE_PAGE_SIZE}
+                  total={cardTasksTotal}
+                  disabled={cardTasksLoadingPage}
+                  onChange={setCardTasksPage}
+                />
                 <b>Recent History</b>
                 {auditLines.length ? (
                   auditLines.map((a, i) => (
@@ -907,16 +907,13 @@ export function ContactsPage() {
                     <i>No history</i>
                   </p>
                 )}
-                {auditCursor ? (
-                  <button
-                    type="button"
-                    className="b ol"
-                    disabled={auditLoadingMore}
-                    onClick={() => void loadMoreCardAudit()}
-                  >
-                    {auditLoadingMore ? 'Loading…' : 'Load more'}
-                  </button>
-                ) : null}
+                <TablePager
+                  page={auditPage}
+                  pageSize={TABLE_PAGE_SIZE}
+                  total={auditTotal}
+                  disabled={auditLoadingPage}
+                  onChange={setAuditPage}
+                />
               </>
             ) : (
               <>
@@ -1182,19 +1179,13 @@ export function ContactsPage() {
           ],
         }))}
       />
-      {nextCursor ? (
-        <div className="row" style={{ marginTop: 10 }}>
-          <button
-            type="button"
-            className="b ol"
-            disabled={loadingMore}
-            onClick={() => void loadMoreContacts()}
-          >
-            {loadingMore ? 'Loading…' : 'Load more'}
-          </button>
-          <span className="mu">Showing {filtered.length}</span>
-        </div>
-      ) : null}
+      <TablePager
+        page={page}
+        pageSize={TABLE_PAGE_SIZE}
+        total={total}
+        disabled={loadingPage}
+        onChange={setPage}
+      />
     </>
   );
 }

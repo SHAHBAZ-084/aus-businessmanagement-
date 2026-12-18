@@ -102,7 +102,11 @@ export function ReportsPage() {
     title: string;
     columns: string[];
     rows: Array<{ cells: Array<string | number> }>;
+    nextCursor?: string | null;
+    totals?: Record<string, number | string>;
+    totalRowCount?: number;
   } | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [folioId, setFolioId] = useState(0);
   const [folioLabel, setFolioLabel] = useState('');
   const [period, setPeriod] = useState('This Month');
@@ -157,11 +161,46 @@ export function ReportsPage() {
     })();
   }, [reportView, activeBusinessId, folioId, period]);
 
+  const loadMoreRows = async () => {
+    if (!result?.nextCursor || !reportView.key || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const filters: Record<string, unknown> = { period, cursor: result.nextCursor };
+      if (reportView.key === 'folio_ledger' && folioId) filters.contactId = folioId;
+      const page = await window.api.reports.run(reportView.key, activeBusinessId, filters);
+      setResult((prev) =>
+        prev
+          ? {
+              ...page,
+              rows: [...prev.rows, ...page.rows],
+              nextCursor: page.nextCursor,
+              totals: page.totals ?? prev.totals,
+              totalRowCount: page.totalRowCount ?? prev.totalRowCount,
+            }
+          : page
+      );
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   const exportCurrent = async (kind: 'csv' | 'pdf' = 'csv') => {
     if (!result) return;
     const title = customTitle || STANDARD.find((s) => s.key === reportView.key)?.title || result.title;
     if (kind === 'csv') {
-      downloadReportCsv(`${biz?.name || 'Report'}_${title}`, result.columns, result.rows);
+      if (reportView.kind === 'standard' && reportView.key && window.api.reports.exportCsv) {
+        const filters: Record<string, unknown> = { period };
+        if (reportView.key === 'folio_ledger' && folioId) filters.contactId = folioId;
+        const csv = await window.api.reports.exportCsv(reportView.key, activeBusinessId, filters);
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `${biz?.name || 'Report'}_${title}.csv`.replace(/\s+/g, '_');
+        a.click();
+        URL.revokeObjectURL(a.href);
+      } else {
+        downloadReportCsv(`${biz?.name || 'Report'}_${title}`, result.columns, result.rows);
+      }
       showToast('CSV downloaded');
       return;
     }
@@ -385,6 +424,23 @@ export function ReportsPage() {
               </tbody>
             </table>
           </div>
+          {result.totals?.amount != null || result.totalRowCount != null ? (
+            <p className="mu" style={{ marginTop: 8 }}>
+              {result.totalRowCount != null ? `${result.rows.length} of ${result.totalRowCount} rows` : null}
+              {result.totals?.amount != null ? ` · Total ${String(result.totals.amount)}` : null}
+            </p>
+          ) : null}
+          {result.nextCursor ? (
+            <button
+              type="button"
+              className="b ol"
+              style={{ marginTop: 8 }}
+              disabled={loadingMore}
+              onClick={() => void loadMoreRows()}
+            >
+              {loadingMore ? 'Loading…' : 'Load more'}
+            </button>
+          ) : null}
         </div>
       </>
     );

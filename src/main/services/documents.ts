@@ -4,6 +4,7 @@ import { BrowserWindow, dialog } from 'electron';
 import Database from 'better-sqlite3';
 import { getDb, getSubFilesDir } from '../db';
 import { Business, Contact, Invoice, Payslip } from '../../shared/types';
+// Invoice used when overlaying snapshot party/property onto the live row
 import { formatDateAU, formatMoney } from '../../shared/calc';
 import { getBusiness } from './businesses';
 import { getAllSettings } from './settings';
@@ -77,6 +78,38 @@ function applyTemplatePlaceholders(
   return out;
 }
 
+function businessFromSnapshot(snap: {
+  business: Record<string, unknown>;
+}): Business {
+  const b = snap.business;
+  const logoPath = (b.logo_snapshot_path as string) || (b.logo_path as string) || null;
+  let logo_data_url: string | null = null;
+  if (logoPath && fs.existsSync(logoPath)) {
+    const buf = fs.readFileSync(logoPath);
+    const ext = path.extname(logoPath).toLowerCase();
+    const mime = ext === '.png' ? 'image/png' : ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/png';
+    logo_data_url = `data:${mime};base64,${buf.toString('base64')}`;
+  }
+  return {
+    id: 0,
+    name: String(b.name || ''),
+    legal_name: String(b.legal_name || ''),
+    abn: String(b.abn || ''),
+    address: String(b.address || ''),
+    licence_no: '',
+    bank_account_name: String(b.bank_account_name || ''),
+    bank_name: String(b.bank_name || ''),
+    bsb: String(b.bsb || ''),
+    account_no: String(b.account_no || ''),
+    eft_enabled: 1,
+    logo_path: logoPath,
+    logo_data_url,
+    color_name: 'Blue',
+    next_invoice_no: 1,
+    sort: 0,
+  };
+}
+
 export function renderInvoiceHtml(
   invoiceNumber: string,
   businessId: number,
@@ -85,8 +118,33 @@ export function renderInvoiceHtml(
 ): string {
   const inv = getInvoiceByNumber(invoiceNumber, businessId, db);
   if (!inv) return '<div class="pp"><p>Invoice not found.</p></div>';
-  const biz = getBusiness(inv.business_id, db)!;
-  const settings = getAllSettings(db);
+  const snapRow = db
+    .prepare('SELECT doc_snapshot_json, is_draft FROM invoices WHERE id = ?')
+    .get(inv.id) as { doc_snapshot_json: string | null; is_draft: number } | undefined;
+  const useSnap = snapRow && !snapRow.is_draft && snapRow.doc_snapshot_json;
+  const snap = useSnap ? (JSON.parse(snapRow!.doc_snapshot_json!) as {
+    business: Record<string, unknown>;
+    settings: Record<string, unknown>;
+    party: Record<string, string | null>;
+    property: { address: string | null; building_name: string | null };
+    gst_text: string;
+  }) : null;
+  const biz = snap ? businessFromSnapshot(snap) : getBusiness(inv.business_id, db)!;
+  const settings = snap
+    ? {
+        ...getAllSettings(db),
+        payment_instructions: String(snap.settings.payment_instructions || ''),
+        show_gst_on_docs: Boolean(snap.settings.show_gst_on_docs),
+        show_job_no_on_invoices: Boolean(snap.settings.show_job_no_on_invoices),
+        gst_pct: Number(snap.settings.gst_pct) || 10,
+      }
+    : getAllSettings(db);
+  if (snap) {
+    (inv as Invoice & { client_name?: string }).client_name = snap.party.name || inv.client_name;
+    if (snap.property.address) {
+      (inv as Invoice & { property_address?: string }).property_address = snap.property.address;
+    }
+  }
   const lines = inv.lines || [];
   const isTaxIncluded = inv.price_mode === 'inclusive';
   const hasGstFreeLine = lines.some((l) => l.rate_used === 0);

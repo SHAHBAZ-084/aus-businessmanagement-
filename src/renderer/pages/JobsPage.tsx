@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatDateAU, formatMoney, getTodayISO } from '../../shared/calc';
 import { JOB_STATUSES, PRIORITIES_JOB } from '../../shared/constants';
+import { TABLE_PAGE_SIZE } from '../../shared/paging';
 import { Job, Property } from '../../shared/types';
 import { AsyncSelect } from '../components/AsyncSelect';
 import { contactPickerLabel, makeContactLoadPage } from '../utils/asyncPickers';
 import { DataTable } from '../components/DataTable';
+import { TablePager } from '../components/TablePager';
 import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
 
@@ -19,8 +21,9 @@ export function JobsPage() {
   const businesses = useAppStore((s) => s.businesses);
 
   const [jobs, setJobs] = useState<Job[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [loadingPage, setLoadingPage] = useState(false);
   const [statusCounts, setStatusCounts] = useState<number[]>([0, 0, 0, 0, 0, 0]);
   const [filter, setFilter] = useState('');
   const [newOpen, setNewOpen] = useState(false);
@@ -58,54 +61,51 @@ export function JobsPage() {
   const tab = tabs.jb || 'Active';
   const biz = businesses.find((b) => b.id === activeBusinessId);
 
+  const jobsListQuery = (pageNo: number): Record<string, unknown> => {
+    const statusIdx = JOB_STATUSES.indexOf(tab as (typeof JOB_STATUSES)[number]);
+    const pageQuery: Record<string, unknown> = { limit: TABLE_PAGE_SIZE, page: pageNo };
+    if (tab === 'Active') pageQuery.activeOnly = true;
+    else if (statusIdx >= 0) pageQuery.status = statusIdx;
+    if (filter.trim()) pageQuery.q = filter.trim();
+    return pageQuery;
+  };
+
+  useEffect(() => {
+    setPage(1);
+  }, [activeBusinessId, tab, filter]);
+
   useEffect(() => {
     void (async () => {
-      const statusIdx = JOB_STATUSES.indexOf(tab as (typeof JOB_STATUSES)[number]);
-      const pageQuery: Record<string, unknown> = { limit: 50 };
-      if (tab === 'Active') pageQuery.activeOnly = true;
-      else if (statusIdx >= 0) pageQuery.status = statusIdx;
-      if (filter.trim()) pageQuery.q = filter.trim();
-      const [page, p, dash] = await Promise.all([
-        window.api.jobs.listPage(activeBusinessId, pageQuery),
-        window.api.properties.list(activeBusinessId),
-        window.api.reports.dashboard(activeBusinessId),
-      ]);
-      setJobs(page.rows);
-      setNextCursor(page.nextCursor);
-      setProperties(p);
-      const breakdown = (dash.active_jobs_breakdown as number[]) || [];
-      setStatusCounts([
-        breakdown[0] || 0,
-        breakdown[1] || 0,
-        breakdown[2] || 0,
-        breakdown[3] || 0,
-        dash.jobs_finished ?? dash.jobs_to_move?.to_invoice ?? 0,
-        dash.jobs_closed ?? 0,
-      ]);
-      setPresets(await window.api.jobs.listPresets(activeBusinessId) as Array<{
-        id: number;
-        name: string;
-        payload: Record<string, unknown>;
-      }>);
+      setLoadingPage(true);
+      try {
+        const [pg, p, dash] = await Promise.all([
+          window.api.jobs.listPage(activeBusinessId, jobsListQuery(page)),
+          window.api.properties.list(activeBusinessId),
+          window.api.reports.dashboard(activeBusinessId),
+        ]);
+        setJobs(pg.rows);
+        setTotal(pg.total ?? pg.rows.length);
+        setProperties(p);
+        const breakdown = (dash.active_jobs_breakdown as number[]) || [];
+        setStatusCounts([
+          breakdown[0] || 0,
+          breakdown[1] || 0,
+          breakdown[2] || 0,
+          breakdown[3] || 0,
+          dash.jobs_finished ?? dash.jobs_to_move?.to_invoice ?? 0,
+          dash.jobs_closed ?? 0,
+        ]);
+        setPresets(await window.api.jobs.listPresets(activeBusinessId) as Array<{
+          id: number;
+          name: string;
+          payload: Record<string, unknown>;
+        }>);
+      } finally {
+        setLoadingPage(false);
+      }
     })();
-  }, [activeBusinessId, refreshTick, tab, filter]);
-
-  const loadMoreJobs = async () => {
-    if (!nextCursor || loadingMore) return;
-    setLoadingMore(true);
-    try {
-      const statusIdx = JOB_STATUSES.indexOf(tab as (typeof JOB_STATUSES)[number]);
-      const pageQuery: Record<string, unknown> = { limit: 50, cursor: nextCursor };
-      if (tab === 'Active') pageQuery.activeOnly = true;
-      else if (statusIdx >= 0) pageQuery.status = statusIdx;
-      if (filter.trim()) pageQuery.q = filter.trim();
-      const page = await window.api.jobs.listPage(activeBusinessId, pageQuery);
-      setJobs((prev) => [...prev, ...page.rows]);
-      setNextCursor(page.nextCursor);
-    } finally {
-      setLoadingMore(false);
-    }
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload on tab/filter/tick/page
+  }, [activeBusinessId, refreshTick, tab, filter, page]);
 
   const filtered = jobs;
 
@@ -336,14 +336,13 @@ export function JobsPage() {
               ],
             }))}
           />
-          {nextCursor ? (
-            <div className="row" style={{ marginTop: 10 }}>
-              <button type="button" className="b ol" disabled={loadingMore} onClick={() => void loadMoreJobs()}>
-                {loadingMore ? 'Loading…' : 'Load more'}
-              </button>
-              <span className="mu">Showing {filtered.length}</span>
-            </div>
-          ) : null}
+          <TablePager
+            page={page}
+            pageSize={TABLE_PAGE_SIZE}
+            total={total}
+            disabled={loadingPage}
+            onChange={setPage}
+          />
         </>
       ) : (
         <div className="em">

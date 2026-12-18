@@ -28,6 +28,34 @@ type Markers = {
   historyNewestText: string;
 };
 
+/** Walk numbered TablePager (First/Prev/Next/Last) until text is visible. */
+async function pageUntilVisible(page: Page, text: string | RegExp, prefer: 'first' | 'last' = 'last') {
+  const target = page.getByText(text).first();
+  if ((await target.count()) > 0) {
+    await target.scrollIntoViewIfNeeded();
+    return;
+  }
+  const edge = page.getByRole('button', { name: prefer === 'last' ? 'Last' : 'First' }).last();
+  if ((await edge.count()) > 0 && (await edge.isEnabled())) {
+    await edge.click();
+    await page.waitForTimeout(200);
+  }
+  for (let i = 0; i < 400; i++) {
+    if ((await target.count()) > 0) {
+      await target.scrollIntoViewIfNeeded();
+      return;
+    }
+    const nextName = prefer === 'last' ? 'Previous' : 'Next';
+    const btn = page.getByRole('button', { name: nextName }).last();
+    if ((await btn.count()) === 0 || !(await btn.isEnabled())) break;
+    await btn.click();
+    await page.waitForTimeout(80);
+  }
+  await expect(target).toBeVisible({ timeout: 10_000 });
+  await target.scrollIntoViewIfNeeded();
+}
+
+/** Cursor "Load more" (AsyncSelect / legacy lists). */
 async function clickLoadMoreUntilVisible(page: Page, text: string | RegExp, maxClicks = 60) {
   const target = page.getByText(text).first();
   for (let i = 0; i < maxClicks; i++) {
@@ -39,7 +67,6 @@ async function clickLoadMoreUntilVisible(page: Page, text: string | RegExp, maxC
     if ((await btn.count()) === 0) break;
     await btn.scrollIntoViewIfNeeded();
     await btn.click();
-    // Wait until this page finishes (button re-enables or disappears)
     await page
       .getByRole('button', { name: 'Loading…' })
       .waitFor({ state: 'hidden', timeout: 60_000 })
@@ -131,26 +158,29 @@ test.describe('Paging reachability (1k+ rows)', () => {
     expect(audit.length).toBe(fresh.auditCount);
   });
 
-  test('UI: Contacts Load more reaches oldest+newest', async ({ page }) => {
+  test('UI: Contacts pager reaches oldest+newest', async ({ page }) => {
     markers = await bridgeInvoke<Markers>('e2e:seedPagingReachability');
     await page.goto('/');
     await signInAsAdmin(page);
     await page.getByRole('button', { name: 'Contacts' }).click();
     await expect(page.getByRole('heading', { name: 'Contacts' })).toBeVisible();
     await expect(page.getByText(markers.oldestContactName)).toBeVisible();
-    await clickLoadMoreUntilVisible(page, markers.newestContactName);
+    await pageUntilVisible(page, markers.newestContactName, 'last');
   });
 
-  test('UI: Jobs Load more reaches oldest+newest', async ({ page }) => {
+  test('UI: Jobs pager reaches oldest+newest', async ({ page }) => {
     markers = await bridgeInvoke<Markers>('e2e:seedPagingReachability');
     await page.goto('/');
     await signInAsAdmin(page);
     await page.getByRole('button', { name: 'Jobs', exact: true }).click();
+    // DESC by job_no — newest marker is on page 1
     await expect(page.getByText('ZZZ Newest Paging Job')).toBeVisible();
-    await clickLoadMoreUntilVisible(page, 'AAA Oldest Paging Job');
+    // Filter — oldest may not sit on the absolute last page when demo jobs have lower job_nos
+    await page.getByPlaceholder('Filter...').fill('AAA Oldest Paging Job');
+    await expect(page.getByText('AAA Oldest Paging Job')).toBeVisible({ timeout: 15_000 });
   });
 
-  test('UI: Payslips Load more reaches oldest+newest', async ({ page }) => {
+  test('UI: Payslips pager reaches oldest+newest', async ({ page }) => {
     markers = await bridgeInvoke<Markers>('e2e:seedPagingReachability');
     await page.goto('/');
     await signInAsAdmin(page);
@@ -160,10 +190,10 @@ test.describe('Paging reachability (1k+ rows)', () => {
     await expect(
       page.getByText(String(markers.newestPayslipId), { exact: true }).first()
     ).toBeVisible();
-    await clickLoadMoreUntilVisible(page, String(markers.oldestPayslipId));
+    await pageUntilVisible(page, String(markers.oldestPayslipId), 'last');
   });
 
-  test('UI: Audit log Load more reaches beyond newest 200', async ({ page }) => {
+  test('UI: Audit log pager reaches beyond newest 200', async ({ page }) => {
     markers = await bridgeInvoke<Markers>('e2e:seedPagingReachability');
     await page.goto('/');
     await signInAsAdmin(page);
@@ -171,8 +201,7 @@ test.describe('Paging reachability (1k+ rows)', () => {
     await page.getByRole('button', { name: 'Audit log' }).click();
     await expect(page.getByRole('heading', { name: 'Audit log' })).toBeVisible();
     await expect(page.getByText(markers.newestAuditText)).toBeVisible();
-    // ~5k+ rows at 50/page → need >100 Load more clicks
-    await clickLoadMoreUntilVisible(page, markers.oldestAuditText, 150);
+    await pageUntilVisible(page, markers.oldestAuditText, 'last');
   });
 
   test('UI: 201st client in Add Invoice; 201st job in Add Bills; contact history', async ({

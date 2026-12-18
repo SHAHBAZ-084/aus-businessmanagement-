@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { addDaysISO, formatDateAU, getTodayISO } from '../../shared/calc';
 import { TASK_STATUSES, WEEKDAY_NAMES } from '../../shared/constants';
+import { TABLE_PAGE_SIZE } from '../../shared/paging';
 import { LeaveEntry, Property, Task } from '../../shared/types';
 import { AsyncSelect } from '../components/AsyncSelect';
 import { makeContactLoadPage } from '../utils/asyncPickers';
 import { DataTable } from '../components/DataTable';
+import { TablePager } from '../components/TablePager';
 import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
 
@@ -38,8 +40,9 @@ export function TasksPage() {
   const bumpRefresh = useAppStore((s) => s.bumpRefresh);
 
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [loadingPage, setLoadingPage] = useState(false);
   const [taskStats, setTaskStats] = useState({
     overdue: 0,
     due_today: 0,
@@ -78,56 +81,53 @@ export function TasksPage() {
   const firstHour = Number(settings?.calendar_first_hour ?? 8);
   const lastHour = Number(settings?.calendar_last_hour ?? 16);
 
+  const tasksListQuery = (pageNo: number): Record<string, unknown> => {
+    const statusIdx = TASK_STATUSES.indexOf(tab as (typeof TASK_STATUSES)[number]);
+    const pageQuery: Record<string, unknown> = { limit: TABLE_PAGE_SIZE, page: pageNo };
+    if (tab === 'Active') pageQuery.activeOnly = true;
+    else if (tab === 'Completed') pageQuery.status = 3;
+    else if (statusIdx >= 0) pageQuery.status = statusIdx;
+    if (filter.trim()) pageQuery.q = filter.trim();
+    return pageQuery;
+  };
+
+  useEffect(() => {
+    setPage(1);
+  }, [activeBusinessId, tab, filter]);
+
   useEffect(() => {
     void (async () => {
-      const statusIdx = TASK_STATUSES.indexOf(tab as (typeof TASK_STATUSES)[number]);
-      const pageQuery: Record<string, unknown> = { limit: 50 };
-      if (tab === 'Active') pageQuery.activeOnly = true;
-      else if (tab === 'Completed') pageQuery.status = 3;
-      else if (statusIdx >= 0) pageQuery.status = statusIdx;
-
-      const [page, dash, p, leave, hols, presetList] = await Promise.all([
-        window.api.tasks.listPage(activeBusinessId, pageQuery),
-        window.api.reports.dashboard(activeBusinessId),
-        window.api.properties.list(activeBusinessId),
-        window.api.leave.list(activeBusinessId),
-        window.api.holidays.list(),
-        window.api.tasks.listPresets(activeBusinessId),
-      ]);
-      setTasks(page.rows);
-      setNextCursor(page.nextCursor);
-      const tb = (dash.tasks_breakdown as typeof taskStats) || {};
-      setTaskStats({
-        overdue: tb.overdue ?? 0,
-        due_today: tb.due_today ?? 0,
-        in_progress: tb.in_progress ?? 0,
-        completed: tb.completed ?? 0,
-      });
-      setProperties(p);
-      setLeaveEntries(leave);
-      setHolidayDates(new Set((hols as Array<{ date: string }>).map((h) => h.date)));
-      setPresets(
-        presetList as Array<{ id: number; name: string; payload: Record<string, unknown> }>
-      );
+      setLoadingPage(true);
+      try {
+        const [pg, dash, p, leave, hols, presetList] = await Promise.all([
+          window.api.tasks.listPage(activeBusinessId, tasksListQuery(page)),
+          window.api.reports.dashboard(activeBusinessId),
+          window.api.properties.list(activeBusinessId),
+          window.api.leave.list(activeBusinessId),
+          window.api.holidays.list(),
+          window.api.tasks.listPresets(activeBusinessId),
+        ]);
+        setTasks(pg.rows);
+        setTotal(pg.total ?? pg.rows.length);
+        const tb = (dash.tasks_breakdown as typeof taskStats) || {};
+        setTaskStats({
+          overdue: tb.overdue ?? 0,
+          due_today: tb.due_today ?? 0,
+          in_progress: tb.in_progress ?? 0,
+          completed: tb.completed ?? 0,
+        });
+        setProperties(p);
+        setLeaveEntries(leave);
+        setHolidayDates(new Set((hols as Array<{ date: string }>).map((h) => h.date)));
+        setPresets(
+          presetList as Array<{ id: number; name: string; payload: Record<string, unknown> }>
+        );
+      } finally {
+        setLoadingPage(false);
+      }
     })();
-  }, [activeBusinessId, refreshTick, tab]);
-
-  const loadMoreTasks = async () => {
-    if (!nextCursor || loadingMore) return;
-    setLoadingMore(true);
-    try {
-      const statusIdx = TASK_STATUSES.indexOf(tab as (typeof TASK_STATUSES)[number]);
-      const pageQuery: Record<string, unknown> = { limit: 50, cursor: nextCursor };
-      if (tab === 'Active') pageQuery.activeOnly = true;
-      else if (tab === 'Completed') pageQuery.status = 3;
-      else if (statusIdx >= 0) pageQuery.status = statusIdx;
-      const page = await window.api.tasks.listPage(activeBusinessId, pageQuery);
-      setTasks((prev) => [...prev, ...page.rows]);
-      setNextCursor(page.nextCursor);
-    } finally {
-      setLoadingMore(false);
-    }
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload on tab/filter/tick/page
+  }, [activeBusinessId, refreshTick, tab, filter, page]);
 
   const loadTaskContacts = useMemo(
     () => makeContactLoadPage(activeBusinessId),
@@ -161,14 +161,7 @@ export function TasksPage() {
 
   const active = tasks.filter((t) => t.status < 3);
 
-  const filtered = useMemo(() => {
-    let list = [...tasks];
-    if (filter) {
-      const q = filter.toLowerCase();
-      list = list.filter((t) => t.summary.toLowerCase().includes(q));
-    }
-    return list.sort((a, b) => (a.due_date || '').localeCompare(b.due_date || ''));
-  }, [tasks, filter]);
+  const filtered = tasks;
 
   const days = Array.from({ length: 7 }, (_, i) => addDaysISO(weekStart, i));
   const hours = Array.from({ length: lastHour - firstHour + 1 }, (_, i) => firstHour + i);
@@ -498,18 +491,14 @@ export function TasksPage() {
           }))}
         />
       ) : null}
-      {taskView === 'list' && nextCursor ? (
-        <div className="row" style={{ marginTop: 10 }}>
-          <button
-            type="button"
-            className="b ol"
-            disabled={loadingMore}
-            onClick={() => void loadMoreTasks()}
-          >
-            {loadingMore ? 'Loading…' : 'Load more'}
-          </button>
-          <span className="mu">Showing {filtered.length}</span>
-        </div>
+      {taskView === 'list' ? (
+        <TablePager
+          page={page}
+          pageSize={TABLE_PAGE_SIZE}
+          total={total}
+          disabled={loadingPage}
+          onChange={setPage}
+        />
       ) : null}
       {taskView === 'list' && !filtered.length ? (
         <div className="em">

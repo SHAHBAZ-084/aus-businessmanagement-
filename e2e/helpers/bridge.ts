@@ -1,18 +1,63 @@
+import fs from 'fs';
 import http from 'http';
+import path from 'path';
 
 const BRIDGE = 'http://127.0.0.1:17865';
 
-export async function bridgeInvoke<T = unknown>(
-  channel: string,
-  args: unknown[] = []
-): Promise<T> {
+function readTokenFromDisk(): string | null {
+  const candidates = [
+    path.join(process.cwd(), '.bridge-token'),
+    process.env.PBM_DATA_DIR ? path.join(process.env.PBM_DATA_DIR, 'bridge.token') : '',
+  ].filter(Boolean);
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p)) {
+        const t = fs.readFileSync(p, 'utf8').trim();
+        if (t) return t;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
+async function fetchToken(): Promise<string> {
+  const fromDisk = readTokenFromDisk();
+  if (fromDisk) return fromDisk;
+  return new Promise((resolve, reject) => {
+    const req = http.get(`${BRIDGE}/token`, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        try {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { token?: string };
+          if (!parsed.token) reject(new Error('no bridge token'));
+          else resolve(parsed.token);
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+    req.on('error', reject);
+  });
+}
+
+let sessionReady = false;
+
+async function rawInvoke<T = unknown>(channel: string, args: unknown[] = []): Promise<T> {
+  const token = await fetchToken();
   const body = JSON.stringify({ channel, args });
   return new Promise((resolve, reject) => {
     const req = http.request(
       `${BRIDGE}/invoke`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+          Authorization: `Bearer ${token}`,
+        },
       },
       (res) => {
         const chunks: Buffer[] = [];
@@ -33,6 +78,25 @@ export async function bridgeInvoke<T = unknown>(
     req.write(body);
     req.end();
   });
+}
+
+async function ensureSession(): Promise<void> {
+  if (sessionReady) return;
+  const res = await rawInvoke<{ ok: boolean }>('auth:login', ['admin', '1234']);
+  if (!res?.ok) throw new Error('E2E bridge auth:login failed');
+  // Elevate for Admin-only channels used by paging seed / audit walks
+  await rawInvoke('auth:login', ['admin', '1234']);
+  sessionReady = true;
+}
+
+export async function bridgeInvoke<T = unknown>(
+  channel: string,
+  args: unknown[] = []
+): Promise<T> {
+  if (channel !== 'auth:login' && channel !== 'auth:lock' && channel !== 'settings:getAll') {
+    await ensureSession();
+  }
+  return rawInvoke<T>(channel, args);
 }
 
 export async function walkAllPages<T>(

@@ -266,7 +266,9 @@ export interface Task {
   property_address?: string;
   contact_id: number | null;
   contact_name?: string;
+  /** Display name (from assignee contact, or 'Admin' when assignee_contact_id is null). */
   assignee: string;
+  assignee_contact_id?: number | null;
   due_date: string | null;
   due_hour: number | null;
   status: number;
@@ -326,7 +328,9 @@ export interface Bill {
   gst_cents: number;
   total_cents: number;
   priority: string;
+  /** Display name from chart_accounts join (legacy text kept unused). */
   chart_account: string;
+  chart_account_id?: number | null;
   job_no: number | null;
   paid_date: string | null;
   processed_by: string;
@@ -403,7 +407,9 @@ export interface Fee {
   type: string;
   value_cents: number;
   price_mode: PriceMode;
+  /** Display name from chart_accounts join. */
   account_name: string;
+  account_id?: number | null;
   active: number;
 }
 

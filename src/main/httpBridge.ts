@@ -1,4 +1,7 @@
 import http from 'http';
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import * as authSvc from './services/auth';
 import * as settingsSvc from './services/settings';
 import * as bizSvc from './services/businesses';
@@ -13,28 +16,156 @@ import * as accSvc from './services/accounts';
 import * as paySvc from './services/payroll';
 import * as reportSvc from './services/reports';
 import * as notifSvc from './services/notifications';
-import * as backupSvc from './services/backup';
 import * as docSvc from './services/documents';
 import * as auditSvc from './services/audit';
 import * as searchSvc from './services/search';
 import * as repeatingSvc from './services/repeating';
 import { seedPagingReachability } from '../seed/paging-reachability';
+import { getDataDir } from './db/paths';
+import {
+  assertChannelAllowed,
+  clearAdminElevation,
+  lockSession,
+  markSessionUnlocked,
+} from './sessionGate';
 
 export const BRIDGE_PORT = 17865;
+export const DEV_ORIGIN = 'http://localhost:5173';
 
 type Handler = (...args: any[]) => unknown | Promise<unknown>;
 
+/** Channels the dev/E2E bridge may invoke (no backup/auth-credential/business-delete). */
+export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
+  'auth:login',
+  'auth:lock',
+  'auth:getUsername',
+  'auth:clearAdmin',
+  'settings:getAll',
+  'settings:save',
+  'businesses:list',
+  'businesses:save',
+  'businesses:setLogo',
+  'businesses:removeLogo',
+  'lists:list',
+  'lists:save',
+  'lists:toggleActive',
+  'lists:delete',
+  'tax:listCodes',
+  'tax:saveCode',
+  'tax:listScales',
+  'tax:saveScale',
+  'tax:deleteScale',
+  'holidays:list',
+  'holidays:add',
+  'holidays:remove',
+  'contacts:listPage',
+  'contacts:stats',
+  'contacts:get',
+  'contacts:save',
+  'contacts:folio',
+  'contacts:archive',
+  'contacts:leaveBalances',
+  'contacts:addAttachment',
+  'contacts:listAttachments',
+  'contacts:nextEmployeeNo',
+  'properties:list',
+  'properties:save',
+  'properties:delete',
+  'leave:list',
+  'leave:preview',
+  'leave:record',
+  'leave:cancel',
+  'jobs:listPage',
+  'jobs:get',
+  'jobs:create',
+  'jobs:advance',
+  'jobs:listPresets',
+  'jobs:savePreset',
+  'jobs:deletePreset',
+  'tasks:listPage',
+  'tasks:save',
+  'tasks:setStatus',
+  'tasks:listPresets',
+  'tasks:savePreset',
+  'tasks:deletePreset',
+  'invoices:listPage',
+  'invoices:stats',
+  'invoices:get',
+  'invoices:create',
+  'invoices:previewCategoryNumber',
+  'invoices:markIssued',
+  'invoices:receivePayment',
+  'repeating:list',
+  'repeating:save',
+  'repeating:setActive',
+  'repeating:delete',
+  'repeating:generateDue',
+  'bills:listPage',
+  'bills:stats',
+  'bills:get',
+  'bills:create',
+  'bills:pay',
+  'bills:delete',
+  'transactions:listPage',
+  'transactions:stats',
+  'transactions:addReceipt',
+  'transactions:addPayment',
+  'transactions:reverse',
+  'transactions:parseBankCsv',
+  'payroll:defaultPeriod',
+  'payroll:calculateRun',
+  'payroll:previewPayslip',
+  'payroll:generatePayslip',
+  'payroll:listPayslipsPage',
+  'payroll:closePeriod',
+  'search:query',
+  'reports:dashboard',
+  'reports:run',
+  'reports:listSaved',
+  'reports:saveCustom',
+  'reports:runCustom',
+  'reports:exportCsv',
+  'notifications:list',
+  'notifications:dismiss',
+  'notifications:dismissAll',
+  'documents:render',
+  'documents:renderPayslipObj',
+  'documents:print',
+  'documents:savePdf',
+  'templates:list',
+  'templates:upload',
+  'templates:remove',
+  'templates:setNextInvoiceNo',
+  'portfolio:listFees',
+  'portfolio:saveFee',
+  'portfolio:applyAllFees',
+  'portfolio:listAccounts',
+  'portfolio:saveAccount',
+  'portfolio:removeAccounts',
+  'audit:listPage',
+  'audit:exportCsv',
+  'e2e:seedPagingReachability',
+]);
+
 const handlers: Record<string, Handler> = {
-  'auth:login': (username, password) => authSvc.verifyLogin(username, password),
-  'auth:changeCredentials': (current, newUser, newPass) =>
-    authSvc.changeCredentials(current, newUser, newPass),
-  'auth:lock': () => ({ ok: true }),
+  'auth:login': (username, password) => {
+    const res = authSvc.verifyLogin(username, password);
+    if (res.ok) markSessionUnlocked();
+    return res;
+  },
+  'auth:lock': () => {
+    lockSession();
+    return { ok: true };
+  },
+  'auth:clearAdmin': () => {
+    clearAdminElevation();
+    return { ok: true };
+  },
   'auth:getUsername': () => authSvc.getCurrentUsername(),
   'settings:getAll': () => settingsSvc.getAllSettings(),
   'settings:save': (partial) => settingsSvc.saveSettings(partial),
   'businesses:list': () => bizSvc.listBusinesses(),
   'businesses:save': (business) => bizSvc.saveBusiness(business),
-  'businesses:delete': (id) => bizSvc.deleteBusiness(id),
   'businesses:setLogo': (id, fileBytes, fileName) =>
     bizSvc.setBusinessLogo(id, fileBytes, fileName),
   'businesses:removeLogo': (id) => bizSvc.removeBusinessLogo(id),
@@ -132,17 +263,11 @@ const handlers: Record<string, Handler> = {
   'reports:listSaved': () => reportSvc.listSavedReports(),
   'reports:saveCustom': (name, def) => reportSvc.saveReportDefinition(name, def),
   'reports:runCustom': (def, businessId) => reportSvc.runCustomReport(def, businessId),
+  'reports:exportCsv': (reportKey, businessId, filters) =>
+    reportSvc.exportReportCsv(reportKey, businessId, filters || {}),
   'notifications:list': (businessId) => notifSvc.listNotifications(businessId),
   'notifications:dismiss': (key, businessId) => notifSvc.dismissNotification(key, businessId),
   'notifications:dismissAll': (businessId) => notifSvc.dismissAllNotifications(businessId),
-  'backup:status': () => backupSvc.getBackupStatus(),
-  'backup:runNow': () => backupSvc.runBackupNow(true),
-  'backup:saveSettings': (s) => backupSvc.saveBackupSettings(s),
-  'backup:history': () => backupSvc.listBackupHistory(),
-  'backup:restore': (filePath) => backupSvc.restoreBackupFromZip(filePath),
-  'backup:pickFolder': async () => null,
-  'backup:pickZip': async () => null,
-  'backup:openDriveLink': async () => false,
   'documents:render': (kind, id, businessId, templateId) =>
     docSvc.renderDocumentByKind(kind, id, businessId, templateId),
   'documents:renderPayslipObj': (payslip, templateName) =>
@@ -164,7 +289,6 @@ const handlers: Record<string, Handler> = {
     portfolioSvc.removeChartAccounts(ids, businessId),
   'audit:listPage': (query) => auditSvc.listAuditPage(query || {}),
   'audit:exportCsv': (query) => auditSvc.exportAuditCsv(query || {}),
-  // E2E-only bulk seed (gated). Used by Playwright paging reachability.
   'e2e:seedPagingReachability': () => {
     if (process.env.PBM_E2E !== '1' && !process.env.PBM_DATA_DIR) {
       throw new Error('e2e:seedPagingReachability is disabled outside E2E');
@@ -173,34 +297,138 @@ const handlers: Record<string, Handler> = {
   },
 };
 
-/**
- * Local-only JSON bridge so the Vite browser preview can call the same
- * handlers as Electron IPC when the desktop app is running.
- */
-export function startHttpBridge(): http.Server {
-  const server = http.createServer((req, res) => {
-    const origin = req.headers.origin || 'http://localhost:5173';
-    const cors: Record<string, string> = {
-      'Access-Control-Allow-Origin': origin,
+let bridgeToken: Buffer | null = null;
+let bridgeServer: http.Server | null = null;
+
+export function getBridgeTokenHex(): string | null {
+  return bridgeToken ? bridgeToken.toString('hex') : null;
+}
+
+export function shouldStartHttpBridge(opts?: {
+  isPackaged?: boolean;
+  env?: NodeJS.ProcessEnv;
+}): boolean {
+  const env = opts?.env ?? process.env;
+  const packaged = opts?.isPackaged ?? false;
+  if (packaged) return false;
+  return env.PBM_DEV_BRIDGE === '1';
+}
+
+function timingSafeEqualToken(provided: string, expected: Buffer): boolean {
+  try {
+    const got = Buffer.from(provided, 'utf8');
+    const exp = Buffer.from(expected.toString('hex'), 'utf8');
+    if (got.length !== exp.length) {
+      // Still compare to avoid leaking length via early return timing of crypto
+      const padded = Buffer.alloc(exp.length);
+      got.copy(padded);
+      crypto.timingSafeEqual(padded, exp);
+      return false;
+    }
+    return crypto.timingSafeEqual(got, exp);
+  } catch {
+    return false;
+  }
+}
+
+function extractBearerToken(header: string | string[] | undefined): string {
+  const raw = Array.isArray(header) ? header[0] : header || '';
+  const m = /^Bearer\s+(\S+)$/i.exec(raw.trim());
+  return m ? m[1] : '';
+}
+
+export function corsHeadersForOrigin(origin: string | undefined): Record<string, string> | null {
+  if (origin === DEV_ORIGIN) {
+    return {
+      'Access-Control-Allow-Origin': DEV_ORIGIN,
       'Access-Control-Allow-Methods': 'POST, OPTIONS, GET',
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      Vary: 'Origin',
     };
+  }
+  return null;
+}
+
+export function isAuthorizedBridgeToken(
+  authorizationHeader: string | string[] | undefined,
+  expected: Buffer | null
+): boolean {
+  if (!expected) return false;
+  return timingSafeEqualToken(extractBearerToken(authorizationHeader), expected);
+}
+
+/**
+ * Local-only JSON bridge for Vite browser preview / Playwright.
+ * Only starts when PBM_DEV_BRIDGE=1 and not packaged.
+ */
+export function startHttpBridge(): http.Server | null {
+  if (!shouldStartHttpBridge({ isPackaged: false, env: process.env })) {
+    console.log('HTTP API bridge disabled (set PBM_DEV_BRIDGE=1 for dev/E2E)');
+    return null;
+  }
+
+  bridgeToken = crypto.randomBytes(32);
+  const tokenHex = bridgeToken.toString('hex');
+  try {
+    const tokenPath = path.join(getDataDir(), 'bridge.token');
+    fs.mkdirSync(getDataDir(), { recursive: true });
+    fs.writeFileSync(tokenPath, tokenHex, { encoding: 'utf8', mode: 0o600 });
+    // Also project-local for Playwright helpers when PBM_DATA_DIR differs
+    fs.writeFileSync(path.join(process.cwd(), '.bridge-token'), tokenHex, {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch (err) {
+    console.error('Could not write bridge token file:', err);
+  }
+  console.log('HTTP API bridge token written (dev only)');
+
+  const server = http.createServer((req, res) => {
+    const origin = req.headers.origin;
+    const cors = corsHeadersForOrigin(typeof origin === 'string' ? origin : undefined);
+    const baseHeaders = cors || {};
 
     if (req.method === 'OPTIONS') {
+      if (!cors) {
+        res.writeHead(403);
+        res.end();
+        return;
+      }
       res.writeHead(204, cors);
       res.end();
       return;
     }
 
+    const authOk = isAuthorizedBridgeToken(req.headers.authorization, bridgeToken);
+
+    // Liveness only — no secrets. Token is never returned here.
     if (req.method === 'GET' && req.url === '/health') {
-      res.writeHead(200, { ...cors, 'Content-Type': 'application/json' });
+      res.writeHead(200, { ...baseHeaders, 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true }));
       return;
     }
 
+    // Token bootstrap for exact DEV_ORIGIN (CORS) or non-browser tooling (no Origin).
+    if (req.method === 'GET' && req.url === '/token') {
+      if (origin !== undefined && origin !== DEV_ORIGIN) {
+        res.writeHead(403);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { ...baseHeaders, 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ token: tokenHex }));
+      return;
+    }
+
     if (req.method !== 'POST' || req.url !== '/invoke') {
-      res.writeHead(404, cors);
+      res.writeHead(404, baseHeaders);
       res.end('Not found');
+      return;
+    }
+
+    if (!authOk) {
+      res.writeHead(401, { ...baseHeaders, 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }));
       return;
     }
 
@@ -215,23 +443,30 @@ export function startHttpBridge(): http.Server {
           const parsed = JSON.parse(body || '{}') as { channel?: string; args?: unknown[] };
           const channel = parsed.channel;
           if (!channel || typeof channel !== 'string') {
-            res.writeHead(400, { ...cors, 'Content-Type': 'application/json' });
+            res.writeHead(400, { ...baseHeaders, 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: 'channel required' }));
             return;
           }
+          if (!BRIDGE_ALLOW_CHANNELS.has(channel)) {
+            res.writeHead(403, { ...baseHeaders, 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: `Channel not allowed: ${channel}` }));
+            return;
+          }
+          assertChannelAllowed(channel);
           const fn = handlers[channel];
           if (!fn) {
-            res.writeHead(404, { ...cors, 'Content-Type': 'application/json' });
+            res.writeHead(404, { ...baseHeaders, 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: `Unknown channel: ${channel}` }));
             return;
           }
           const args = Array.isArray(parsed.args) ? parsed.args : [];
           const value = await Promise.resolve(fn(...args));
-          res.writeHead(200, { ...cors, 'Content-Type': 'application/json' });
+          res.writeHead(200, { ...baseHeaders, 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: true, result: value }));
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
-          res.writeHead(500, { ...cors, 'Content-Type': 'application/json' });
+          const status = /sign in required|Admin sign in required/i.test(message) ? 401 : 500;
+          res.writeHead(status, { ...baseHeaders, 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: false, error: message }));
         }
       })();
@@ -248,5 +483,20 @@ export function startHttpBridge(): http.Server {
     }
     console.error('HTTP bridge failed:', err);
   });
+  bridgeServer = server;
   return server;
+}
+
+export function stopHttpBridge(): void {
+  if (bridgeServer) {
+    bridgeServer.close();
+    bridgeServer = null;
+  }
+  bridgeToken = null;
+}
+
+/** Test helper: create an isolated bridge with a known token. */
+export function createBridgeTokenForTests(): string {
+  bridgeToken = crypto.randomBytes(32);
+  return bridgeToken.toString('hex');
 }

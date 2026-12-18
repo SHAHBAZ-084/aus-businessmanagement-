@@ -74,6 +74,7 @@ export default async function globalSetup(): Promise<void> {
     CN_TODAY: process.env.CN_TODAY,
     PBM_DATA_DIR: state.dataDir,
     PBM_E2E: '1',
+    PBM_DEV_BRIDGE: '1',
   };
 
   const vite = spawnDetached('npx', ['vite', '--host', '127.0.0.1', '--port', '5173'], childEnv);

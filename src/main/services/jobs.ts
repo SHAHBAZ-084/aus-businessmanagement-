@@ -6,11 +6,12 @@ import { Job, PriceMode, Task } from '../../shared/types';
 import { JOB_STATUSES } from '../../shared/constants';
 import { addDaysISO, calcDocumentLine, getTodayISO } from '../../shared/calc';
 import {
-  clampLimit,
   decodeCursor,
   encodeCursor,
+  offsetPageResult,
   PageQuery,
   PageResult,
+  resolveTablePage,
 } from '../../shared/paging';
 import { addAudit } from './audit';
 import { getAllSettings, nextCounter } from './settings';
@@ -35,37 +36,51 @@ export function listJobsPage(
   } = {},
   db: Database.Database = getDb()
 ): PageResult<Job> {
-  const limit = clampLimit(query.limit);
-  const cursor = decodeCursor(query.cursor);
-  const params: unknown[] = [businessId];
-  let sql = `SELECT ${JOB_LIST_COLS}
-       FROM jobs j
-       LEFT JOIN properties p ON p.id = j.property_id
-       LEFT JOIN contacts c ON c.id = j.client_id
-       LEFT JOIN contacts a ON a.id = j.assigned_contact_id
-       WHERE j.business_id = ?`;
+  const paging = resolveTablePage(query);
+  const limit = paging.limit;
+  const cursor = paging.useOffset ? null : decodeCursor(query.cursor);
+  const whereParams: unknown[] = [businessId];
+  let where = `WHERE j.business_id = ?`;
   if (query.activeOnly) {
-    sql += ' AND j.status < 4';
+    where += ' AND j.status < 4';
   } else if (query.status != null) {
-    sql += ' AND j.status = ?';
-    params.push(Number(query.status));
+    where += ' AND j.status = ?';
+    whereParams.push(Number(query.status));
   } else if (query.statusLt != null) {
-    sql += ' AND j.status < ?';
-    params.push(Number(query.statusLt));
+    where += ' AND j.status < ?';
+    whereParams.push(Number(query.statusLt));
   }
   if (query.q && String(query.q).trim()) {
     const raw = String(query.q).trim();
     const q = `%${raw.toLowerCase()}%`;
-    sql += ` AND (lower(j.summary) LIKE ? OR CAST(j.job_no AS TEXT) LIKE ?)`;
-    params.push(q, `%${raw}%`);
+    where += ` AND (lower(j.summary) LIKE ? OR CAST(j.job_no AS TEXT) LIKE ?)`;
+    whereParams.push(q, `%${raw}%`);
   }
   if (cursor && cursor[0] != null) {
-    sql += ' AND j.job_no < ?';
-    params.push(Number(cursor[0]));
+    where += ' AND j.job_no < ?';
+    whereParams.push(Number(cursor[0]));
   }
-  sql += ' ORDER BY j.job_no DESC LIMIT ?';
-  params.push(limit + 1);
-  const rows = db.prepare(sql).all(...params) as Job[];
+
+  const fromSql = `FROM jobs j
+       LEFT JOIN properties p ON p.id = j.property_id
+       LEFT JOIN contacts c ON c.id = j.client_id
+       LEFT JOIN contacts a ON a.id = j.assigned_contact_id
+       ${where}`;
+  const selectSql = `SELECT ${JOB_LIST_COLS}
+       ${fromSql}
+       ORDER BY j.job_no DESC`;
+
+  if (paging.useOffset) {
+    const total = (
+      db.prepare(`SELECT COUNT(*) AS n ${fromSql}`).get(...whereParams) as { n: number }
+    ).n;
+    const rows = db
+      .prepare(`${selectSql} LIMIT ? OFFSET ?`)
+      .all(...whereParams, limit, paging.offset) as Job[];
+    return offsetPageResult(rows, total, paging.page, limit);
+  }
+
+  const rows = db.prepare(`${selectSql} LIMIT ?`).all(...whereParams, limit + 1) as Job[];
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
   return {
@@ -243,15 +258,16 @@ export function advanceJob(
       const taskNo = nextCounter('next_task_no', db);
       db.prepare(
         `INSERT INTO tasks
-         (task_no, business_id, summary, property_id, contact_id, assignee, due_date, due_hour, status, priority, job_no)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 9, 0, ?, ?)`
+         (task_no, business_id, summary, property_id, contact_id, assignee, assignee_contact_id,
+          due_date, due_hour, status, priority, job_no)
+         VALUES (?, ?, ?, ?, ?, '', ?, ?, 9, 0, ?, ?)`
       ).run(
         taskNo,
         job.business_id,
         `Job #${jobNo}: ${job.summary}`,
         job.property_id,
         job.client_id,
-        assignee.name,
+        assignee.id,
         dueDate,
         job.priority,
         jobNo
@@ -358,7 +374,8 @@ export function advanceJob(
 }
 
 const TASK_LIST_COLS = `t.task_no, t.business_id, t.summary, t.property_id, t.contact_id,
-  t.assignee, t.due_date, t.due_hour, t.status, t.priority, t.job_no,
+  t.assignee_contact_id, t.due_date, t.due_hour, t.status, t.priority, t.job_no,
+  COALESCE(ac.name, CASE WHEN t.assignee_contact_id IS NULL THEN 'Admin' ELSE t.assignee END) AS assignee,
   p.address AS property_address,
   c.name AS contact_name`;
 
@@ -372,49 +389,63 @@ export function listTasksPage(
   } = {},
   db: Database.Database = getDb()
 ): PageResult<Task> {
-  const limit = clampLimit(query.limit);
-  const cursor = decodeCursor(query.cursor);
-  const params: unknown[] = [businessId];
-  let sql = `SELECT ${TASK_LIST_COLS}
-       FROM tasks t
-       LEFT JOIN properties p ON p.id = t.property_id
-       LEFT JOIN contacts c ON c.id = t.contact_id
-       WHERE t.business_id = ?`;
+  const paging = resolveTablePage(query);
+  const limit = paging.limit;
+  const cursor = paging.useOffset ? null : decodeCursor(query.cursor);
+  const whereParams: unknown[] = [businessId];
+  let where = `WHERE t.business_id = ?`;
   if (query.contactId != null) {
-    sql += ' AND t.contact_id = ?';
-    params.push(Number(query.contactId));
+    where += ' AND t.contact_id = ?';
+    whereParams.push(Number(query.contactId));
   }
   if (query.activeOnly) {
-    sql += ' AND t.status < 3';
+    where += ' AND t.status < 3';
   } else if (query.status != null) {
-    sql += ' AND t.status = ?';
-    params.push(Number(query.status));
+    where += ' AND t.status = ?';
+    whereParams.push(Number(query.status));
   }
   if (query.q && String(query.q).trim()) {
     const q = `%${String(query.q).trim().toLowerCase()}%`;
-    sql += ' AND lower(t.summary) LIKE ?';
-    params.push(q);
+    where += ' AND lower(t.summary) LIKE ?';
+    whereParams.push(q);
   }
   // Keyset on (due_date ASC NULLS LAST, task_no ASC)
   if (cursor && cursor.length >= 2) {
     const due = cursor[0] == null ? null : String(cursor[0]);
     const no = Number(cursor[1]);
     if (due == null) {
-      sql += ` AND t.due_date IS NULL AND t.task_no > ?`;
-      params.push(no);
+      where += ` AND t.due_date IS NULL AND t.task_no > ?`;
+      whereParams.push(no);
     } else {
-      sql += ` AND (
+      where += ` AND (
         (t.due_date IS NOT NULL AND t.due_date > ?)
         OR (t.due_date = ? AND t.task_no > ?)
         OR t.due_date IS NULL
       )`;
-      params.push(due, due, no);
+      whereParams.push(due, due, no);
     }
   }
-  sql += ` ORDER BY CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date ASC, t.task_no ASC
-           LIMIT ?`;
-  params.push(limit + 1);
-  const rows = db.prepare(sql).all(...params) as Task[];
+
+  const fromSql = `FROM tasks t
+       LEFT JOIN properties p ON p.id = t.property_id
+       LEFT JOIN contacts c ON c.id = t.contact_id
+       LEFT JOIN contacts ac ON ac.id = t.assignee_contact_id
+       ${where}`;
+  const selectSql = `SELECT ${TASK_LIST_COLS}
+       ${fromSql}
+       ORDER BY CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date ASC, t.task_no ASC`;
+
+  if (paging.useOffset) {
+    const total = (
+      db.prepare(`SELECT COUNT(*) AS n ${fromSql}`).get(...whereParams) as { n: number }
+    ).n;
+    const rows = db
+      .prepare(`${selectSql} LIMIT ? OFFSET ?`)
+      .all(...whereParams, limit, paging.offset) as Task[];
+    return offsetPageResult(rows, total, paging.page, limit);
+  }
+
+  const rows = db.prepare(`${selectSql} LIMIT ?`).all(...whereParams, limit + 1) as Task[];
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
   const last = page[page.length - 1];
@@ -427,6 +458,23 @@ export function listTasksPage(
   };
 }
 
+function resolveAssigneeContactId(
+  businessId: number,
+  assigneeContactId: number | null | undefined,
+  assigneeName: string | undefined,
+  db: Database.Database
+): number | null {
+  if (assigneeContactId != null) return Number(assigneeContactId);
+  const name = (assigneeName || '').trim();
+  if (!name || name.toLowerCase() === 'admin') return null;
+  const row = db
+    .prepare(
+      `SELECT id FROM contacts WHERE business_id = ? AND name = ? AND archived = 0 LIMIT 1`
+    )
+    .get(businessId, name) as { id: number } | undefined;
+  return row?.id ?? null;
+}
+
 export function saveTask(
   input: {
     task_no?: number;
@@ -434,7 +482,8 @@ export function saveTask(
     summary: string;
     property_id?: number | null;
     contact_id?: number | null;
-    assignee: string;
+    assignee?: string;
+    assignee_contact_id?: number | null;
     due_date?: string | null;
     due_hour?: number | null;
     status: number;
@@ -445,41 +494,48 @@ export function saveTask(
 ): { ok: boolean; error?: string; task?: Task } {
   const summary = (input.summary || '').trim();
   if (!summary) return { ok: false, error: 'Type a summary' };
+  const assigneeContactId = resolveAssigneeContactId(
+    input.business_id,
+    input.assignee_contact_id,
+    input.assignee,
+    db
+  );
 
   if (input.task_no) {
     db.prepare(
       `UPDATE tasks
-       SET summary = ?, property_id = ?, contact_id = ?, assignee = ?,
+       SET summary = ?, property_id = ?, contact_id = ?, assignee = '',
+           assignee_contact_id = ?,
            due_date = ?, due_hour = ?, status = ?, priority = ?
        WHERE task_no = ?`
     ).run(
       summary,
       input.property_id || null,
       input.contact_id || null,
-      input.assignee || 'Admin',
+      assigneeContactId,
       input.due_date || null,
       input.due_hour || null,
       input.status ?? 0,
       input.priority || 'Medium',
       input.task_no
     );
-    const t = db.prepare('SELECT * FROM tasks WHERE task_no = ?').get(input.task_no) as Task;
-    addAudit(`Admin updated task #${input.task_no}`, t.business_id, db);
-    return { ok: true, task: t };
+    addAudit(`Admin updated task #${input.task_no}`, input.business_id, db);
+    return { ok: true, task: listTasksPage(input.business_id, { q: summary, limit: 1 }, db).rows[0] };
   }
 
   const taskNo = nextCounter('next_task_no', db);
   db.prepare(
     `INSERT INTO tasks
-     (task_no, business_id, summary, property_id, contact_id, assignee, due_date, due_hour, status, priority, job_no)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     (task_no, business_id, summary, property_id, contact_id, assignee, assignee_contact_id,
+      due_date, due_hour, status, priority, job_no)
+     VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`
   ).run(
     taskNo,
     input.business_id,
     summary,
     input.property_id || null,
     input.contact_id || null,
-    input.assignee || 'Admin',
+    assigneeContactId,
     input.due_date || null,
     input.due_hour || null,
     input.status ?? 0,
@@ -487,7 +543,10 @@ export function saveTask(
     input.job_no || null
   );
   addAudit(`Admin created task: ${summary}`, input.business_id, db);
-  const t = db.prepare('SELECT * FROM tasks WHERE task_no = ?').get(taskNo) as Task;
+  const page = listTasksPage(input.business_id, { limit: 1 }, db);
+  const t =
+    page.rows.find((r) => r.task_no === taskNo) ||
+    (db.prepare('SELECT * FROM tasks WHERE task_no = ?').get(taskNo) as Task);
   return { ok: true, task: t };
 }
 

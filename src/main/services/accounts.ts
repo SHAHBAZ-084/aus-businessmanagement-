@@ -4,15 +4,21 @@ import Database from 'better-sqlite3';
 import { getDb, getSubFilesDir } from '../db';
 import { Bill, DocumentLineInput, Invoice, PriceMode, Transaction } from '../../shared/types';
 import { addDaysISO, calcDocumentLine, getTodayISO, sumDocumentLines } from '../../shared/calc';
-import { formatCategoryInvoiceNumber } from '../../shared/invoiceNumber';
+import { formatCategoryInvoiceNumber, invoiceNumberingMode } from '../../shared/invoiceNumber';
 import {
-  clampLimit,
   decodeCursor,
   encodeCursor,
+  offsetPageResult,
   PageQuery,
+  resolveTablePage,
   PageResult,
 } from '../../shared/paging';
 import { addAudit } from './audit';
+import {
+  buildBillSnapshot,
+  buildInvoiceSnapshot,
+  writeDocSnapshot,
+} from './docSnapshots';
 import { getAllSettings, nextCounter } from './settings';
 import { getEffectiveTaxRate } from './tax';
 
@@ -136,7 +142,7 @@ export function getBillStats(businessId: number, db: Database.Database = getDb()
          COALESCE(SUM(CASE WHEN paid_date IS NOT NULL THEN 1 ELSE 0 END), 0) AS paid,
          COALESCE(SUM(CASE WHEN paid_date IS NULL THEN total_cents ELSE 0 END), 0) AS total_due_cents
        FROM bills
-       WHERE business_id = ?`
+       WHERE business_id = ? AND voided_at IS NULL`
     )
     .get(today, today, businessId) as BillStats;
   return {
@@ -157,48 +163,62 @@ export function listInvoicesPage(
   } = {},
   db: Database.Database = getDb()
 ): PageResult<Invoice> {
-  const limit = clampLimit(query.limit);
-  const cursor = decodeCursor(query.cursor);
+  const paging = resolveTablePage(query);
+  const limit = paging.limit;
+  const cursor = paging.useOffset ? null : decodeCursor(query.cursor);
   const today = getTodayISO();
-  const params: unknown[] = [businessId];
-  let sql = `SELECT i.id, i.business_id, i.number, i.client_id, i.property_id, i.reference,
+  const whereParams: unknown[] = [businessId];
+  let where = `WHERE i.business_id = ?`;
+  const status = query.status || 'All';
+  if (status === 'Draft') {
+    where += ' AND i.is_draft = 1';
+  } else if (status === 'Paid') {
+    where += ' AND i.paid_date IS NOT NULL';
+  } else if (status === 'Overdue') {
+    where += ' AND i.paid_date IS NULL AND i.is_draft = 0 AND i.due_date < ?';
+    whereParams.push(today);
+  } else if (status === 'Due') {
+    // Due tab shows Due + Overdue unpaid issued invoices (matches prior UI)
+    where += ' AND i.paid_date IS NULL AND i.is_draft = 0';
+  }
+  if (query.dateFrom) {
+    where += ' AND i.issue_date >= ?';
+    whereParams.push(String(query.dateFrom));
+  }
+  if (query.dateTo) {
+    where += ' AND i.issue_date <= ?';
+    whereParams.push(String(query.dateTo));
+  }
+  if (cursor && cursor[0] != null && cursor[1] != null) {
+    where += ` AND (i.issue_date < ? OR (i.issue_date = ? AND i.id < ?))`;
+    whereParams.push(String(cursor[0]), String(cursor[0]), Number(cursor[1]));
+  }
+
+  const fromSql = `FROM invoices i
+             LEFT JOIN contacts c ON c.id = i.client_id
+             LEFT JOIN properties p ON p.id = i.property_id
+             ${where}`;
+  const selectSql = `SELECT i.id, i.business_id, i.number, i.client_id, i.property_id, i.reference,
                     i.issue_date, i.due_date, i.is_draft, i.paid_date, i.job_no, i.price_mode,
                     i.net_cents, i.gst_cents, i.total_cents,
                     c.name AS client_name,
                     p.address AS property_address,
                     p.building_name AS property_building
-             FROM invoices i
-             LEFT JOIN contacts c ON c.id = i.client_id
-             LEFT JOIN properties p ON p.id = i.property_id
-             WHERE i.business_id = ?`;
-  const status = query.status || 'All';
-  if (status === 'Draft') {
-    sql += ' AND i.is_draft = 1';
-  } else if (status === 'Paid') {
-    sql += ' AND i.paid_date IS NOT NULL';
-  } else if (status === 'Overdue') {
-    sql += ' AND i.paid_date IS NULL AND i.is_draft = 0 AND i.due_date < ?';
-    params.push(today);
-  } else if (status === 'Due') {
-    // Due tab shows Due + Overdue unpaid issued invoices (matches prior UI)
-    sql += ' AND i.paid_date IS NULL AND i.is_draft = 0';
-  }
-  if (query.dateFrom) {
-    sql += ' AND i.issue_date >= ?';
-    params.push(String(query.dateFrom));
-  }
-  if (query.dateTo) {
-    sql += ' AND i.issue_date <= ?';
-    params.push(String(query.dateTo));
-  }
-  if (cursor && cursor[0] != null && cursor[1] != null) {
-    sql += ` AND (i.issue_date < ? OR (i.issue_date = ? AND i.id < ?))`;
-    params.push(String(cursor[0]), String(cursor[0]), Number(cursor[1]));
-  }
-  sql += ` ORDER BY i.issue_date DESC, i.id DESC LIMIT ?`;
-  params.push(limit + 1);
+             ${fromSql}
+             ORDER BY i.issue_date DESC, i.id DESC`;
 
-  const rows = db.prepare(sql).all(...params) as Invoice[];
+  if (paging.useOffset) {
+    const total = (
+      db.prepare(`SELECT COUNT(*) AS n ${fromSql}`).get(...whereParams) as { n: number }
+    ).n;
+    const rows = db
+      .prepare(`${selectSql} LIMIT ? OFFSET ?`)
+      .all(...whereParams, limit, paging.offset) as Invoice[];
+    if (query.includeLines) attachInvoiceLines(rows, db);
+    return offsetPageResult(rows, total, paging.page, limit);
+  }
+
+  const rows = db.prepare(`${selectSql} LIMIT ?`).all(...whereParams, limit + 1) as Invoice[];
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
   if (query.includeLines) attachInvoiceLines(page, db);
@@ -337,7 +357,7 @@ export function createInvoice(
     let chartAccountId: number | null = null;
     let reference = input.reference?.trim() || 'General';
 
-    if (input.chart_account_id) {
+    if (invoiceNumberingMode() === 'category' && input.chart_account_id) {
       const allocated = allocateCategoryInvoiceNumber(
         input.business_id,
         Number(input.chart_account_id),
@@ -348,6 +368,7 @@ export function createInvoice(
       chartAccountId = allocated.account.id;
       if (!input.reference?.trim()) reference = allocated.account.name;
     } else {
+      // Spec / PBM_INVOICE_NUMBERING=business: per-business next_invoice_no
       const biz = db
         .prepare('SELECT next_invoice_no FROM businesses WHERE id = ?')
         .get(input.business_id) as { next_invoice_no: number };
@@ -355,6 +376,7 @@ export function createInvoice(
       db.prepare('UPDATE businesses SET next_invoice_no = next_invoice_no + 1 WHERE id = ?').run(
         input.business_id
       );
+      if (input.chart_account_id) chartAccountId = Number(input.chart_account_id);
     }
 
     const res = db
@@ -420,10 +442,18 @@ export function markInvoiceIssued(
   db: Database.Database = getDb()
 ): { ok: boolean } {
   db.transaction(() => {
+    const inv = db
+      .prepare('SELECT id, doc_snapshot_json FROM invoices WHERE number = ? AND business_id = ?')
+      .get(invoiceNumber, businessId) as
+      | { id: number; doc_snapshot_json: string | null }
+      | undefined;
     db.prepare('UPDATE invoices SET is_draft = 0 WHERE number = ? AND business_id = ?').run(
       invoiceNumber,
       businessId
     );
+    if (inv && !inv.doc_snapshot_json) {
+      writeDocSnapshot('invoices', 'id', inv.id, buildInvoiceSnapshot(inv.id, businessId, db), db);
+    }
     addAudit(`Admin marked invoice ${invoiceNumber} sent`, businessId, db);
   })();
   return { ok: true };
@@ -475,54 +505,70 @@ export function listBillsPage(
   } = {},
   db: Database.Database = getDb()
 ): PageResult<Bill> {
-  const limit = clampLimit(query.limit);
-  const cursor = decodeCursor(query.cursor);
+  const paging = resolveTablePage(query);
+  const limit = paging.limit;
+  const cursor = paging.useOffset ? null : decodeCursor(query.cursor);
   const today = getTodayISO();
   const windowDays = Math.max(0, Number(query.windowDays ?? 14));
   const windowEnd = addDaysISO(today, windowDays);
-  const params: unknown[] = [businessId];
-  let sql = `SELECT b.bill_no, b.business_id, b.supplier_id, b.property_id, b.reference,
-                    b.created_date, b.due_date, b.details, b.price_mode, b.net_cents, b.gst_cents,
-                    b.total_cents, b.priority, b.chart_account, b.job_no, b.paid_date,
-                    b.processed_by, b.attachment_path,
-                    c.name AS supplier_name,
-                    p.address AS property_address,
-                    o.name AS owner_name
-             FROM bills b
+  const whereParams: unknown[] = [businessId];
+  let where = `WHERE b.business_id = ? AND b.voided_at IS NULL`;
+  const status = query.status || 'All';
+  if (status === 'Paid') {
+    where += ' AND b.paid_date IS NOT NULL';
+  } else if (status === 'Overdue') {
+    where += ' AND b.paid_date IS NULL AND b.due_date < ?';
+    whereParams.push(today);
+  } else if (status === 'Future') {
+    where += ' AND b.paid_date IS NULL AND b.due_date > ?';
+    whereParams.push(windowEnd);
+  } else if (status === 'Due') {
+    // Unpaid and due within window (includes overdue)
+    where += ' AND b.paid_date IS NULL AND b.due_date <= ?';
+    whereParams.push(windowEnd);
+  }
+  if (query.dateFrom) {
+    where += ' AND b.created_date >= ?';
+    whereParams.push(String(query.dateFrom));
+  }
+  if (query.dateTo) {
+    where += ' AND b.created_date <= ?';
+    whereParams.push(String(query.dateTo));
+  }
+  if (cursor && cursor[0] != null && cursor[1] != null) {
+    where += ` AND (b.due_date < ? OR (b.due_date = ? AND b.bill_no < ?))`;
+    whereParams.push(String(cursor[0]), String(cursor[0]), Number(cursor[1]));
+  }
+
+  const fromSql = `FROM bills b
              LEFT JOIN contacts c ON c.id = b.supplier_id
              LEFT JOIN properties p ON p.id = b.property_id
              LEFT JOIN contacts o ON o.id = p.owner_contact_id
-             WHERE b.business_id = ?`;
-  const status = query.status || 'All';
-  if (status === 'Paid') {
-    sql += ' AND b.paid_date IS NOT NULL';
-  } else if (status === 'Overdue') {
-    sql += ' AND b.paid_date IS NULL AND b.due_date < ?';
-    params.push(today);
-  } else if (status === 'Future') {
-    sql += ' AND b.paid_date IS NULL AND b.due_date > ?';
-    params.push(windowEnd);
-  } else if (status === 'Due') {
-    // Unpaid and due within window (includes overdue)
-    sql += ' AND b.paid_date IS NULL AND b.due_date <= ?';
-    params.push(windowEnd);
-  }
-  if (query.dateFrom) {
-    sql += ' AND b.created_date >= ?';
-    params.push(String(query.dateFrom));
-  }
-  if (query.dateTo) {
-    sql += ' AND b.created_date <= ?';
-    params.push(String(query.dateTo));
-  }
-  if (cursor && cursor[0] != null && cursor[1] != null) {
-    sql += ` AND (b.due_date < ? OR (b.due_date = ? AND b.bill_no < ?))`;
-    params.push(String(cursor[0]), String(cursor[0]), Number(cursor[1]));
-  }
-  sql += ` ORDER BY b.due_date DESC, b.bill_no DESC LIMIT ?`;
-  params.push(limit + 1);
+             LEFT JOIN chart_accounts ca ON ca.id = b.chart_account_id
+             ${where}`;
+  const selectSql = `SELECT b.bill_no, b.business_id, b.supplier_id, b.property_id, b.reference,
+                    b.created_date, b.due_date, b.details, b.price_mode, b.net_cents, b.gst_cents,
+                    b.total_cents, b.priority, b.chart_account_id, b.job_no, b.paid_date,
+                    b.processed_by, b.attachment_path,
+                    COALESCE(ca.name, b.chart_account, '') AS chart_account,
+                    c.name AS supplier_name,
+                    p.address AS property_address,
+                    o.name AS owner_name
+             ${fromSql}
+             ORDER BY b.due_date DESC, b.bill_no DESC`;
 
-  const rows = db.prepare(sql).all(...params) as Bill[];
+  if (paging.useOffset) {
+    const total = (
+      db.prepare(`SELECT COUNT(*) AS n ${fromSql}`).get(...whereParams) as { n: number }
+    ).n;
+    const rows = db
+      .prepare(`${selectSql} LIMIT ? OFFSET ?`)
+      .all(...whereParams, limit, paging.offset) as Bill[];
+    if (query.includeLines) attachBillLines(rows, db);
+    return offsetPageResult(rows, total, paging.page, limit);
+  }
+
+  const rows = db.prepare(`${selectSql} LIMIT ?`).all(...whereParams, limit + 1) as Bill[];
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
   if (query.includeLines) attachBillLines(page, db);
@@ -563,11 +609,13 @@ function attachBillLines(bills: Bill[], db: Database.Database): void {
 export function getBill(billNo: number, db: Database.Database = getDb()): Bill | null {
   const row = db
     .prepare(
-      `SELECT b.*, c.name AS supplier_name, p.address AS property_address, o.name AS owner_name
+      `SELECT b.*, COALESCE(ca.name, b.chart_account, '') AS chart_account,
+              c.name AS supplier_name, p.address AS property_address, o.name AS owner_name
        FROM bills b
        LEFT JOIN contacts c ON c.id = b.supplier_id
        LEFT JOIN properties p ON p.id = b.property_id
        LEFT JOIN contacts o ON o.id = p.owner_contact_id
+       LEFT JOIN chart_accounts ca ON ca.id = b.chart_account_id
        WHERE b.bill_no = ?`
     )
     .get(billNo) as Bill | undefined;
@@ -592,7 +640,8 @@ export function saveBill(
     reference?: string;
     created_date?: string;
     priority?: string;
-    chart_account: string;
+    chart_account?: string;
+    chart_account_id?: number | null;
     job_no?: number | null;
     price_mode?: PriceMode;
     lines: Array<{
@@ -658,15 +707,33 @@ export function saveBill(
         .prepare('SELECT attachment_path FROM bills WHERE bill_no = ?')
         .get(input.replace_bill_no) as { attachment_path: string | null } | undefined;
       if (!attachmentPath && prev?.attachment_path) attachmentPath = prev.attachment_path;
-      db.prepare('DELETE FROM bills WHERE bill_no = ?').run(input.replace_bill_no);
+      db.prepare(
+        `UPDATE bills SET voided_at = datetime('now'), voided_reason = 'replaced'
+         WHERE bill_no = ?`
+      ).run(input.replace_bill_no);
     }
 
-    const billNo = input.replace_bill_no || nextCounter('next_bill_no', db);
+    // Edit & Replace always allocates a new number; never reuse the voided one.
+    const billNo = nextCounter('next_bill_no', db);
+    let chartAccountId = input.chart_account_id ?? null;
+    if (!chartAccountId && input.chart_account) {
+      const match = db
+        .prepare(
+          `SELECT id FROM chart_accounts
+           WHERE business_id = ? AND (name = ? OR CAST(number AS TEXT) = ?)
+           LIMIT 1`
+        )
+        .get(input.business_id, input.chart_account, input.chart_account) as
+        | { id: number }
+        | undefined;
+      chartAccountId = match?.id ?? null;
+    }
     db.prepare(
       `INSERT INTO bills
        (bill_no, business_id, supplier_id, property_id, reference, created_date, due_date, details,
-        price_mode, net_cents, gst_cents, total_cents, priority, chart_account, job_no, paid_date, processed_by, attachment_path)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'Admin', ?)`
+        price_mode, net_cents, gst_cents, total_cents, priority, chart_account, chart_account_id,
+        job_no, paid_date, processed_by, attachment_path)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, NULL, 'Admin', ?)`
     ).run(
       billNo,
       input.business_id,
@@ -681,10 +748,16 @@ export function saveBill(
       totals.gst_cents,
       totals.total_cents,
       input.priority || 'Normal',
-      input.chart_account || '',
+      chartAccountId,
       input.job_no || null,
       attachmentPath
     );
+    if (input.replace_bill_no) {
+      db.prepare('UPDATE bills SET replaced_by = ? WHERE bill_no = ?').run(
+        billNo,
+        input.replace_bill_no
+      );
+    }
 
     const insLine = db.prepare(
       `INSERT INTO bill_lines
@@ -704,6 +777,8 @@ export function saveBill(
         cl.total_cents
       );
     }
+
+    writeDocSnapshot('bills', 'bill_no', billNo, buildBillSnapshot(billNo, db), db);
 
     addAudit(`Admin added bill #${billNo}`, input.business_id, db);
 
@@ -784,8 +859,11 @@ export function deleteBill(billNo: number, db: Database.Database = getDb()): { o
   const b = getBill(billNo, db);
   if (!b) return { ok: false };
   const tx = db.transaction(() => {
-    db.prepare('UPDATE transactions SET bill_no = NULL WHERE bill_no = ?').run(billNo);
-    db.prepare('DELETE FROM bills WHERE bill_no = ?').run(billNo);
+    // Soft-delete: keep the row and number; exclude via voided_at in lists/totals.
+    db.prepare(
+      `UPDATE bills SET voided_at = datetime('now'), voided_reason = 'deleted'
+       WHERE bill_no = ?`
+    ).run(billNo);
     addAudit(`Admin deleted bill #${billNo}`, b.business_id, db);
   });
   tx();
@@ -827,7 +905,7 @@ export function getTransactionStats(
       `SELECT
          COALESCE(SUM(CASE WHEN type = 'Receipt' THEN amount_cents ELSE 0 END), 0) AS in_cents,
          COALESCE(SUM(CASE WHEN type = 'Payment' THEN amount_cents ELSE 0 END), 0) AS out_cents
-       FROM transactions WHERE business_id = ?${dateSql}`
+       FROM transactions WHERE business_id = ? AND voided_at IS NULL${dateSql}`
     )
     .get(...params) as { in_cents: number; out_cents: number };
   return {
@@ -841,26 +919,39 @@ export function listTransactionsPage(
   query: PageQuery & { dateFrom?: string; dateTo?: string; datePrefix?: string } = {},
   db: Database.Database = getDb()
 ): PageResult<Transaction> {
-  const limit = clampLimit(query.limit);
-  const cursor = decodeCursor(query.cursor);
-  const params: unknown[] = [businessId];
-  let sql = `SELECT t.audit_no, t.business_id, t.date, t.ref, t.type, t.contact_id, t.property_id,
+  const paging = resolveTablePage(query);
+  const limit = paging.limit;
+  const cursor = paging.useOffset ? null : decodeCursor(query.cursor);
+  const whereParams: unknown[] = [businessId];
+  let where = `WHERE t.business_id = ? AND t.voided_at IS NULL`;
+  where += transactionDateFilterSql(query, whereParams);
+  if (cursor && cursor[0] != null && cursor[1] != null) {
+    where += ` AND (t.date < ? OR (t.date = ? AND t.audit_no < ?))`;
+    whereParams.push(String(cursor[0]), String(cursor[0]), Number(cursor[1]));
+  }
+
+  const fromSql = `FROM transactions t
+             LEFT JOIN contacts c ON c.id = t.contact_id
+             LEFT JOIN properties p ON p.id = t.property_id
+             ${where}`;
+  const selectSql = `SELECT t.audit_no, t.business_id, t.date, t.ref, t.type, t.contact_id, t.property_id,
                     t.summary, t.amount_cents, t.invoice_id, t.bill_no,
                     c.name AS contact_name,
                     p.address AS property_address
-             FROM transactions t
-             LEFT JOIN contacts c ON c.id = t.contact_id
-             LEFT JOIN properties p ON p.id = t.property_id
-             WHERE t.business_id = ?`;
-  sql += transactionDateFilterSql(query, params);
-  if (cursor && cursor[0] != null && cursor[1] != null) {
-    sql += ` AND (t.date < ? OR (t.date = ? AND t.audit_no < ?))`;
-    params.push(String(cursor[0]), String(cursor[0]), Number(cursor[1]));
-  }
-  sql += ` ORDER BY t.date DESC, t.audit_no DESC LIMIT ?`;
-  params.push(limit + 1);
+             ${fromSql}
+             ORDER BY t.date DESC, t.audit_no DESC`;
 
-  const rows = db.prepare(sql).all(...params) as Transaction[];
+  if (paging.useOffset) {
+    const total = (
+      db.prepare(`SELECT COUNT(*) AS n ${fromSql}`).get(...whereParams) as { n: number }
+    ).n;
+    const rows = db
+      .prepare(`${selectSql} LIMIT ? OFFSET ?`)
+      .all(...whereParams, limit, paging.offset) as Transaction[];
+    return offsetPageResult(rows, total, paging.page, limit);
+  }
+
+  const rows = db.prepare(`${selectSql} LIMIT ?`).all(...whereParams, limit + 1) as Transaction[];
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
   return {
@@ -876,9 +967,9 @@ export function reverseTransaction(
   auditNo: number,
   db: Database.Database = getDb()
 ): { ok: boolean; error?: string } {
-  const tr = db.prepare('SELECT * FROM transactions WHERE audit_no = ?').get(auditNo) as
-    | Transaction
-    | undefined;
+  const tr = db
+    .prepare('SELECT * FROM transactions WHERE audit_no = ? AND voided_at IS NULL')
+    .get(auditNo) as Transaction | undefined;
   if (!tr) return { ok: false, error: 'Transaction not found' };
 
   const tx = db.transaction(() => {
@@ -888,7 +979,11 @@ export function reverseTransaction(
     if (tr.bill_no) {
       db.prepare('UPDATE bills SET paid_date = NULL WHERE bill_no = ?').run(tr.bill_no);
     }
-    db.prepare('DELETE FROM transactions WHERE audit_no = ?').run(auditNo);
+    // Soft-delete: keep original row; numbers never reused.
+    db.prepare(
+      `UPDATE transactions SET voided_at = datetime('now'), voided_reason = 'reversed'
+       WHERE audit_no = ?`
+    ).run(auditNo);
     addAudit(`Admin reversed transaction #${auditNo} (${tr.summary})`, tr.business_id, db);
   });
   tx();

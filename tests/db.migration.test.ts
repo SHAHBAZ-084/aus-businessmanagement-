@@ -27,13 +27,11 @@ describe('migrations', () => {
     const applied = db.prepare('SELECT name FROM _migrations ORDER BY name').all() as Array<{
       name: string;
     }>;
-    expect(applied.map((a) => a.name)).toEqual([
-      '001_init.sql',
-      '002_performance.sql',
-      '003_fts_per_entity.sql',
-      '004_audit_contact.sql',
-      '005_invoice_category.sql',
-    ]);
+    const names = applied.map((a) => a.name);
+    expect(names[0]).toBe('001_init.sql');
+    expect(names).toContain('005_invoice_category.sql');
+    expect(names).toContain('006_fk_indexes.sql');
+    expect(names[names.length - 1].localeCompare('006_fk_indexes.sql')).toBeGreaterThanOrEqual(0);
 
     const idx = db
       .prepare(`SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_%'`)

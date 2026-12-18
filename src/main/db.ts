@@ -26,7 +26,7 @@ const OPTIMIZE_MS = 3 * 60 * 60 * 1000; // every 3 hours
 
 export function applyConnectionPragmas(db: Database.Database): void {
   db.pragma('journal_mode = WAL');
-  db.pragma('synchronous = NORMAL');
+  db.pragma('synchronous = FULL');
   db.pragma('foreign_keys = ON');
   db.pragma('busy_timeout = 5000');
   db.pragma('temp_store = MEMORY');

@@ -12,11 +12,12 @@ import {
 } from '../../shared/types';
 import { diffDaysISO, getTodayISO } from '../../shared/calc';
 import {
-  clampLimit,
   decodeCursor,
   encodeCursor,
+  offsetPageResult,
   PageQuery,
   PageResult,
+  resolveTablePage,
 } from '../../shared/paging';
 import { addAudit } from './audit';
 import { getAllSettings } from './settings';
@@ -175,74 +176,72 @@ export function listContactsPage(
   const settings = getAllSettings(db);
   const today = getTodayISO();
   const alertDays = Number(settings.doc_expiry_alert_days || 90);
-  const limit = clampLimit(query.limit);
-  const cursor = decodeCursor(query.cursor);
+  const paging = resolveTablePage(query);
+  const limit = paging.limit;
+  const cursor = paging.useOffset ? null : decodeCursor(query.cursor);
   const type = query.type;
   const types = query.types?.length ? query.types : type ? [type] : undefined;
   const includeArchived = Boolean(query.includeArchived);
   const pickerMode = query.pickerMode;
-  let sql = `SELECT c.id, c.folio_code, c.business_id, c.type, c.name, c.first_name, c.last_name,
-                    c.salutation, c.company, c.mobile, c.work_phone, c.home_phone, c.email,
-                    c.additional_email, c.abn, c.billing_address, c.payment_terms_days,
-                    c.price_mode_default, c.gst_registered, c.website, c.trade_item_id,
-                    c.bill_account, c.bill_priority, c.label_item_ids, c.notes, c.payee,
-                    c.pay_bsb, c.pay_account, c.archived, li.name AS trade_name
-             FROM contacts c
-             LEFT JOIN list_items li ON li.id = c.trade_item_id
-             WHERE c.business_id = ?`;
-  const params: unknown[] = [businessId];
-  if (!includeArchived) sql += ' AND c.archived = 0';
+  const whereParams: unknown[] = [businessId];
+  let where = `WHERE c.business_id = ?`;
+  if (!includeArchived) where += ' AND c.archived = 0';
   if (types?.length) {
-    sql += ` AND c.type IN (${types.map(() => '?').join(',')})`;
-    params.push(...types);
+    where += ` AND c.type IN (${types.map(() => '?').join(',')})`;
+    whereParams.push(...types);
   }
   if (pickerMode === 'company') {
     // Company picker: only clients that have a company name filled in.
-    sql += ` AND trim(IFNULL(c.company, '')) != ''`;
+    where += ` AND trim(IFNULL(c.company, '')) != ''`;
   } else if (pickerMode === 'owner') {
     // Owner picker: only contacts with a person name (first and/or last).
-    sql += ` AND (trim(IFNULL(c.first_name, '')) != '' OR trim(IFNULL(c.last_name, '')) != '')`;
+    where += ` AND (trim(IFNULL(c.first_name, '')) != '' OR trim(IFNULL(c.last_name, '')) != '')`;
   }
   if (query.q && String(query.q).trim()) {
     const q = `%${String(query.q).trim().toLowerCase()}%`;
     if (pickerMode === 'company') {
-      sql += ` AND (
+      where += ` AND (
         lower(IFNULL(c.company,'')) LIKE ? OR lower(c.folio_code) LIKE ?
       )`;
-      params.push(q, q);
+      whereParams.push(q, q);
     } else if (pickerMode === 'owner') {
       const personExpr = `trim(IFNULL(c.first_name,'') || ' ' || IFNULL(c.last_name,''))`;
-      sql += ` AND (
+      where += ` AND (
         lower(${personExpr}) LIKE ?
         OR lower(IFNULL(c.first_name,'')) LIKE ?
         OR lower(IFNULL(c.last_name,'')) LIKE ?
         OR lower(c.folio_code) LIKE ?
       )`;
-      params.push(q, q, q, q);
+      whereParams.push(q, q, q, q);
     } else {
-      sql += ` AND (
+      where += ` AND (
         lower(c.name) LIKE ? OR lower(c.folio_code) LIKE ? OR lower(IFNULL(c.company,'')) LIKE ?
         OR lower(IFNULL(c.email,'')) LIKE ? OR lower(IFNULL(c.mobile,'')) LIKE ?
       )`;
-      params.push(q, q, q, q, q);
+      whereParams.push(q, q, q, q, q);
     }
   }
   if (cursor && cursor[0] != null) {
-    sql += ' AND c.id > ?';
-    params.push(Number(cursor[0]));
+    where += ' AND c.id > ?';
+    whereParams.push(Number(cursor[0]));
   }
-  sql += ' ORDER BY c.id ASC LIMIT ?';
-  params.push(limit + 1);
 
-  const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
-  const hasMore = rows.length > limit;
-  const page = hasMore ? rows.slice(0, limit) : rows;
-  const hydrated = hydrateContactSummariesBatch(page, alertDays, today, db);
+  const fromSql = `FROM contacts c
+             LEFT JOIN list_items li ON li.id = c.trade_item_id
+             ${where}`;
+  const selectSql = `SELECT c.id, c.folio_code, c.business_id, c.type, c.name, c.first_name, c.last_name,
+                    c.salutation, c.company, c.mobile, c.work_phone, c.home_phone, c.email,
+                    c.additional_email, c.abn, c.billing_address, c.payment_terms_days,
+                    c.price_mode_default, c.gst_registered, c.website, c.trade_item_id,
+                    c.bill_account, c.bill_priority, c.label_item_ids, c.notes, c.payee,
+                    c.pay_bsb, c.pay_account, c.archived, li.name AS trade_name
+             ${fromSql}
+             ORDER BY c.id ASC`;
 
   let summary:
     | { clients: number; contractors: number; employees: number; doc_alerts: number }
     | undefined;
-  if (query.withSummary && !cursor) {
+  if (query.withSummary && !cursor && (!paging.useOffset || paging.page === 1)) {
     const typeRows = db
       .prepare(
         `SELECT type, COUNT(*) AS n FROM contacts WHERE business_id = ? AND archived = 0 GROUP BY type`
@@ -268,6 +267,27 @@ export function listContactsPage(
       doc_alerts: Number(alertRow?.n || 0),
     };
   }
+
+  if (paging.useOffset) {
+    const total = (
+      db.prepare(`SELECT COUNT(*) AS n ${fromSql}`).get(...whereParams) as { n: number }
+    ).n;
+    const rows = db
+      .prepare(`${selectSql} LIMIT ? OFFSET ?`)
+      .all(...whereParams, limit, paging.offset) as Array<Record<string, unknown>>;
+    const hydrated = hydrateContactSummariesBatch(rows, alertDays, today, db);
+    return {
+      ...offsetPageResult(hydrated, total, paging.page, limit),
+      ...(summary ? { summary } : {}),
+    };
+  }
+
+  const rows = db
+    .prepare(`${selectSql} LIMIT ?`)
+    .all(...whereParams, limit + 1) as Array<Record<string, unknown>>;
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  const hydrated = hydrateContactSummariesBatch(page, alertDays, today, db);
 
   return {
     rows: hydrated,

@@ -12,13 +12,15 @@ import {
   splitLeaveHoursInPeriod,
 } from '../../shared/calc';
 import {
-  clampLimit,
   decodeCursor,
   encodeCursor,
+  offsetPageResult,
   PageQuery,
   PageResult,
+  resolveTablePage,
 } from '../../shared/paging';
 import { addAudit } from './audit';
+import { buildPayslipSnapshot, writeDocSnapshot } from './docSnapshots';
 import { getContact, computeEmployeeLeaveBalances } from './contacts';
 import { listItemsByKey } from './lists';
 import { listPublicHolidays } from './holidays';
@@ -338,6 +340,7 @@ export function generatePayslip(
     );
 
   slip.id = Number(res.lastInsertRowid);
+  writeDocSnapshot('payslips', 'id', slip.id, buildPayslipSnapshot(slip.id, db), db);
   addAudit(
     `Admin generated payslip for ${slip.employee_name} (${formatDateAU(slip.period_start)} - ${formatDateAU(slip.period_end)})`,
     slip.business_id,
@@ -452,31 +455,47 @@ export function listPayslipsPage(
   query: PageQuery & { dateFrom?: string; dateTo?: string } = {},
   db: Database.Database = getDb()
 ): PageResult<Payslip> {
-  const limit = clampLimit(query.limit);
-  const cursor = decodeCursor(query.cursor);
-  const params: unknown[] = [businessId];
-  let sql = `SELECT p.id, p.business_id, p.employee_id, p.template_name, p.period_start, p.period_end,
+  const paging = resolveTablePage(query);
+  const limit = paging.limit;
+  const cursor = paging.useOffset ? null : decodeCursor(query.cursor);
+  const whereParams: unknown[] = [businessId];
+  let where = `WHERE p.business_id = ?`;
+  if (query.dateFrom) {
+    where += ' AND p.date_paid >= ?';
+    whereParams.push(String(query.dateFrom));
+  }
+  if (query.dateTo) {
+    where += ' AND p.date_paid <= ?';
+    whereParams.push(String(query.dateTo));
+  }
+  if (cursor && cursor[0] != null && cursor[1] != null) {
+    where += ` AND (p.date_paid < ? OR (p.date_paid = ? AND p.id < ?))`;
+    whereParams.push(String(cursor[0]), String(cursor[0]), Number(cursor[1]));
+  }
+
+  const fromSql = `FROM payslips p
+             JOIN contacts c ON c.id = p.employee_id
+             ${where}`;
+  const selectSql = `SELECT p.id, p.business_id, p.employee_id, p.template_name, p.period_start, p.period_end,
                     p.date_paid, p.lines_json, p.gross_cents, p.ote_cents, p.tax_cents, p.tax_method,
                     p.scale_id, p.super_cents, p.net_cents, p.hours, p.ytd_gross_cents, p.ytd_tax_cents,
                     p.ytd_super_cents, p.leave_json, c.name AS employee_name
-             FROM payslips p
-             JOIN contacts c ON c.id = p.employee_id
-             WHERE p.business_id = ?`;
-  if (query.dateFrom) {
-    sql += ' AND p.date_paid >= ?';
-    params.push(String(query.dateFrom));
+             ${fromSql}
+             ORDER BY p.date_paid DESC, p.id DESC`;
+
+  if (paging.useOffset) {
+    const total = (
+      db.prepare(`SELECT COUNT(*) AS n ${fromSql}`).get(...whereParams) as { n: number }
+    ).n;
+    const rows = db
+      .prepare(`${selectSql} LIMIT ? OFFSET ?`)
+      .all(...whereParams, limit, paging.offset) as Array<Record<string, unknown>>;
+    return offsetPageResult(rows.map(mapPayslipRow), total, paging.page, limit);
   }
-  if (query.dateTo) {
-    sql += ' AND p.date_paid <= ?';
-    params.push(String(query.dateTo));
-  }
-  if (cursor && cursor[0] != null && cursor[1] != null) {
-    sql += ` AND (p.date_paid < ? OR (p.date_paid = ? AND p.id < ?))`;
-    params.push(String(cursor[0]), String(cursor[0]), Number(cursor[1]));
-  }
-  sql += ` ORDER BY p.date_paid DESC, p.id DESC LIMIT ?`;
-  params.push(limit + 1);
-  const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
+
+  const rows = db
+    .prepare(`${selectSql} LIMIT ?`)
+    .all(...whereParams, limit + 1) as Array<Record<string, unknown>>;
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
   const mapped = page.map(mapPayslipRow);

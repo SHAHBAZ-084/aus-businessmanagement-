@@ -95,15 +95,20 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   bootstrap: async () => {
-    const [businesses, settings] = await Promise.all([
-      window.api.businesses.list(),
-      window.api.settings.getAll(),
-    ]);
+    const settings = await window.api.settings.getAll();
+    get().applyTheme(settings.theme || 'auto');
+    let businesses: Business[] = [];
+    try {
+      businesses = await window.api.businesses.list();
+    } catch {
+      // Not signed in yet — lock screen only needs theme from settings
+      set({ settings });
+      return;
+    }
     const lastId = Number(settings.last_business_id || businesses[0]?.id || 1);
     const activeId = businesses.some((b) => b.id === lastId)
       ? lastId
       : businesses[0]?.id || 1;
-    get().applyTheme(settings.theme || 'auto');
     applyBusinessCss(businesses, activeId);
     set({ businesses, settings, activeBusinessId: activeId });
   },
@@ -143,6 +148,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     const nextAdminUnlocked = m === 'adm' || m === 'port' ? s.adminUnlocked : false;
+    if (!nextAdminUnlocked && s.adminUnlocked) {
+      void window.api?.auth?.clearAdmin?.();
+    }
     set({
       module: m,
       adminUnlocked: nextAdminUnlocked,
@@ -170,6 +178,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setReportView: (reportView) => set({ reportView }),
 
   lockScreen: () => {
+    void window.api?.auth?.lock?.();
     set({
       locked: true,
       lockTitle: 'Screen locked',

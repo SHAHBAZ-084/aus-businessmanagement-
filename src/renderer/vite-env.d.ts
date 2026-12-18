@@ -26,6 +26,14 @@ import type {
 
 type OkResult<T = unknown> = { ok: boolean; error?: string } & T;
 
+type ListPageResult<T> = {
+  rows: T[];
+  nextCursor: string | null;
+  total?: number;
+  page?: number;
+  pageSize?: number;
+};
+
 interface WindowApi {
   auth: {
     login: (username: string, password: string) => Promise<{ ok: boolean; username?: string }>;
@@ -35,6 +43,7 @@ interface WindowApi {
       newPass: string
     ) => Promise<OkResult>;
     lock: () => Promise<{ ok: boolean }>;
+    clearAdmin: () => Promise<{ ok: boolean }>;
     getUsername: () => Promise<string>;
   };
   settings: {
@@ -76,7 +85,7 @@ interface WindowApi {
     listPage: (
       businessId: number,
       query?: Record<string, unknown>
-    ) => Promise<{ rows: Contact[]; nextCursor: string | null }>;
+    ) => Promise<ListPageResult<Contact> & { summary?: { clients: number; contractors: number; employees: number; doc_alerts: number } }>;
     stats: (businessId: number) => Promise<{
       clients: number;
       contractors: number;
@@ -136,7 +145,7 @@ interface WindowApi {
     listPage: (
       businessId: number,
       query?: Record<string, unknown>
-    ) => Promise<{ rows: Job[]; nextCursor: string | null }>;
+    ) => Promise<ListPageResult<Job>>;
     get: (no: number) => Promise<Job | null>;
     create: (job: Record<string, unknown>) => Promise<OkResult<{ job?: Job }>>;
     advance: (no: number, payload: Record<string, unknown>) => Promise<OkResult>;
@@ -152,7 +161,7 @@ interface WindowApi {
     listPage: (
       businessId: number,
       query?: Record<string, unknown>
-    ) => Promise<{ rows: Task[]; nextCursor: string | null }>;
+    ) => Promise<ListPageResult<Task>>;
     save: (task: Record<string, unknown>) => Promise<OkResult<{ task?: Task }>>;
     setStatus: (no: number, status: number) => Promise<OkResult>;
     listPresets: (businessId: number) => Promise<unknown[]>;
@@ -167,7 +176,7 @@ interface WindowApi {
     listPage: (
       businessId: number,
       query?: Record<string, unknown>
-    ) => Promise<{ rows: Invoice[]; nextCursor: string | null }>;
+    ) => Promise<ListPageResult<Invoice>>;
     stats: (businessId: number) => Promise<{
       overdue: number;
       due: number;
@@ -235,7 +244,7 @@ interface WindowApi {
     listPage: (
       businessId: number,
       query?: Record<string, unknown>
-    ) => Promise<{ rows: Bill[]; nextCursor: string | null }>;
+    ) => Promise<ListPageResult<Bill>>;
     stats: (businessId: number) => Promise<{
       overdue: number;
       due: number;
@@ -251,7 +260,7 @@ interface WindowApi {
     listPage: (
       businessId: number,
       query?: Record<string, unknown>
-    ) => Promise<{ rows: Transaction[]; nextCursor: string | null }>;
+    ) => Promise<ListPageResult<Transaction>>;
     stats: (
       businessId: number,
       query?: Record<string, unknown>
@@ -306,7 +315,7 @@ interface WindowApi {
     listPayslipsPage: (
       businessId: number,
       query?: Record<string, unknown>
-    ) => Promise<{ rows: Payslip[]; nextCursor: string | null }>;
+    ) => Promise<ListPageResult<Payslip>>;
     closePeriod: (
       businessId: number,
       periodStart: string,
@@ -340,7 +349,15 @@ interface WindowApi {
       title: string;
       columns: string[];
       rows: Array<{ cells: Array<string | number> }>;
+      nextCursor?: string | null;
+      totals?: Record<string, number | string>;
+      totalRowCount?: number;
     }>;
+    exportCsv: (
+      reportKey: string,
+      businessId: number,
+      filters?: Record<string, unknown>
+    ) => Promise<string>;
     listSaved: () => Promise<unknown[]>;
     saveCustom: (name: string, def: Record<string, unknown>) => Promise<OkResult>;
     runCustom: (
@@ -405,7 +422,7 @@ interface WindowApi {
   audit: {
     listPage: (
       query?: Record<string, unknown>
-    ) => Promise<{ rows: AuditEntry[]; nextCursor: string | null }>;
+    ) => Promise<ListPageResult<AuditEntry>>;
     exportCsv: (query?: Record<string, unknown>) => Promise<string>;
   };
 }

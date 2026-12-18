@@ -4,11 +4,13 @@
   "description": "Property Business Management - Offline Desktop Application",
   "main": "dist-electron/main/index.js",
   "scripts": {
-    "dev": "concurrently -k \"vite\" \"wait-on tcp:5173 && tsc -p tsconfig.electron.json && electron .\"",
+    "dev": "concurrently -k \"vite\" \"wait-on tcp:5173 && tsc -p tsconfig.electron.json && node scripts/run-electron-dev.mjs\"",
     "build": "vite build && tsc -p tsconfig.electron.json",
     "preview": "vite preview",
-    "package": "npm run build && electron-builder --win nsis",
+    "package": "npm run build && electron-builder --win",
+    "package:dir": "npm run build && electron-builder --win dir",
     "seed:demo": "tsx src/seed/run-demo.ts",
+    "seed:volume": "tsx src/seed/run-volume.ts",
     "seed:stress": "node scripts/seed-stress.mjs",
     "seed:stress:full": "node scripts/seed-stress.mjs --full",
     "test": "vitest run",
@@ -45,7 +47,7 @@
   "build": {
     "appId": "com.propertybusinessmanagement.app",
     "productName": "Property Business Management",
-    "npmRebuild": false,
+    "npmRebuild": true,
     "directories": {
       "output": "release"
     },
@@ -68,19 +70,31 @@
           "arch": [
             "x64"
           ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
         }
       ],
-      "icon": "assets/icon.ico"
+      "icon": "assets/icon.ico",
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-Portable.${ext}"
     },
     "nsis": {
       "oneClick": false,
+      "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Property Business Management",
       "installerIcon": "assets/icon.ico",
       "uninstallerIcon": "assets/icon.ico",
-      "installerHeaderIcon": "assets/icon.ico"
+      "installerHeaderIcon": "assets/icon.ico",
+      "artifactName": "${productName}-Setup-${version}.${ext}"
     }
   }
 }

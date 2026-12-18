@@ -8,6 +8,7 @@ import {
   getTodayISO,
 } from '../../shared/calc';
 import { JOB_STATUSES, TASK_STATUSES } from '../../shared/constants';
+import { clampLimit, decodeCursor, encodeCursor } from '../../shared/paging';
 import { getAllSettings } from './settings';
 import { listContactsPage, getContactFolio } from './contacts';
 import type { Contact } from '../../shared/types';
@@ -16,12 +17,30 @@ import { calculatePayRun } from './payroll';
 import { getBackupStatus } from './backup';
 import { listLeaveEntries } from './leave';
 
+/** Page size for report row streams (never silently hide rows — use Load more). */
+export const REPORT_PAGE_SIZE = 100;
+
 export interface ReportResult {
   key: string;
   title: string;
   columns: string[];
   rows: Array<{ cells: Array<string | number>; raw?: Record<string, unknown> }>;
+  nextCursor?: string | null;
+  /** SQL aggregate totals (not derived from the loaded page). */
+  totals?: Record<string, number | string>;
+  totalRowCount?: number;
 }
+
+export type ReportFilters = {
+  from?: string;
+  to?: string;
+  contactId?: number;
+  period?: string;
+  cursor?: string | null;
+  limit?: number;
+  /** When true, return every matching row (export path). Prefer streamExportReport. */
+  exportAll?: boolean;
+};
 
 export function getDashboardData(
   businessId: number,
@@ -79,13 +98,13 @@ export function getDashboardData(
       `SELECT
          COALESCE(SUM(CASE WHEN paid_date IS NULL THEN total_cents ELSE 0 END), 0) AS bills_due_cents,
          COALESCE(SUM(CASE WHEN paid_date IS NULL AND due_date < ? THEN 1 ELSE 0 END), 0) AS bills_overdue
-       FROM bills WHERE business_id = ?`
+       FROM bills WHERE business_id = ? AND voided_at IS NULL`
     )
     .get(today, businessId) as { bills_due_cents: number; bills_overdue: number };
 
-  const taskFilter = staffName ? ' AND assignee = ?' : '';
-  const taskParams: unknown[] = staffName
-    ? [today, today, businessId, staffName]
+  const taskFilter = staffContactId ? ' AND assignee_contact_id = ?' : '';
+  const taskParams: unknown[] = staffContactId
+    ? [today, today, businessId, staffContactId]
     : [today, today, businessId];
   const taskAgg = db
     .prepare(
@@ -294,37 +313,63 @@ function sqlInRangeClause(
   return { clause: parts.length ? ` AND ${parts.join(' AND ')}` : '', params };
 }
 
+function reportPageLimit(filters: ReportFilters): number {
+  if (filters.exportAll) return 1_000_000;
+  return clampLimit(filters.limit ?? REPORT_PAGE_SIZE);
+}
+
 export function runReport(
   reportKey: string,
   businessId: number,
-  filters: { from?: string; to?: string; contactId?: number; period?: string } = {},
+  filters: ReportFilters = {},
   db: Database.Database = getDb()
 ): ReportResult {
   const today = getTodayISO();
   const range = periodToRange(filters.period);
   const from = filters.from || range.from;
   const to = filters.to || range.to;
+  const limit = reportPageLimit(filters);
+  const cursor = decodeCursor(filters.cursor);
 
   if (reportKey === 'jobs_by_property' || reportKey === 'jobs_by_assignee') {
+    const orderSql =
+      reportKey === 'jobs_by_property'
+        ? `ORDER BY IFNULL(p.address,''), j.job_no`
+        : `ORDER BY IFNULL(a.name,'Unassigned'), j.job_no`;
+    let where = 'WHERE j.business_id = ?';
+    const params: unknown[] = [businessId];
+    if (cursor && cursor[0] != null) {
+      where += ' AND j.job_no > ?';
+      params.push(Number(cursor[0]));
+    }
+    const totalRowCount = (
+      db.prepare(`SELECT COUNT(*) AS n FROM jobs j WHERE j.business_id = ?`).get(businessId) as {
+        n: number;
+      }
+    ).n;
     const jobs = db
       .prepare(
-        `SELECT j.*, p.address AS property_address, a.name AS assigned_name
+        `SELECT j.job_no, j.summary, j.due_date, j.status, j.quote_total_cents,
+                p.address AS property_address, a.name AS assigned_name
          FROM jobs j
          LEFT JOIN properties p ON p.id = j.property_id
          LEFT JOIN contacts a ON a.id = j.assigned_contact_id
-         WHERE j.business_id = ?`
+         ${where}
+         ${orderSql}
+         LIMIT ?`
       )
-      .all(businessId) as Array<Record<string, unknown>>;
+      .all(...params, limit + 1) as Array<Record<string, unknown>>;
+    const hasMore = jobs.length > limit;
+    const page = hasMore ? jobs.slice(0, limit) : jobs;
+    const nextCursor =
+      hasMore && page.length ? encodeCursor([Number(page[page.length - 1].job_no)]) : null;
 
     if (reportKey === 'jobs_by_property') {
-      jobs.sort((x, y) =>
-        String(x.property_address || '').localeCompare(String(y.property_address || ''))
-      );
       return {
         key: reportKey,
         title: 'Jobs - Sorted by Property',
         columns: ['Job #', 'Property', 'Summary', 'Assigned', 'Due', 'Status'],
-        rows: jobs.map((j) => ({
+        rows: page.map((j) => ({
           cells: [
             Number(j.job_no),
             String(j.property_address || '–').split(',')[0],
@@ -334,17 +379,16 @@ export function runReport(
             JOB_STATUSES[Number(j.status)],
           ],
         })),
+        nextCursor,
+        totalRowCount,
       };
     }
 
-    jobs.sort((x, y) =>
-      String(x.assigned_name || 'Unassigned').localeCompare(String(y.assigned_name || 'Unassigned'))
-    );
     return {
       key: reportKey,
       title: 'Jobs - Sorted by Contractor or Staff',
       columns: ['Assigned', 'Job #', 'Summary', 'Due', 'Status', '>Quote'],
-      rows: jobs.map((j) => ({
+      rows: page.map((j) => ({
         cells: [
           String(j.assigned_name || 'Unassigned'),
           Number(j.job_no),
@@ -354,27 +398,51 @@ export function runReport(
           formatMoney(Number(j.quote_total_cents || 0)),
         ],
       })),
+      nextCursor,
+      totalRowCount,
     };
   }
 
   if (reportKey === 'tasks') {
+    let where = 'WHERE t.business_id = ?';
+    const params: unknown[] = [businessId];
+    if (cursor && cursor[0] != null) {
+      where += ' AND t.task_no > ?';
+      params.push(Number(cursor[0]));
+    }
+    const totalRowCount = (
+      db.prepare(`SELECT COUNT(*) AS n FROM tasks t WHERE t.business_id = ?`).get(businessId) as {
+        n: number;
+      }
+    ).n;
     const rows = db
-      .prepare('SELECT * FROM tasks WHERE business_id = ? ORDER BY task_no ASC')
-      .all(businessId) as Array<Record<string, unknown>>;
+      .prepare(
+        `SELECT t.task_no, t.summary, t.assignee, t.due_date, t.priority, t.status
+         FROM tasks t
+         ${where}
+         ORDER BY t.task_no ASC
+         LIMIT ?`
+      )
+      .all(...params, limit + 1) as Array<Record<string, unknown>>;
+    const hasMore = rows.length > limit;
+    const page = hasMore ? rows.slice(0, limit) : rows;
     return {
       key: reportKey,
       title: 'Tasks',
       columns: ['Task #', 'Summary', 'Assigned', 'Due', 'Priority', 'Status'],
-      rows: rows.map((t) => ({
+      rows: page.map((t) => ({
         cells: [
           Number(t.task_no),
           String(t.summary),
-          String(t.assignee),
+          String(t.assignee || 'Admin'),
           formatDateAU(t.due_date as string | null),
           String(t.priority),
           TASK_STATUSES[Number(t.status)],
         ],
       })),
+      nextCursor:
+        hasMore && page.length ? encodeCursor([Number(page[page.length - 1].task_no)]) : null,
+      totalRowCount,
     };
   }
 
@@ -416,16 +484,30 @@ export function runReport(
   if (reportKey === 'bills' || reportKey === 'bills_unpaid' || reportKey === 'bills_paid') {
     const dateCol =
       reportKey === 'bills_paid' ? 'b.paid_date' : 'b.due_date';
-    const range = sqlInRangeClause(dateCol, from, to);
-    let where = 'WHERE b.business_id = ?';
+    const rangeSql = sqlInRangeClause(dateCol, from, to);
+    let where = 'WHERE b.business_id = ? AND b.voided_at IS NULL';
     const params: unknown[] = [businessId];
     if (reportKey === 'bills_unpaid') {
       where += ' AND b.paid_date IS NULL';
     } else if (reportKey === 'bills_paid') {
       where += ' AND b.paid_date IS NOT NULL';
     }
-    where += range.clause;
-    params.push(...range.params);
+    where += rangeSql.clause;
+    params.push(...rangeSql.params);
+    if (cursor && cursor[0] != null) {
+      where += ' AND b.bill_no < ?';
+      params.push(Number(cursor[0]));
+    }
+
+    const agg = db
+      .prepare(
+        `SELECT COUNT(*) AS n, COALESCE(SUM(b.total_cents), 0) AS total_cents
+         FROM bills b ${where.replace(/ AND b\.bill_no < \?/, '')}`
+      )
+      .get(...params.slice(0, params.length - (cursor && cursor[0] != null ? 1 : 0))) as {
+      n: number;
+      total_cents: number;
+    };
 
     const bills = db
       .prepare(
@@ -435,16 +517,26 @@ export function runReport(
          LEFT JOIN contacts c ON c.id = b.supplier_id
          LEFT JOIN properties p ON p.id = b.property_id
          ${where}
-         ORDER BY b.bill_no DESC`
+         ORDER BY b.bill_no DESC
+         LIMIT ?`
       )
-      .all(...params) as Array<Record<string, unknown>>;
+      .all(...params, limit + 1) as Array<Record<string, unknown>>;
+    const hasMore = bills.length > limit;
+    const page = hasMore ? bills.slice(0, limit) : bills;
+    const nextCursor =
+      hasMore && page.length ? encodeCursor([Number(page[page.length - 1].bill_no)]) : null;
+    const totals = {
+      count: Number(agg.n) || 0,
+      amount_cents: Number(agg.total_cents) || 0,
+      amount: formatMoney(Number(agg.total_cents) || 0),
+    };
 
     if (reportKey === 'bills_unpaid') {
       return {
         key: reportKey,
         title: 'Bills - Unpaid',
         columns: ['Number', 'Supplier', 'Property', 'Due', 'Detail', '>Amount'],
-        rows: bills.map((b) => ({
+        rows: page.map((b) => ({
           cells: [
             `#${b.bill_no}`,
             String(b.supplier_name || ''),
@@ -454,6 +546,9 @@ export function runReport(
             formatMoney(Number(b.total_cents || 0)),
           ],
         })),
+        nextCursor,
+        totals,
+        totalRowCount: totals.count,
       };
     }
     if (reportKey === 'bills_paid') {
@@ -461,7 +556,7 @@ export function runReport(
         key: reportKey,
         title: 'Bills - Paid',
         columns: ['Number', 'Supplier', 'Paid', 'Detail', '>Amount'],
-        rows: bills.map((b) => ({
+        rows: page.map((b) => ({
           cells: [
             `#${b.bill_no}`,
             String(b.supplier_name || ''),
@@ -470,13 +565,16 @@ export function runReport(
             formatMoney(Number(b.total_cents || 0)),
           ],
         })),
+        nextCursor,
+        totals,
+        totalRowCount: totals.count,
       };
     }
     return {
       key: reportKey,
       title: 'Bills',
       columns: ['Number', 'Supplier', 'Property', 'Ref', 'Due', 'Detail', 'Status', '>Amount'],
-      rows: bills.map((b) => ({
+      rows: page.map((b) => ({
         cells: [
           `#${b.bill_no}`,
           String(b.supplier_name || ''),
@@ -488,13 +586,16 @@ export function runReport(
           formatMoney(Number(b.total_cents || 0)),
         ],
       })),
+      nextCursor,
+      totals,
+      totalRowCount: totals.count,
     };
   }
 
   if (reportKey === 'invoices' || reportKey === 'invoices_unpaid' || reportKey === 'invoices_paid') {
     const dateCol =
       reportKey === 'invoices_paid' ? 'i.paid_date' : 'i.due_date';
-    const range = sqlInRangeClause(dateCol, from, to);
+    const rangeSql = sqlInRangeClause(dateCol, from, to);
     let where = 'WHERE i.business_id = ?';
     const params: unknown[] = [businessId];
     if (reportKey === 'invoices_unpaid') {
@@ -502,20 +603,43 @@ export function runReport(
     } else if (reportKey === 'invoices_paid') {
       where += ' AND i.paid_date IS NOT NULL';
     }
-    where += range.clause;
-    params.push(...range.params);
+    where += rangeSql.clause;
+    params.push(...rangeSql.params);
+    if (cursor && cursor[0] != null) {
+      where += ' AND i.id < ?';
+      params.push(Number(cursor[0]));
+    }
+
+    const aggParams = params.slice(0, params.length - (cursor && cursor[0] != null ? 1 : 0));
+    const aggWhere = where.replace(/ AND i\.id < \?/, '');
+    const agg = db
+      .prepare(
+        `SELECT COUNT(*) AS n, COALESCE(SUM(i.total_cents), 0) AS total_cents
+         FROM invoices i ${aggWhere}`
+      )
+      .get(...aggParams) as { n: number; total_cents: number };
 
     const invs = db
       .prepare(
-        `SELECT i.number, i.due_date, i.paid_date, i.is_draft, i.total_cents,
+        `SELECT i.id, i.number, i.due_date, i.paid_date, i.is_draft, i.total_cents,
                 c.name AS client_name, p.address AS property_address
          FROM invoices i
          LEFT JOIN contacts c ON c.id = i.client_id
          LEFT JOIN properties p ON p.id = i.property_id
          ${where}
-         ORDER BY i.number DESC`
+         ORDER BY i.id DESC
+         LIMIT ?`
       )
-      .all(...params) as Array<Record<string, unknown>>;
+      .all(...params, limit + 1) as Array<Record<string, unknown>>;
+    const hasMore = invs.length > limit;
+    const page = hasMore ? invs.slice(0, limit) : invs;
+    const nextCursor =
+      hasMore && page.length ? encodeCursor([Number(page[page.length - 1].id)]) : null;
+    const totals = {
+      count: Number(agg.n) || 0,
+      amount_cents: Number(agg.total_cents) || 0,
+      amount: formatMoney(Number(agg.total_cents) || 0),
+    };
 
     const getSt = (i: Record<string, unknown>) =>
       i.paid_date ? 'Paid' : i.is_draft ? 'Draft' : (i.due_date as string) < today ? 'Overdue' : 'Due';
@@ -525,7 +649,7 @@ export function runReport(
         key: reportKey,
         title: 'Invoices - Paid',
         columns: ['Number', 'Client', 'Paid', '>Amount'],
-        rows: invs.map((i) => ({
+        rows: page.map((i) => ({
           cells: [
             String(i.number),
             String(i.client_name || ''),
@@ -533,6 +657,9 @@ export function runReport(
             formatMoney(Number(i.total_cents || 0)),
           ],
         })),
+        nextCursor,
+        totals,
+        totalRowCount: totals.count,
       };
     }
 
@@ -540,7 +667,7 @@ export function runReport(
       key: reportKey,
       title: reportKey === 'invoices_unpaid' ? 'Invoices - Unpaid' : 'Invoices',
       columns: ['Number', 'Client', 'Property', 'Due', 'Status', '>Amount'],
-      rows: invs.map((i) => ({
+      rows: page.map((i) => ({
         cells: [
           String(i.number),
           String(i.client_name || ''),
@@ -550,6 +677,9 @@ export function runReport(
           formatMoney(Number(i.total_cents || 0)),
         ],
       })),
+      nextCursor,
+      totals,
+      totalRowCount: totals.count,
     };
   }
 
@@ -583,32 +713,66 @@ export function runReport(
   }
 
   if (reportKey === 'transactions') {
-    const range = sqlInRangeClause('t.date', from, to);
-    const params: unknown[] = [businessId, ...range.params];
+    const rangeSql = sqlInRangeClause('t.date', from, to);
+    let where = `WHERE t.business_id = ? AND t.voided_at IS NULL${rangeSql.clause}`;
+    const params: unknown[] = [businessId, ...rangeSql.params];
+    if (cursor && cursor[0] != null && cursor[1] != null) {
+      where += ` AND (t.date < ? OR (t.date = ? AND t.audit_no < ?))`;
+      params.push(String(cursor[0]), String(cursor[0]), Number(cursor[1]));
+    }
+    const aggParams = params.slice(
+      0,
+      params.length - (cursor && cursor[0] != null ? 3 : 0)
+    );
+    const aggWhere = `WHERE t.business_id = ? AND t.voided_at IS NULL${rangeSql.clause}`;
+    const agg = db
+      .prepare(
+        `SELECT COUNT(*) AS n,
+                COALESCE(SUM(CASE WHEN t.type = 'Receipt' THEN t.amount_cents ELSE 0 END), 0) AS in_cents,
+                COALESCE(SUM(CASE WHEN t.type = 'Payment' THEN t.amount_cents ELSE 0 END), 0) AS out_cents
+         FROM transactions t ${aggWhere}`
+      )
+      .get(...aggParams) as { n: number; in_cents: number; out_cents: number };
+
     const trs = db
       .prepare(
         `SELECT t.audit_no, t.date, t.type, t.summary, t.amount_cents,
                 p.address AS property_address
          FROM transactions t
          LEFT JOIN properties p ON p.id = t.property_id
-         WHERE t.business_id = ?${range.clause}
-         ORDER BY t.date DESC, t.audit_no DESC`
+         ${where}
+         ORDER BY t.date DESC, t.audit_no DESC
+         LIMIT ?`
       )
-      .all(...params) as Array<Record<string, unknown>>;
+      .all(...params, limit + 1) as Array<Record<string, unknown>>;
+    const hasMore = trs.length > limit;
+    const page = hasMore ? trs.slice(0, limit) : trs;
     return {
       key: reportKey,
       title: 'Transactions',
       columns: ['Audit #', 'Date', 'Type', 'Property', 'Summary', '>Amount'],
-      rows: trs.map((t) => ({
-          cells: [
-            `#${t.audit_no}`,
-            formatDateAU(t.date as string),
-            String(t.type),
-            t.property_address ? String(t.property_address).split(',')[0] : '–',
-            String(t.summary),
-            formatMoney(Number(t.amount_cents || 0)),
-          ],
-        })),
+      rows: page.map((t) => ({
+        cells: [
+          `#${t.audit_no}`,
+          formatDateAU(t.date as string),
+          String(t.type),
+          t.property_address ? String(t.property_address).split(',')[0] : '–',
+          String(t.summary),
+          formatMoney(Number(t.amount_cents || 0)),
+        ],
+      })),
+      nextCursor:
+        hasMore && page.length
+          ? encodeCursor([String(page[page.length - 1].date), Number(page[page.length - 1].audit_no)])
+          : null,
+      totals: {
+        count: Number(agg.n) || 0,
+        in_cents: Number(agg.in_cents) || 0,
+        out_cents: Number(agg.out_cents) || 0,
+        in: formatMoney(Number(agg.in_cents) || 0),
+        out: formatMoney(Number(agg.out_cents) || 0),
+      },
+      totalRowCount: Number(agg.n) || 0,
     };
   }
 
@@ -1010,4 +1174,43 @@ export function runCustomReport(
     columns: cols,
     rows: rawRows.map((r) => ({ cells: cols.map((c) => String(r[c] ?? '')) })),
   };
+}
+
+/**
+ * Stream a full report for CSV/PDF export in SQL chunks (never loads 100k into one page).
+ */
+export function* iterateReportPages(
+  reportKey: string,
+  businessId: number,
+  filters: ReportFilters = {},
+  db: Database.Database = getDb()
+): Generator<ReportResult, void, unknown> {
+  let cursor: string | null = null;
+  for (let i = 0; i < 100_000; i++) {
+    const page = runReport(reportKey, businessId, { ...filters, cursor, limit: REPORT_PAGE_SIZE }, db);
+    yield page;
+    if (!page.nextCursor) return;
+    cursor = page.nextCursor;
+  }
+}
+
+export function exportReportCsv(
+  reportKey: string,
+  businessId: number,
+  filters: ReportFilters = {},
+  db: Database.Database = getDb()
+): string {
+  const esc = (s: string | number) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+  let header: string[] | null = null;
+  const lines: string[] = [];
+  for (const page of iterateReportPages(reportKey, businessId, filters, db)) {
+    if (!header) {
+      header = page.columns.map((c) => c.replace(/^>/, ''));
+      lines.push(header.map(esc).join(','));
+    }
+    for (const row of page.rows) {
+      lines.push(row.cells.map(esc).join(','));
+    }
+  }
+  return lines.join('\n');
 }
