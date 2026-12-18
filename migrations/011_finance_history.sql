@@ -21,21 +21,39 @@ ALTER TABLE audit_log ADD COLUMN row_hash TEXT NOT NULL DEFAULT '';
 -- Legacy rows keep empty hashes; new rows (via addAudit) form a chain from the last hashed row.
 
 -- updated_at on core tables
-ALTER TABLE contacts ADD COLUMN updated_at TEXT NOT NULL DEFAULT (datetime('now'));
-ALTER TABLE employee_profiles ADD COLUMN updated_at TEXT NOT NULL DEFAULT (datetime('now'));
-ALTER TABLE properties ADD COLUMN updated_at TEXT NOT NULL DEFAULT (datetime('now'));
-ALTER TABLE jobs ADD COLUMN updated_at TEXT NOT NULL DEFAULT (datetime('now'));
-ALTER TABLE tasks ADD COLUMN updated_at TEXT NOT NULL DEFAULT (datetime('now'));
-ALTER TABLE invoices ADD COLUMN updated_at TEXT NOT NULL DEFAULT (datetime('now'));
-ALTER TABLE bills ADD COLUMN updated_at TEXT NOT NULL DEFAULT (datetime('now'));
-ALTER TABLE fees ADD COLUMN updated_at TEXT NOT NULL DEFAULT (datetime('now'));
-ALTER TABLE chart_accounts ADD COLUMN updated_at TEXT NOT NULL DEFAULT (datetime('now'));
-ALTER TABLE templates ADD COLUMN updated_at TEXT NOT NULL DEFAULT (datetime('now'));
-ALTER TABLE businesses ADD COLUMN updated_at TEXT NOT NULL DEFAULT (datetime('now'));
-ALTER TABLE leave_entries ADD COLUMN updated_at TEXT NOT NULL DEFAULT (datetime('now'));
-ALTER TABLE tax_codes ADD COLUMN updated_at TEXT NOT NULL DEFAULT (datetime('now'));
-ALTER TABLE tax_scales ADD COLUMN updated_at TEXT NOT NULL DEFAULT (datetime('now'));
-ALTER TABLE list_items ADD COLUMN updated_at TEXT NOT NULL DEFAULT (datetime('now'));
+-- ALTER TABLE ADD COLUMN only allows constant defaults on older SQLite (Electron builds);
+-- backfill with datetime('now'), then rely on UPDATE triggers below.
+ALTER TABLE contacts ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE employee_profiles ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE properties ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE jobs ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE invoices ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE bills ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE fees ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE chart_accounts ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE templates ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE businesses ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE leave_entries ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE tax_codes ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE tax_scales ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+ALTER TABLE list_items ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';
+
+UPDATE contacts SET updated_at = datetime('now') WHERE updated_at = '';
+UPDATE employee_profiles SET updated_at = datetime('now') WHERE updated_at = '';
+UPDATE properties SET updated_at = datetime('now') WHERE updated_at = '';
+UPDATE jobs SET updated_at = datetime('now') WHERE updated_at = '';
+UPDATE tasks SET updated_at = datetime('now') WHERE updated_at = '';
+UPDATE invoices SET updated_at = datetime('now') WHERE updated_at = '';
+UPDATE bills SET updated_at = datetime('now') WHERE updated_at = '';
+UPDATE fees SET updated_at = datetime('now') WHERE updated_at = '';
+UPDATE chart_accounts SET updated_at = datetime('now') WHERE updated_at = '';
+UPDATE templates SET updated_at = datetime('now') WHERE updated_at = '';
+UPDATE businesses SET updated_at = datetime('now') WHERE updated_at = '';
+UPDATE leave_entries SET updated_at = datetime('now') WHERE updated_at = '';
+UPDATE tax_codes SET updated_at = datetime('now') WHERE updated_at = '';
+UPDATE tax_scales SET updated_at = datetime('now') WHERE updated_at = '';
+UPDATE list_items SET updated_at = datetime('now') WHERE updated_at = '';
 
 CREATE TRIGGER IF NOT EXISTS trg_contacts_updated_at AFTER UPDATE ON contacts
 WHEN NEW.updated_at = OLD.updated_at
