@@ -206,6 +206,7 @@ function ChartView() {
       hidden: number;
       system: number;
       description: string;
+      mnemonic?: string | null;
     }>
   >([]);
   const [selected, setSelected] = useState<number[]>([]);
@@ -219,6 +220,7 @@ function ChartView() {
     category: 'Services',
     hidden: 'No',
     description: '',
+    mnemonic: '',
   };
   const [form, setForm] = useState(emptyForm);
 
@@ -248,6 +250,7 @@ function ChartView() {
       category: a.category || '(none)',
       hidden: a.hidden ? 'Yes' : 'No',
       description: a.description || '',
+      mnemonic: a.mnemonic || '',
     });
     setOpen(true);
   };
@@ -263,6 +266,7 @@ function ChartView() {
       category: form.category,
       hidden: form.hidden === 'Yes' ? 1 : 0,
       description: form.description,
+      mnemonic: form.mnemonic,
       system: 0,
     });
     if (!res?.ok) {
@@ -321,7 +325,7 @@ function ChartView() {
         </button>
       </div>
       <DataTable
-        headers={['', 'No.', 'Name', 'Type', 'Tax', 'Category', 'System Account', '']}
+        headers={['', 'No.', 'Mnemonic', 'Name', 'Type', 'Tax', 'Category', 'System Account', '']}
         rows={rows.map((a) => ({
           key: a.id,
           cells: [
@@ -334,6 +338,7 @@ function ChartView() {
               aria-label={`Select ${a.name}`}
             />,
             a.number,
+            a.mnemonic || '–',
             a.name,
             <Pill key="t" label={a.type} colour={a.type === 'Income' ? 'g' : 'r'} />,
             a.tax_mode,
@@ -386,6 +391,14 @@ function ChartView() {
               className="in"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
+            />
+          </FieldRow>
+          <FieldRow label="Mnemonic">
+            <input
+              className="in"
+              value={form.mnemonic}
+              onChange={(e) => setForm({ ...form, mnemonic: e.target.value.toUpperCase() })}
+              placeholder="e.g. MF100"
             />
           </FieldRow>
           <b>Tax</b>

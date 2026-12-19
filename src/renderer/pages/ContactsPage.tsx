@@ -8,7 +8,6 @@ import {
   LeaveEntry,
   ListItem,
   Property,
-  Task,
 } from '../../shared/types';
 import { AsyncSelect } from '../components/AsyncSelect';
 import { DataTable } from '../components/DataTable';
@@ -114,17 +113,8 @@ export function ContactsPage() {
   const [leavePreview, setLeavePreview] = useState({ working_days: 0, hours: 0 });
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
-  const [cardSideTab, setCardSideTab] = useState<'Activity' | 'Documents'>('Activity');
   const [labelItems, setLabelItems] = useState<ListItem[]>([]);
   const [attachments, setAttachments] = useState<Array<{ id: number; file_name: string }>>([]);
-  const [cardTasks, setCardTasks] = useState<Task[]>([]);
-  const [cardTasksPage, setCardTasksPage] = useState(1);
-  const [cardTasksTotal, setCardTasksTotal] = useState(0);
-  const [cardTasksLoadingPage, setCardTasksLoadingPage] = useState(false);
-  const [auditLines, setAuditLines] = useState<Array<{ at: string; text: string; audit_no?: number }>>([]);
-  const [auditPage, setAuditPage] = useState(1);
-  const [auditTotal, setAuditTotal] = useState(0);
-  const [auditLoadingPage, setAuditLoadingPage] = useState(false);
 
   const tab = tabs.con || 'All';
   const [page, setPage] = useState(1);
@@ -177,17 +167,8 @@ export function ContactsPage() {
   }, [actionsOpen]);
 
   useEffect(() => {
-    setCardTasksPage(1);
-    setAuditPage(1);
-  }, [contactView.kind, contactView.id]);
-
-  useEffect(() => {
     if (contactView.kind === 'list' || !contactView.id) {
       setDetail(null);
-      setCardTasks([]);
-      setCardTasksTotal(0);
-      setAuditLines([]);
-      setAuditTotal(0);
       return;
     }
     void (async () => {
@@ -225,51 +206,6 @@ export function ContactsPage() {
       }
     })();
   }, [contactView, activeBusinessId, refreshTick]);
-
-  useEffect(() => {
-    if (!detail?.id) {
-      setCardTasks([]);
-      setCardTasksTotal(0);
-      return;
-    }
-    void (async () => {
-      setCardTasksLoadingPage(true);
-      try {
-        const pg = await window.api.tasks.listPage(activeBusinessId, {
-          contactId: detail.id,
-          activeOnly: true,
-          limit: TABLE_PAGE_SIZE,
-          page: cardTasksPage,
-        });
-        setCardTasks(pg.rows);
-        setCardTasksTotal(pg.total ?? pg.rows.length);
-      } finally {
-        setCardTasksLoadingPage(false);
-      }
-    })();
-  }, [detail?.id, activeBusinessId, refreshTick, cardTasksPage]);
-
-  useEffect(() => {
-    if (!detail?.id) {
-      setAuditLines([]);
-      setAuditTotal(0);
-      return;
-    }
-    void (async () => {
-      setAuditLoadingPage(true);
-      try {
-        const pg = await window.api.audit.listPage({
-          contactId: detail.id,
-          limit: TABLE_PAGE_SIZE,
-          page: auditPage,
-        });
-        setAuditLines(pg.rows.map((a) => ({ at: a.at, text: a.text, audit_no: a.audit_no })));
-        setAuditTotal(pg.total ?? pg.rows.length);
-      } finally {
-        setAuditLoadingPage(false);
-      }
-    })();
-  }, [detail?.id, refreshTick, auditPage]);
 
   useEffect(() => {
     void window.api.lists.list('leave_types', false).then((items) => {
@@ -505,7 +441,7 @@ export function ContactsPage() {
         <div className="cl">
           <div>
             <div className="sh">
-              <h3>People</h3>
+              <h3>Personal info</h3>
               <div className="ib">
                 <button type="button" aria-label="Upload" onClick={attachFile}>
                   ↑
@@ -585,7 +521,7 @@ export function ContactsPage() {
             </table>
 
             <div className="sh">
-              <h3>{detail.type}</h3>
+              <h3>Business info</h3>
             </div>
             <table className="kv">
               <tbody>
@@ -865,90 +801,39 @@ export function ContactsPage() {
                 </p>
               </>
             ) : null}
-            <Tabs
-              items={['Activity', 'Documents']}
-              active={cardSideTab}
-              onChange={(v) => setCardSideTab(v as 'Activity' | 'Documents')}
-            />
-            {cardSideTab === 'Activity' ? (
-              <>
-                <b>Active</b>
-                {cardTasks.length ? (
-                  cardTasks.map((t) => (
-                    <p key={t.task_no}>
-                      {t.summary}
-                      <br />
-                      <span className="mu">
-                        Due {t.due_date ? formatDateAU(t.due_date) : '–'}
-                      </span>
-                    </p>
-                  ))
-                ) : (
-                  <p className="mu">
-                    <i>No tasks</i>
-                  </p>
-                )}
-                <TablePager
-                  page={cardTasksPage}
-                  pageSize={TABLE_PAGE_SIZE}
-                  total={cardTasksTotal}
-                  disabled={cardTasksLoadingPage}
-                  onChange={setCardTasksPage}
-                />
-                <b>Recent History</b>
-                {auditLines.length ? (
-                  auditLines.map((a, i) => (
-                    <p key={a.audit_no ?? i} className="mu">
-                      {a.at} — {a.text}
-                    </p>
-                  ))
-                ) : (
-                  <p className="mu">
-                    <i>No history</i>
-                  </p>
-                )}
-                <TablePager
-                  page={auditPage}
-                  pageSize={TABLE_PAGE_SIZE}
-                  total={auditTotal}
-                  disabled={auditLoadingPage}
-                  onChange={setAuditPage}
-                />
-              </>
+            <div className="sh">
+              <h3 style={{ fontSize: 16 }}>Documents</h3>
+            </div>
+            <b>Attached files</b>
+            {attachments.length ? (
+              attachments.map((a) => (
+                <p key={a.id} className="mu">
+                  {a.file_name}
+                </p>
+              ))
             ) : (
-              <>
-                <b>Attached files</b>
-                {attachments.length ? (
-                  attachments.map((a) => (
-                    <p key={a.id} className="mu">
-                      {a.file_name}
-                    </p>
-                  ))
-                ) : (
-                  <p className="mu">
-                    <i>No attachments</i>
-                  </p>
-                )}
-                {(detail.documents || []).length ? (
-                  <>
-                    <b>Documents</b>
-                    <DataTable
-                      headers={['Type', 'Reference', 'Issued', 'Expires', 'File']}
-                      rows={(detail.documents || []).map((d) => ({
-                        key: d.id || d.doc_type_item_id,
-                        cells: [
-                          d.doc_type_name || '–',
-                          d.reference || '–',
-                          d.issued ? formatDateAU(d.issued) : '–',
-                          d.expires ? formatDateAU(d.expires) : '–',
-                          docFileLabel(d.file_path),
-                        ],
-                      }))}
-                    />
-                  </>
-                ) : null}
-              </>
+              <p className="mu">
+                <i>No attachments</i>
+              </p>
             )}
+            {(detail.documents || []).length ? (
+              <>
+                <b>Documents</b>
+                <DataTable
+                  headers={['Type', 'Reference', 'Issued', 'Expires', 'File']}
+                  rows={(detail.documents || []).map((d) => ({
+                    key: d.id || d.doc_type_item_id,
+                    cells: [
+                      d.doc_type_name || '–',
+                      d.reference || '–',
+                      d.issued ? formatDateAU(d.issued) : '–',
+                      d.expires ? formatDateAU(d.expires) : '–',
+                      docFileLabel(d.file_path),
+                    ],
+                  }))}
+                />
+              </>
+            ) : null}
           </div>
         </div>
 
@@ -1813,7 +1698,7 @@ function ContactEditForm({
 
       {tab === 'Contact' ? (
         <>
-          <h2 className="sc">People</h2>
+          <h2 className="sc">Personal info</h2>
           <FieldRow label="Type">
             <select
               className="in"
@@ -1932,7 +1817,7 @@ function ContactEditForm({
 
           {type === 'Employee' ? (
             <>
-              <h2 className="sc">Employee</h2>
+              <h2 className="sc">Business info</h2>
               <FieldRow label="Employee Id">
                 <input
                   className="in"
@@ -2053,7 +1938,7 @@ function ContactEditForm({
 
           {type === 'Client' ? (
             <>
-              <h2 className="sc">Client</h2>
+              <h2 className="sc">Business info</h2>
               <FieldRow label="Company">
                 <input className="in" value={company} onChange={(e) => setCompany(e.target.value)} />
               </FieldRow>
@@ -2102,7 +1987,7 @@ function ContactEditForm({
 
           {type === 'Contractor' ? (
             <>
-              <h2 className="sc">Contractor</h2>
+              <h2 className="sc">Business info</h2>
               <FieldRow label="Company">
                 <input className="in" value={company} onChange={(e) => setCompany(e.target.value)} />
               </FieldRow>

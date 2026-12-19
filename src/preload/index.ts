@@ -129,8 +129,28 @@ const api = {
         quantity: number;
         unit_price_cents: number;
         tax_code_id?: number | null;
+        line_mode?: 'qty' | 'hrs';
       }>;
     }) => ipcRenderer.invoke('invoices:create', draft),
+    update: (
+      number: string,
+      businessId: number,
+      draft: {
+        client_id: number;
+        property_id?: number | null;
+        reference?: string;
+        issue_date?: string;
+        price_mode?: PriceMode;
+        chart_account_id?: number | null;
+        lines: Array<{
+          description: string;
+          quantity: number;
+          unit_price_cents: number;
+          tax_code_id?: number | null;
+          line_mode?: 'qty' | 'hrs';
+        }>;
+      }
+    ) => ipcRenderer.invoke('invoices:update', number, businessId, draft),
     previewCategoryNumber: (businessId: number, chartAccountId: number) =>
       ipcRenderer.invoke('invoices:previewCategoryNumber', businessId, chartAccountId),
     markIssued: (number: string, businessId: number) =>

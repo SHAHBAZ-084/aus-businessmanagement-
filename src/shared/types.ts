@@ -277,6 +277,8 @@ export interface Task {
   created_at?: string;
 }
 
+export type InvoiceLineMode = 'qty' | 'hrs';
+
 export interface DocumentLineInput {
   description: string;
   quantity: number;
@@ -287,6 +289,7 @@ export interface DocumentLineInput {
   gst_cents: number;
   total_cents: number;
   tax_code_name?: string;
+  line_mode?: InvoiceLineMode;
 }
 
 export interface Invoice {
@@ -299,6 +302,8 @@ export interface Invoice {
   property_address?: string;
   property_building?: string;
   reference: string;
+  invoice_ref_code?: string | null;
+  chart_account_id?: number | null;
   issue_date: string;
   due_date: string;
   is_draft: number;
@@ -424,6 +429,7 @@ export interface ChartAccount {
   hidden: number;
   system: number;
   description: string;
+  mnemonic?: string | null;
 }
 
 export interface TemplateRecord {

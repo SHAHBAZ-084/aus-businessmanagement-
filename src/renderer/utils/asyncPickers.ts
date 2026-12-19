@@ -64,9 +64,11 @@ export function makeChartAccountLoadPage(
       ? cache.filter((a) => {
           const code = String(a.number);
           const name = (a.name || '').toLowerCase();
+          const mnemonic = (a.mnemonic || '').toLowerCase();
           return (
             code.includes(needle) ||
             name.includes(needle) ||
+            mnemonic.includes(needle) ||
             `${code} ${name}`.includes(needle) ||
             `${code} — ${name}`.includes(needle)
           );
@@ -78,7 +80,7 @@ export function makeChartAccountLoadPage(
     return {
       rows: slice.map((a) => ({
         id: a.id,
-        label: `${a.number} — ${a.name}`,
+        label: `${(a.mnemonic || '').trim() || a.number} — ${a.name}`,
       })),
       nextCursor: offset + limit < filtered.length ? String(offset + limit) : null,
     };

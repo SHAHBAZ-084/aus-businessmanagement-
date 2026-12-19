@@ -200,7 +200,7 @@ export function listInvoicesPage(
              ${where}`;
   const selectSql = `SELECT i.id, i.business_id, i.number, i.client_id, i.property_id, i.reference,
                     i.issue_date, i.due_date, i.is_draft, i.paid_date, i.job_no, i.price_mode,
-                    i.net_cents, i.gst_cents, i.total_cents,
+                    i.net_cents, i.gst_cents, i.total_cents, i.invoice_ref_code, i.chart_account_id,
                     c.name AS client_name,
                     p.address AS property_address,
                     p.building_name AS property_building
@@ -238,7 +238,7 @@ function attachInvoiceLines(invoices: Invoice[], db: Database.Database): void {
   const lines = db
     .prepare(
       `SELECT il.invoice_id, il.description, il.quantity, il.unit_price_cents, il.tax_code_id,
-              il.rate_used, il.net_cents, il.gst_cents, il.total_cents, tc.name AS tax_code_name
+              il.rate_used, il.net_cents, il.gst_cents, il.total_cents, il.line_mode, tc.name AS tax_code_name
        FROM invoice_lines il
        LEFT JOIN tax_codes tc ON tc.id = il.tax_code_id
        WHERE il.invoice_id IN (${placeholders})
@@ -309,6 +309,7 @@ export function createInvoice(
       quantity: number;
       unit_price_cents: number;
       tax_code_id?: number | null;
+      line_mode?: 'qty' | 'hrs';
     }>;
   },
   db: Database.Database = getDb()
@@ -347,6 +348,7 @@ export function createInvoice(
       net_cents: calc.net_cents,
       gst_cents: calc.gst_cents,
       total_cents: calc.total_cents,
+      line_mode: l.line_mode === 'hrs' ? 'hrs' : 'qty',
     };
   });
 
@@ -355,7 +357,8 @@ export function createInvoice(
   const tx = db.transaction(() => {
     let invNum: string;
     let chartAccountId: number | null = null;
-    let reference = input.reference?.trim() || 'General';
+    let reference = input.reference?.trim() || '';
+    let invoiceRefCode: string | null = null;
 
     if (invoiceNumberingMode() === 'category' && input.chart_account_id) {
       const allocated = allocateCategoryInvoiceNumber(
@@ -366,7 +369,6 @@ export function createInvoice(
       if (!allocated.ok) throw new Error(allocated.error);
       invNum = allocated.number;
       chartAccountId = allocated.account.id;
-      if (!input.reference?.trim()) reference = allocated.account.name;
     } else {
       // Spec / PBM_INVOICE_NUMBERING=business: per-business next_invoice_no
       const biz = db
@@ -379,11 +381,19 @@ export function createInvoice(
       if (input.chart_account_id) chartAccountId = Number(input.chart_account_id);
     }
 
+    if (chartAccountId) {
+      const accM = db
+        .prepare('SELECT mnemonic FROM chart_accounts WHERE id = ? AND business_id = ?')
+        .get(chartAccountId, input.business_id) as { mnemonic: string | null } | undefined;
+      const m = (accM?.mnemonic || '').trim();
+      invoiceRefCode = m || null;
+    }
+
     const res = db
       .prepare(
         `INSERT INTO invoices
-         (business_id, number, client_id, property_id, reference, issue_date, due_date, is_draft, paid_date, job_no, price_mode, net_cents, gst_cents, total_cents, chart_account_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`
+         (business_id, number, client_id, property_id, reference, issue_date, due_date, is_draft, paid_date, job_no, price_mode, net_cents, gst_cents, total_cents, chart_account_id, invoice_ref_code)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         input.business_id,
@@ -399,13 +409,14 @@ export function createInvoice(
         totals.net_cents,
         totals.gst_cents,
         totals.total_cents,
-        chartAccountId
+        chartAccountId,
+        invoiceRefCode
       );
     const invId = Number(res.lastInsertRowid);
     const insLine = db.prepare(
       `INSERT INTO invoice_lines
-       (invoice_id, description, quantity, unit_price_cents, tax_code_id, rate_used, net_cents, gst_cents, total_cents)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       (invoice_id, description, quantity, unit_price_cents, tax_code_id, rate_used, net_cents, gst_cents, total_cents, line_mode)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     );
     for (const cl of computedLines) {
       insLine.run(
@@ -417,7 +428,8 @@ export function createInvoice(
         cl.rate_used,
         cl.net_cents,
         cl.gst_cents,
-        cl.total_cents
+        cl.total_cents,
+        cl.line_mode || 'qty'
       );
     }
 
@@ -428,6 +440,133 @@ export function createInvoice(
   try {
     const invNum = tx();
     return { ok: true, invoice: getInvoiceByNumber(invNum, input.business_id, db)! };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Could not save invoice',
+    };
+  }
+}
+
+export function updateDraftInvoice(
+  invoiceNumber: string,
+  businessId: number,
+  input: {
+    client_id: number;
+    property_id?: number | null;
+    reference?: string;
+    issue_date?: string;
+    price_mode?: PriceMode;
+    chart_account_id?: number | null;
+    lines: Array<{
+      description: string;
+      quantity: number;
+      unit_price_cents: number;
+      tax_code_id?: number | null;
+      line_mode?: 'qty' | 'hrs';
+    }>;
+  },
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string; invoice?: Invoice } {
+  const existing = getInvoiceByNumber(invoiceNumber, businessId, db);
+  if (!existing) return { ok: false, error: 'Invoice not found' };
+  if (!existing.is_draft) return { ok: false, error: 'Only draft invoices can be edited' };
+  if (!input.client_id) return { ok: false, error: 'Choose a client' };
+  const validLines = (input.lines || []).filter(
+    (l) => l.description.trim() && Number(l.unit_price_cents) > 0 && Number(l.quantity) > 0
+  );
+  if (validLines.length === 0) {
+    return { ok: false, error: 'Type the details and an amount' };
+  }
+
+  const settings = getAllSettings(db);
+  const priceMode: PriceMode = input.price_mode || settings.default_price_mode || 'inclusive';
+  const issueDate = input.issue_date || existing.issue_date || getTodayISO();
+  const client = db
+    .prepare('SELECT name, payment_terms_days FROM contacts WHERE id = ?')
+    .get(input.client_id) as { name: string; payment_terms_days: number | null } | undefined;
+  const terms = client?.payment_terms_days ?? Number(settings.payment_terms_days || 14);
+  const dueDate = addDaysISO(issueDate, terms);
+  const defaultGst = db
+    .prepare("SELECT id FROM tax_codes WHERE name = 'GST' LIMIT 1")
+    .get() as { id: number } | undefined;
+
+  const computedLines: DocumentLineInput[] = validLines.map((l) => {
+    const tcId = l.tax_code_id ?? defaultGst?.id ?? null;
+    const rate = getEffectiveTaxRate(tcId, db);
+    const calc = calcDocumentLine(Number(l.quantity), Math.round(l.unit_price_cents), rate, priceMode);
+    return {
+      description: l.description.trim(),
+      quantity: Number(l.quantity),
+      unit_price_cents: Math.round(l.unit_price_cents),
+      tax_code_id: tcId,
+      rate_used: rate,
+      net_cents: calc.net_cents,
+      gst_cents: calc.gst_cents,
+      total_cents: calc.total_cents,
+      line_mode: l.line_mode === 'hrs' ? 'hrs' : 'qty',
+    };
+  });
+  const totals = sumDocumentLines(computedLines);
+  const chartAccountId = input.chart_account_id ? Number(input.chart_account_id) : null;
+  let invoiceRefCode: string | null = null;
+  if (chartAccountId) {
+    const accM = db
+      .prepare('SELECT mnemonic FROM chart_accounts WHERE id = ? AND business_id = ?')
+      .get(chartAccountId, businessId) as { mnemonic: string | null } | undefined;
+    const m = (accM?.mnemonic || '').trim();
+    invoiceRefCode = m || null;
+  }
+  const reference = input.reference?.trim() || '';
+
+  const tx = db.transaction(() => {
+    db.prepare(
+      `UPDATE invoices
+       SET client_id = ?, property_id = ?, reference = ?, issue_date = ?, due_date = ?,
+           price_mode = ?, net_cents = ?, gst_cents = ?, total_cents = ?,
+           chart_account_id = ?, invoice_ref_code = ?, is_draft = 1
+       WHERE id = ? AND business_id = ? AND is_draft = 1`
+    ).run(
+      input.client_id,
+      input.property_id || null,
+      reference,
+      issueDate,
+      dueDate,
+      priceMode,
+      totals.net_cents,
+      totals.gst_cents,
+      totals.total_cents,
+      chartAccountId,
+      invoiceRefCode,
+      existing.id,
+      businessId
+    );
+    db.prepare('DELETE FROM invoice_lines WHERE invoice_id = ?').run(existing.id);
+    const insLine = db.prepare(
+      `INSERT INTO invoice_lines
+       (invoice_id, description, quantity, unit_price_cents, tax_code_id, rate_used, net_cents, gst_cents, total_cents, line_mode)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const cl of computedLines) {
+      insLine.run(
+        existing.id,
+        cl.description,
+        cl.quantity,
+        cl.unit_price_cents,
+        cl.tax_code_id,
+        cl.rate_used,
+        cl.net_cents,
+        cl.gst_cents,
+        cl.total_cents,
+        cl.line_mode || 'qty'
+      );
+    }
+    addAudit(`Admin updated draft invoice ${invoiceNumber}`, businessId, db);
+  });
+
+  try {
+    tx();
+    return { ok: true, invoice: getInvoiceByNumber(invoiceNumber, businessId, db)! };
   } catch (err) {
     return {
       ok: false,

@@ -148,6 +148,12 @@ export function renderInvoiceHtml(
   const lines = inv.lines || [];
   const isTaxIncluded = inv.price_mode === 'inclusive';
   const hasGstFreeLine = lines.some((l) => l.rate_used === 0);
+  const allHrs = lines.length > 0 && lines.every((l) => l.line_mode === 'hrs');
+  const allQty = lines.every((l) => l.line_mode !== 'hrs');
+  const qtyHead = allHrs ? 'Hours' : allQty ? 'Quantity' : 'Quantity / Hours';
+  const rateHead = allHrs ? 'Rate' : allQty ? 'Unit Price' : 'Unit Price / Rate';
+  const invoiceRefCode = (inv.invoice_ref_code || '').trim();
+  const paymentRef = (inv.reference || '').trim();
 
   // Check uploaded template
   const tplRow = templateId
@@ -184,7 +190,7 @@ export function renderInvoiceHtml(
           'bank.account': biz.account_no,
           'bank.account_name': biz.bank_account_name,
           'doc.number': inv.number,
-          'doc.reference': inv.reference,
+          'doc.reference': invoiceRefCode || inv.reference,
           'doc.date': formatDateAU(inv.issue_date),
           'doc.due_date': formatDateAU(inv.due_date),
           'contact.name': inv.client_name || '',
@@ -211,10 +217,19 @@ export function renderInvoiceHtml(
     .map((l) => {
       const star = isTaxIncluded && l.rate_used === 0 ? ' *' : '';
       const unitExTax = unitPriceExTaxCents(l);
+      const hrs = l.line_mode === 'hrs';
+      const qtyLabel =
+        !allHrs && !allQty
+          ? `<div style="font-size:11px;color:#666">${hrs ? 'Hours' : 'Quantity'}</div>`
+          : '';
+      const rateLabelLine =
+        !allHrs && !allQty
+          ? `<div style="font-size:11px;color:#666">${hrs ? 'Rate' : 'Unit Price'}</div>`
+          : '';
       return `<tr>
         <td>${escapeHtml(l.description)}${star}</td>
-        <td class="r">${l.quantity}</td>
-        <td class="r">${formatMoney(unitExTax)}</td>
+        <td class="r">${qtyLabel}${l.quantity}</td>
+        <td class="r">${rateLabelLine}${formatMoney(unitExTax)}</td>
         <td class="r">${formatMoney(l.net_cents)}</td>
       </tr>`;
     })
@@ -252,14 +267,18 @@ export function renderInvoiceHtml(
       ? '<p style="font-size:12px;color:#555">* GST free</p>'
       : '';
 
+  const eftRefLine = paymentRef ? `Ref: ${escapeHtml(paymentRef)}` : '';
   const eftBlock = biz.eft_enabled
     ? `<p>Invoice payments can be made by EFT.<br>
          Bank: ${escapeHtml(biz.bank_name)}<br>
          BSB: ${escapeHtml(biz.bsb)}<br>
          Account No: ${escapeHtml(biz.account_no)}<br>
-         Account Name: ${escapeHtml(biz.bank_account_name)}<br>
-         Ref: ${escapeHtml(inv.reference)}</p>`
-    : '';
+         Account Name: ${escapeHtml(biz.bank_account_name)}${
+           eftRefLine ? `<br>\n         ${eftRefLine}` : ''
+         }</p>`
+    : paymentRef
+      ? `<p>Ref: ${escapeHtml(paymentRef)}</p>`
+      : '';
 
   const instrBlock = settings.payment_instructions
     ? `<p style="white-space:pre-line">${escapeHtml(settings.payment_instructions)}</p>`
@@ -276,22 +295,23 @@ export function renderInvoiceHtml(
       </div>
       <div class="ri">
         <div class="inv-logo">${renderLogoHtml(biz, 96)}</div>
-        <div class="ri-meta">
-          <div><b>${escapeHtml(biz.name)}</b></div>
-          <div>${escapeHtml(biz.address)}</div>
-          <div class="inv-gap"></div>
-          <div><b>Invoice No:</b> ${escapeHtml(inv.number)}</div>
-          <div><b>Invoice Ref:</b> ${escapeHtml(inv.reference)}${jobSuffix}</div>
-          <div><b>Date:</b> ${formatDateAU(inv.issue_date)}</div>
-          <div><b>ABN:</b> ${escapeHtml(biz.abn)}</div>
-        </div>
+        <div><b>${escapeHtml(biz.name)}</b></div>
+        <div>${escapeHtml(biz.address)}</div>
       </div>
     </div>
-    <p>To<br><b>${escapeHtml(inv.client_name || '')}${
+    <div class="inv-party">
+      <p class="inv-to">To<br><b>${escapeHtml(inv.client_name || '')}${
     shortProp ? ` – ${escapeHtml(shortProp)}` : ''
   }</b></p>
+      <div class="ri-meta">
+        <div><b>Invoice No:</b> ${escapeHtml(inv.number)}</div>
+        <div><b>Invoice Ref:</b> ${escapeHtml(invoiceRefCode)}${jobSuffix}</div>
+        <div><b>Date:</b> ${formatDateAU(inv.issue_date)}</div>
+        <div><b>ABN:</b> ${escapeHtml(biz.abn)}</div>
+      </div>
+    </div>
     <table>
-      <tr><th>Description</th><th class="r">Quantity</th><th class="r">Unit Price</th><th class="r">Amount</th></tr>
+      <tr><th>Description</th><th class="r">${qtyHead}</th><th class="r">${rateHead}</th><th class="r">Amount</th></tr>
       ${lineRows}
     </table>
     ${gstFreeNote}
@@ -552,6 +572,10 @@ function wrapPrintHtml(innerHtml: string): string {
   .pp .ri .ri-meta { text-align: left; }
   .pp .ri .ri-meta > div { text-align: left; white-space: nowrap; }
   .pp .ri .inv-gap { height: 8px; }
+  .pp .inv-party { display: flex; flex-direction: row; justify-content: space-between; align-items: flex-start; gap: 16px; margin: 0 0 16px; }
+  .pp .inv-party .inv-to { margin: 0; flex: 1 1 auto; }
+  .pp .inv-party .ri-meta { flex: 0 0 auto; text-align: left; }
+  .pp .inv-party .ri-meta > div { text-align: left; white-space: nowrap; }
   .pp table { width: 100%; border-collapse: collapse; margin: 16px 0; }
   .pp th { text-align: left; border-bottom: 2px solid #888; padding: 6px 4px; }
   .pp td { padding: 8px 4px; }

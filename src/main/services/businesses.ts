@@ -130,8 +130,8 @@ export function saveBusiness(
         .get(firstBiz.id) as { c: number };
       if (firstAccounts.c > 0) {
         db.prepare(
-          `INSERT INTO chart_accounts (business_id, number, name, type, tax_mode, category, hidden, system, description)
-           SELECT ?, number, name, type, tax_mode, category, hidden, system, description
+          `INSERT INTO chart_accounts (business_id, number, name, type, tax_mode, category, hidden, system, description, mnemonic)
+           SELECT ?, number, name, type, tax_mode, category, hidden, system, description, mnemonic
            FROM chart_accounts WHERE business_id = ?`
         ).run(newId, firstBiz.id);
       } else {

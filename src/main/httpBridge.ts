@@ -92,6 +92,7 @@ export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
   'invoices:stats',
   'invoices:get',
   'invoices:create',
+  'invoices:update',
   'invoices:previewCategoryNumber',
   'invoices:markIssued',
   'invoices:receivePayment',
@@ -219,6 +220,8 @@ const handlers: Record<string, Handler> = {
   'invoices:stats': (businessId) => accSvc.getInvoiceStats(businessId),
   'invoices:get': (number, businessId) => accSvc.getInvoiceByNumber(number, businessId),
   'invoices:create': (draft) => accSvc.createInvoice(draft),
+  'invoices:update': (number, businessId, draft) =>
+    accSvc.updateDraftInvoice(number, businessId, draft),
   'invoices:previewCategoryNumber': (businessId, chartAccountId) =>
     accSvc.previewCategoryInvoiceNumber(businessId, chartAccountId),
   'invoices:markIssued': (number, businessId) => accSvc.markInvoiceIssued(number, businessId),

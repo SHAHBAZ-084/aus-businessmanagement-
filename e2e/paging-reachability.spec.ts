@@ -234,7 +234,7 @@ test.describe('Paging reachability (1k+ rows)', () => {
     await expect(page.getByRole('heading', { name: 'Add Invoice' })).toBeVisible();
     await pickAsyncOption(
       page,
-      'Search clients…',
+      'Search owners…',
       'TwoOhOne',
       new RegExp(markers.client201Name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
     );
@@ -250,14 +250,12 @@ test.describe('Paging reachability (1k+ rows)', () => {
       new RegExp(`#${markers.job201No}`)
     );
 
-    // Contact Recent History — SQL-filtered, Load more past newest 200 of global list
+    // Contact card no longer shows Recent History
     await page.getByRole('button', { name: 'Contacts' }).click();
     await page.getByPlaceholder('Filter...').fill('History Contact');
     await expect(page.getByText(markers.historyContactName)).toBeVisible({ timeout: 15_000 });
     await page.getByText(markers.historyContactName).click();
     await expect(page.getByRole('heading', { name: markers.historyContactName })).toBeVisible();
-    await expect(page.getByText('Recent History')).toBeVisible();
-    await expect(page.getByText(markers.historyNewestText)).toBeVisible();
-    await clickLoadMoreUntilVisible(page, markers.historyOldestText);
+    await expect(page.getByText('Documents')).toBeVisible();
   });
 });

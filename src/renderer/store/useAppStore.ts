@@ -23,7 +23,7 @@ interface AppState {
   tabs: Record<string, string>;
   taskView: 'list' | 'board' | 'cal';
   contactView: { kind: 'list' | 'card' | 'edit' | 'folio'; id?: number; initialTab?: string };
-  accView: { kind: 'list' | 'addInvoice' | 'addBill'; replaceBillNo?: number; copyBillNo?: number; prefillAttachment?: { fileName: string; fileBytes: Uint8Array } };
+  accView: { kind: 'list' | 'addInvoice' | 'addBill'; editInvoiceNumber?: string; replaceBillNo?: number; copyBillNo?: number; prefillAttachment?: { fileName: string; fileBytes: Uint8Array } };
   reportView: { kind: 'list' | 'standard' | 'custom' | 'builder'; key?: string; customDef?: Record<string, unknown> };
   locked: boolean;
   lockTitle: LockTitle;

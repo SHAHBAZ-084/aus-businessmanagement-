@@ -672,6 +672,7 @@ function InvoicesView() {
   if (accView.kind === 'addInvoice') {
     return (
       <AddInvoiceForm
+        editInvoiceNumber={accView.editInvoiceNumber}
         onBack={() => setAccView({ kind: 'list' })}
         onOpenDraft={(invoiceNumber) => {
           setAccView({ kind: 'list' });
@@ -803,18 +804,28 @@ function InvoicesView() {
                   </button>
                 )}{' '}
                 {rows.find((r) => r.number === previewNo)?.is_draft ? (
-                  <button
-                    type="button"
-                    className="b st"
-                    onClick={async () => {
-                      await window.api.invoices.markIssued(previewNo, activeBusinessId);
-                      setPreview(null);
-                      bumpRefresh();
-                      showToast('Invoice marked sent');
-                    }}
-                  >
-                    Mark sent
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="b st"
+                      onClick={() => {
+                        setPreview(null);
+                        setAccView({ kind: 'addInvoice', editInvoiceNumber: previewNo });
+                      }}
+                    >
+                      Edit invoice
+                    </button>{' '}
+                    <button
+                      type="button"
+                      className="b"
+                      onClick={() => {
+                        bumpRefresh();
+                        showToast('Saved as draft');
+                      }}
+                    >
+                      Save as draft
+                    </button>
+                  </>
                 ) : null}
               </span>
               <span>
@@ -845,12 +856,22 @@ function InvoicesView() {
   );
 }
 
+function chartCategoryLabel(a: {
+  mnemonic?: string | null;
+  number: number;
+  name: string;
+}): string {
+  return `${(a.mnemonic || '').trim() || a.number} — ${a.name}`;
+}
+
 function AddInvoiceForm({
   onBack,
   onOpenDraft,
+  editInvoiceNumber,
 }: {
   onBack: () => void;
   onOpenDraft?: (invoiceNumber: string) => void;
+  editInvoiceNumber?: string;
 }) {
   const activeBusinessId = useAppStore((s) => s.activeBusinessId);
   const settings = useAppStore((s) => s.settings);
@@ -859,7 +880,7 @@ function AddInvoiceForm({
   const [properties, setProperties] = useState<Property[]>([]);
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
   const [chartAccounts, setChartAccounts] = useState<
-    Array<{ id: number; number: number; name: string; type: string }>
+    Array<{ id: number; number: number; name: string; type: string; mnemonic?: string | null }>
   >([]);
   const [contactMode, setContactMode] = useState<'Owner' | 'Company'>('Owner');
   const [clientId, setClientId] = useState(0);
@@ -870,9 +891,16 @@ function AddInvoiceForm({
   const [propertyId, setPropertyId] = useState<number | null>(null);
   const [date, setDate] = useState(getTodayISO());
   const [details, setDetails] = useState('');
+  const [reference, setReference] = useState('');
   const [taxInc, setTaxInc] = useState(settings?.default_price_mode !== 'exclusive');
   const [lines, setLines] = useState([
-    { description: '', quantity: 1, unit_price: '', tax_code_id: 0 as number },
+    {
+      description: '',
+      quantity: 1,
+      unit_price: '',
+      tax_code_id: 0 as number,
+      line_mode: 'qty' as 'qty' | 'hrs',
+    },
   ]);
 
   const loadClients = useMemo(
@@ -905,17 +933,49 @@ function AddInvoiceForm({
       setTaxCodes(t.filter((x) => x.active));
       const income = accounts.filter((a: { type: string }) => a.type === 'Income');
       setChartAccounts(income);
-      if (income[0] && !chartAccountId) {
+      if (!editInvoiceNumber && income[0] && !chartAccountId) {
         setChartAccountId(income[0].id);
-        setChartAccountLabel(`${income[0].number} — ${income[0].name}`);
+        setChartAccountLabel(chartCategoryLabel(income[0]));
       }
       const gst = t.find((x) => x.name === 'GST') || t[0];
-      if (gst) setLines((ls) => ls.map((l) => ({ ...l, tax_code_id: gst.id })));
+      if (gst && !editInvoiceNumber) setLines((ls) => ls.map((l) => ({ ...l, tax_code_id: gst.id })));
+      if (editInvoiceNumber) {
+        const inv = await window.api.invoices.get(editInvoiceNumber, activeBusinessId);
+        if (inv && inv.is_draft) {
+          setClientId(inv.client_id);
+          setClientLabel(inv.client_name || '');
+          setPropertyId(inv.property_id);
+          setDate(inv.issue_date);
+          setReference(inv.reference || '');
+          setTaxInc(inv.price_mode !== 'exclusive');
+          if (inv.chart_account_id) {
+            const acc = income.find((a: { id: number }) => a.id === inv.chart_account_id);
+            setChartAccountId(inv.chart_account_id);
+            setChartAccountLabel(acc ? chartCategoryLabel(acc) : '');
+          }
+          const invLines = inv.lines || [];
+          if (invLines.length) {
+            setLines(
+              invLines.map((l) => ({
+                description: l.description,
+                quantity: l.quantity,
+                unit_price: (l.unit_price_cents / 100).toFixed(2),
+                tax_code_id: l.tax_code_id || gst?.id || 0,
+                line_mode: l.line_mode === 'hrs' ? 'hrs' : 'qty',
+              }))
+            );
+          }
+        }
+      }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeBusinessId]);
+  }, [activeBusinessId, editInvoiceNumber]);
 
   useEffect(() => {
+    if (editInvoiceNumber) {
+      setNextInvoiceNo(editInvoiceNumber);
+      return;
+    }
     if (!chartAccountId) {
       setNextInvoiceNo('');
       return;
@@ -923,7 +983,7 @@ function AddInvoiceForm({
     void window.api.invoices
       .previewCategoryNumber(activeBusinessId, chartAccountId)
       .then((res) => setNextInvoiceNo(res.ok && res.number ? res.number : ''));
-  }, [activeBusinessId, chartAccountId]);
+  }, [activeBusinessId, chartAccountId, editInvoiceNumber]);
 
   const priceMode: PriceMode = taxInc ? 'inclusive' : 'exclusive';
   const computed = lines.map((l) => {
@@ -950,7 +1010,7 @@ function AddInvoiceForm({
     }))
   );
 
-  const save = async (mode: 'next' | 'openDraft' = 'next') => {
+  const save = async () => {
     if (!clientId) {
       showToast('Choose a client');
       return;
@@ -959,56 +1019,45 @@ function AddInvoiceForm({
       showToast('Choose a chart of accounts category');
       return;
     }
-    const category = chartAccounts.find((a) => a.id === chartAccountId);
-    const res = await window.api.invoices.create({
-      business_id: activeBusinessId,
-      client_id: clientId,
-      property_id: propertyId,
-      issue_date: date,
-      price_mode: priceMode,
-      is_draft: true,
-      chart_account_id: chartAccountId,
-      reference: category?.name,
-      lines: computed
-        .filter((l) => l.description.trim())
-        .map((l) => ({
-          description: l.description || details || category?.name || '',
-          quantity: Number(l.quantity) || 1,
-          unit_price_cents: l.unit_price_cents,
-          tax_code_id: l.tax_code_id || null,
-        })),
-    });
+    const payloadLines = computed
+      .filter((l) => l.description.trim())
+      .map((l) => ({
+        description: l.description || details || '',
+        quantity: Number(l.quantity) || 1,
+        unit_price_cents: l.unit_price_cents,
+        tax_code_id: l.tax_code_id || null,
+        line_mode: l.line_mode === 'hrs' ? ('hrs' as const) : ('qty' as const),
+      }));
+    const res = editInvoiceNumber
+      ? await window.api.invoices.update(editInvoiceNumber, activeBusinessId, {
+          client_id: clientId,
+          property_id: propertyId,
+          issue_date: date,
+          price_mode: priceMode,
+          chart_account_id: chartAccountId,
+          reference,
+          lines: payloadLines,
+        })
+      : await window.api.invoices.create({
+          business_id: activeBusinessId,
+          client_id: clientId,
+          property_id: propertyId,
+          issue_date: date,
+          price_mode: priceMode,
+          is_draft: true,
+          chart_account_id: chartAccountId,
+          reference,
+          lines: payloadLines,
+        });
     if (!res.ok) {
       showToast(res.error || 'Could not save');
       return;
     }
     bumpRefresh();
-    const savedNo = res.invoice?.number || '';
-    if (mode === 'openDraft' && savedNo && onOpenDraft) {
+    const savedNo = res.invoice?.number || editInvoiceNumber || '';
+    if (savedNo && onOpenDraft) {
       showToast(`Invoice ${savedNo} saved as Draft`);
       onOpenDraft(savedNo);
-      return;
-    }
-    showToast(
-      savedNo
-        ? `Invoice ${savedNo} saved as Draft. Ready for the next one.`
-        : 'Invoice saved as Draft. Ready for the next one.'
-    );
-    setDetails('');
-    setLines([
-      {
-        description: '',
-        quantity: 1,
-        unit_price: '',
-        tax_code_id: taxCodes.find((t) => t.name === 'GST')?.id || taxCodes[0]?.id || 0,
-      },
-    ]);
-    if (chartAccountId) {
-      const preview = await window.api.invoices.previewCategoryNumber(
-        activeBusinessId,
-        chartAccountId
-      );
-      setNextInvoiceNo(preview.ok && preview.number ? preview.number : '');
     }
   };
 
@@ -1022,7 +1071,7 @@ function AddInvoiceForm({
 
   return (
     <>
-      <h1 className="ti">Add Invoice</h1>
+      <h1 className="ti">{editInvoiceNumber ? 'Edit Invoice' : 'Add Invoice'}</h1>
       <p className="mu">Invoices</p>
       <div className="form-wide">
         <FieldRow label="Date">
@@ -1071,7 +1120,7 @@ function AddInvoiceForm({
         </FieldRow>
         {nextInvoiceNo ? (
           <p className="mu" style={{ marginTop: -4 }}>
-            Next invoice number: <b>{nextInvoiceNo}</b>
+            {editInvoiceNumber ? 'Invoice number' : 'Next invoice number'}: <b>{nextInvoiceNo}</b>
           </p>
         ) : null}
         <FieldRow label="Property">
@@ -1088,6 +1137,14 @@ function AddInvoiceForm({
             ))}
           </select>
         </FieldRow>
+        <FieldRow label="Reference">
+          <input
+            className="in"
+            value={reference}
+            onChange={(e) => setReference(e.target.value)}
+            placeholder="Optional"
+          />
+        </FieldRow>
         <p>
           <label>
             <input type="checkbox" checked={taxInc} onChange={(e) => setTaxInc(e.target.checked)} />{' '}
@@ -1096,7 +1153,23 @@ function AddInvoiceForm({
         </p>
         <DataTable
           fit
-          headers={['Description', 'Qty', 'Unit price', 'Tax', '>Amount', '']}
+          headers={[
+            'Description',
+            lines.every((l) => l.line_mode === 'hrs')
+              ? 'Hrs'
+              : lines.every((l) => l.line_mode !== 'hrs')
+                ? 'Qty'
+                : 'Qty / Hrs',
+            lines.every((l) => l.line_mode === 'hrs')
+              ? 'Hourly rate'
+              : lines.every((l) => l.line_mode !== 'hrs')
+                ? 'Unit price'
+                : 'Unit price / Rate',
+            'Tax',
+            '>Amount',
+            '',
+            '',
+          ]}
           rows={lines.map((l, i) => ({
             key: i,
             cells: [
@@ -1149,6 +1222,16 @@ function AddInvoiceForm({
                 ))}
               </select>,
               formatMoney(computed[i]?.total_cents || 0),
+              <Segmented
+                key="m"
+                options={['Quantity', 'Hours']}
+                value={l.line_mode === 'hrs' ? 'Hours' : 'Quantity'}
+                onChange={(v) => {
+                  const next = [...lines];
+                  next[i] = { ...l, line_mode: v === 'Hours' ? 'hrs' : 'qty' };
+                  setLines(next);
+                }}
+              />,
               <button
                 key="r"
                 type="button"
@@ -1171,6 +1254,7 @@ function AddInvoiceForm({
                 quantity: 1,
                 unit_price: '',
                 tax_code_id: taxCodes.find((t) => t.name === 'GST')?.id || 0,
+                line_mode: 'qty',
               },
             ])
           }
@@ -1192,11 +1276,8 @@ function AddInvoiceForm({
           </div>
         </div>
         <div className="row" style={{ marginTop: 14 }}>
-          <button type="button" className="b bl" onClick={() => void save('next')}>
-            Save and Next
-          </button>
-          <button type="button" className="b pl" onClick={() => void save('openDraft')}>
-            Save & Open Draft
+          <button type="button" className="b pl" onClick={() => void save()}>
+            View Draft & Edit
           </button>
           <button type="button" className="b ol" onClick={onBack}>
             Back

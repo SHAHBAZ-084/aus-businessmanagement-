@@ -119,6 +119,18 @@ export function saveChartAccount(
   const category = input.category || '(none)';
   const hidden = input.hidden ? 1 : 0;
   const description = input.description || '';
+  const mnemonicRaw = (input.mnemonic || '').trim().toUpperCase();
+  const mnemonic = mnemonicRaw || null;
+
+  if (mnemonic) {
+    const clash = db
+      .prepare(
+        `SELECT id FROM chart_accounts
+         WHERE business_id = ? AND mnemonic = ? AND id != ? LIMIT 1`
+      )
+      .get(input.business_id, mnemonic, input.id || 0) as { id: number } | undefined;
+    if (clash) return { ok: false, error: 'That mnemonic is already used in this business' };
+  }
 
   if (input.id) {
     const existing = db
@@ -127,9 +139,20 @@ export function saveChartAccount(
     if (!existing) return { ok: false, error: 'Account not found' };
     db.prepare(
       `UPDATE chart_accounts
-       SET number = ?, name = ?, type = ?, tax_mode = ?, category = ?, hidden = ?, description = ?
+       SET number = ?, name = ?, type = ?, tax_mode = ?, category = ?, hidden = ?, description = ?, mnemonic = ?
        WHERE id = ? AND business_id = ?`
-    ).run(number, name, type, taxMode, category, hidden, description, input.id, input.business_id);
+    ).run(
+      number,
+      name,
+      type,
+      taxMode,
+      category,
+      hidden,
+      description,
+      mnemonic,
+      input.id,
+      input.business_id
+    );
     addAudit(`Admin updated account ${name}`, input.business_id, db);
     const account = db.prepare('SELECT * FROM chart_accounts WHERE id = ?').get(input.id) as ChartAccount;
     return { ok: true, account };
@@ -137,10 +160,10 @@ export function saveChartAccount(
 
   const res = db
     .prepare(
-      `INSERT INTO chart_accounts (business_id, number, name, type, tax_mode, category, hidden, system, description)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`
+      `INSERT INTO chart_accounts (business_id, number, name, type, tax_mode, category, hidden, system, description, mnemonic)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
     )
-    .run(input.business_id, number, name, type, taxMode, category, hidden, description);
+    .run(input.business_id, number, name, type, taxMode, category, hidden, description, mnemonic);
   const newId = Number(res.lastInsertRowid);
   addAudit(`Admin added account ${name}`, input.business_id, db);
   const account = db.prepare('SELECT * FROM chart_accounts WHERE id = ?').get(newId) as ChartAccount;

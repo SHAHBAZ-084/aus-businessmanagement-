@@ -173,6 +173,11 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   );
   handle('invoices:create', (_e, draft) => accSvc.createInvoice(draft));
   handle(
+    'invoices:update',
+    (_e, number: string, businessId: number, draft) =>
+      accSvc.updateDraftInvoice(number, businessId, draft)
+  );
+  handle(
     'invoices:previewCategoryNumber',
     (_e, businessId: number, chartAccountId: number) =>
       accSvc.previewCategoryInvoiceNumber(businessId, chartAccountId)
