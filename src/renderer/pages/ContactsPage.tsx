@@ -188,7 +188,12 @@ export function ContactsPage() {
           window.api.contacts.leaveBalances(c.id),
         ]);
         setLeave(lv.filter((x) => x.contact_id === c.id));
-        setBalances(bal);
+        setBalances(
+          (bal || []).map((b) => ({
+            leave_type_name: b.leave_type_name || '',
+            hours: Number(b.hours ?? 0),
+          }))
+        );
       }
       if (contactView.kind === 'folio') {
         const f = await window.api.contacts.folio(c!.id);
@@ -686,7 +691,7 @@ export function ContactsPage() {
                     {balances.map((b) => (
                       <tr key={b.leave_type_name}>
                         <td>{b.leave_type_name}</td>
-                        <td>{b.hours.toFixed(2)} hours</td>
+                        <td>{Number(b.hours || 0).toFixed(2)} hours</td>
                       </tr>
                     ))}
                   </>
@@ -718,7 +723,7 @@ export function ContactsPage() {
                       l.leave_type_name || '',
                       `${formatDateAU(l.first_day)} – ${formatDateAU(l.last_day)}`,
                       l.working_days,
-                      l.hours.toFixed(2),
+                      Number(l.hours || 0).toFixed(2),
                       l.paid ? <Pill label="Paid" /> : <Pill label="Pay reduced" />,
                       <button
                         key="c"

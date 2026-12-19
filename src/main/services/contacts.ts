@@ -1333,7 +1333,13 @@ export function getContactFolio(
 export function computeEmployeeLeaveBalances(
   employeeId: number,
   db: Database.Database = getDb()
-): Array<{ leave_type_item_id: number; name: string; balance_hours: number }> {
+): Array<{
+  leave_type_item_id: number;
+  name: string;
+  leave_type_name: string;
+  balance_hours: number;
+  hours: number;
+}> {
   const leaveTypes = listItemsByKey('leave_types', true, db);
   const openings = db
     .prepare('SELECT leave_type_item_id, hours FROM leave_openings WHERE employee_id = ?')
@@ -1368,17 +1374,26 @@ export function computeEmployeeLeaveBalances(
     }
   }
 
-  const out: Array<{ leave_type_item_id: number; name: string; balance_hours: number }> = [];
+  const out: Array<{
+    leave_type_item_id: number;
+    name: string;
+    leave_type_name: string;
+    balance_hours: number;
+    hours: number;
+  }> = [];
   for (const lt of leaveTypes) {
     const meta = lt.meta || {};
     if (!meta.has_balance) continue;
     const opening = openMap.get(lt.id) || 0;
     const accrued = accruedMap.get(lt.id) || 0;
     const taken = takenMap.get(lt.id) || 0;
+    const balance = Number((opening + accrued - taken).toFixed(2));
     out.push({
       leave_type_item_id: lt.id,
       name: lt.name,
-      balance_hours: Number((opening + accrued - taken).toFixed(2)),
+      leave_type_name: lt.name,
+      balance_hours: balance,
+      hours: balance,
     });
   }
   return out;
