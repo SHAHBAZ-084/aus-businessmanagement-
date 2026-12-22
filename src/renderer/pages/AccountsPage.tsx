@@ -17,6 +17,13 @@ import {
   buildInvoiceReportHtml,
 } from '../../shared/invoiceReport';
 import {
+  invoiceBalanceCents,
+  invoiceIsFullyPaid,
+  invoiceIsPartiallyPaid,
+  invoicePaidCents,
+  parseAmountToCents,
+} from '../../shared/invoicePay';
+import {
   buildTransactionReportCsv,
   buildTransactionReportHtml,
 } from '../../shared/transactionReport';
@@ -33,8 +40,9 @@ import {
 } from '../utils/asyncPickers';
 
 function invStatus(i: Invoice): string {
-  if (i.paid_date) return 'Paid';
   if (i.is_draft) return 'Draft';
+  if (invoiceIsFullyPaid(i)) return 'Paid';
+  if (invoiceIsPartiallyPaid(i)) return 'Partially paid';
   return i.due_date < getTodayISO() ? 'Overdue' : 'Due';
 }
 
@@ -209,11 +217,6 @@ function downloadTextFile(filename: string, text: string): void {
   URL.revokeObjectURL(url);
 }
 
-function escapeCsvCell(v: string): string {
-  if (/[",\n]/.test(v)) return `"${v.replace(/"/g, '""')}"`;
-  return v;
-}
-
 function payItemLabel(item: ListItem): string {
   const mult = Number(item.meta?.multiplier ?? 1);
   if (mult !== 1) return `${item.name} (x${mult})`;
@@ -290,17 +293,23 @@ function TransactionsView() {
   const showToast = useAppStore((s) => s.showToast);
   const bumpRefresh = useAppStore((s) => s.bumpRefresh);
   const [rows, setRows] = useState<Transaction[]>([]);
-  const [paymentOpen, setPaymentOpen] = useState(false);
   const [reverseOpen, setReverseOpen] = useState(false);
-  const [reverseAudit, setReverseAudit] = useState(0);
-  const [bills, setBills] = useState<Bill[]>([]);
+  const [reverseAudit, setReverseAudit] = useState('');
+  const [reverseTxId, setReverseTxId] = useState<number | null>(null);
+  const [reverseTxLabel, setReverseTxLabel] = useState('');
+  const [reverseLookupError, setReverseLookupError] = useState('');
+  const [confirmTx, setConfirmTx] = useState<
+    (Transaction & { invoice_number: string | null }) | null
+  >(null);
+  const [reverseBusy, setReverseBusy] = useState(false);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [loadingPage, setLoadingPage] = useState(false);
   const [txStats, setTxStats] = useState({ in_cents: 0, out_cents: 0 });
-  const [selBill, setSelBill] = useState(0);
   const [dateFilter, setDateFilter] = useState('');
   const [search, setSearch] = useState('');
+  const reverseCancelRef = useRef<HTMLButtonElement>(null);
+  const reverseLockRef = useRef(false);
 
   const tab = tabs.tr || 'This Month';
 
@@ -316,15 +325,13 @@ function TransactionsView() {
           { ...transactionTabQuery(tab), limit: TABLE_PAGE_SIZE, page, q: search.trim() },
           dateFilter
         );
-        const [pg, st, billPage] = await Promise.all([
+        const [pg, st] = await Promise.all([
           window.api.transactions.listPage(activeBusinessId, q),
           window.api.transactions.stats(activeBusinessId, q),
-          window.api.bills.listPage(activeBusinessId, { limit: 50, status: 'Due', windowDays: 36500 }),
         ]);
         setRows(pg.rows);
         setTotal(pg.total ?? pg.rows.length);
         setTxStats(st);
-        setBills(billPage.rows);
       } finally {
         setLoadingPage(false);
       }
@@ -364,6 +371,128 @@ function TransactionsView() {
     );
   };
 
+  useEffect(() => {
+    if (confirmTx) reverseCancelRef.current?.focus();
+  }, [confirmTx]);
+
+  const reverseOptionLabel = (tx: Transaction) => {
+    const amount =
+      tx.type === 'Receipt' ? `+${formatMoney(tx.amount_cents)}` : `−${formatMoney(tx.amount_cents)}`;
+    return `#${tx.audit_no} · ${formatDateAU(tx.date)} · ${tx.type} · ${tx.contact_name || '–'} · ${amount}`;
+  };
+
+  const loadReverseTransactions = async ({
+    q,
+    cursor,
+  }: {
+    q: string;
+    cursor: string | null;
+  }) => {
+    const page = await window.api.transactions.listPage(activeBusinessId, {
+      limit: 50,
+      cursor,
+      q: q.trim() || undefined,
+    });
+    return {
+      rows: page.rows.map((tx) => ({ id: tx.audit_no, label: reverseOptionLabel(tx) })),
+      nextCursor: page.nextCursor,
+    };
+  };
+
+  const openReversePicker = () => {
+    setReverseAudit('');
+    setReverseTxId(null);
+    setReverseTxLabel('');
+    setReverseLookupError('');
+    setConfirmTx(null);
+    setReverseBusy(false);
+    setReverseOpen(true);
+  };
+
+  const applyReverseLookup = async (raw: string) => {
+    const text = String(raw || '').trim();
+    if (!text) {
+      setReverseTxId(null);
+      setReverseTxLabel('');
+      setReverseLookupError('');
+      return;
+    }
+    const auditNo = Number(text.replace(/^#/, '').trim());
+    if (!Number.isFinite(auditNo) || auditNo <= 0) {
+      setReverseTxId(null);
+      setReverseTxLabel('');
+      setReverseLookupError('Transaction not found');
+      return;
+    }
+    try {
+      const res = await window.api.transactions.getForReverse(activeBusinessId, auditNo);
+      if (!res.ok || !res.transaction) {
+        setReverseTxId(null);
+        setReverseTxLabel('');
+        setReverseLookupError('Transaction not found');
+        return;
+      }
+      setReverseTxId(res.transaction.audit_no);
+      setReverseTxLabel(reverseOptionLabel(res.transaction));
+      setReverseAudit(String(res.transaction.audit_no));
+      setReverseLookupError('');
+    } catch {
+      setReverseTxId(null);
+      setReverseTxLabel('');
+      setReverseLookupError('Transaction not found');
+    }
+  };
+
+  const lookupReverse = async () => {
+    if (!reverseTxId) {
+      setReverseLookupError('Transaction not found');
+      return;
+    }
+    try {
+      const res = await window.api.transactions.getForReverse(activeBusinessId, reverseTxId);
+      if (!res.ok || !res.transaction) {
+        setReverseTxId(null);
+        setReverseTxLabel('');
+        setReverseLookupError('Transaction not found');
+        return;
+      }
+      setConfirmTx(res.transaction);
+    } catch {
+      setReverseLookupError('Transaction not found');
+    }
+  };
+
+  const confirmReverse = async () => {
+    if (!confirmTx || reverseLockRef.current) return;
+    reverseLockRef.current = true;
+    setReverseBusy(true);
+    try {
+      const res = await window.api.transactions.reverse(confirmTx.audit_no);
+      if (!res.ok) {
+        showToast(res.error || 'Could not reverse');
+        return;
+      }
+      setConfirmTx(null);
+      setReverseOpen(false);
+      bumpRefresh();
+      showToast('Transaction reversed');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(msg || 'Could not reverse');
+    } finally {
+      reverseLockRef.current = false;
+      setReverseBusy(false);
+    }
+  };
+
+  const reverseEffect = confirmTx
+    ? confirmTx.invoice_number
+      ? `Invoice ${confirmTx.invoice_number} will become unpaid`
+      : confirmTx.bill_no
+        ? `Bill #${confirmTx.bill_no} will become unpaid`
+        : ''
+    : '';
+
   const downloadReportPdf = async () => {
     const { report, businessName } = await loadReport();
     const html = buildTransactionReportHtml({
@@ -398,21 +527,7 @@ function TransactionsView() {
         />
       </div>
       <div className="row">
-        <button type="button" className="b st" onClick={() => setPaymentOpen(true)}>
-          Add Payment
-        </button>
-        <button
-          type="button"
-          className="b st"
-          onClick={() => {
-            if (!rows.length) {
-              showToast('No transactions in this tab');
-              return;
-            }
-            setReverseAudit(rows[0].audit_no);
-            setReverseOpen(true);
-          }}
-        >
+        <button type="button" className="b st" onClick={openReversePicker}>
           Reverse transaction
         </button>
         <ActionsMenu
@@ -460,57 +575,11 @@ function TransactionsView() {
         onChange={setPage}
       />
 
-      {paymentOpen ? (
-        <Modal
-          title="Add Payment"
-          onClose={() => setPaymentOpen(false)}
-          width={480}
-          footer={
-            <>
-              <button type="button" className="b ol" onClick={() => setPaymentOpen(false)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="b bl"
-                onClick={async () => {
-                  if (!selBill) {
-                    showToast('No unpaid bills');
-                    return;
-                  }
-                  await window.api.bills.pay([selBill]);
-                  setPaymentOpen(false);
-                  bumpRefresh();
-                  showToast('Bill paid');
-                }}
-              >
-                Save
-              </button>
-            </>
-          }
-        >
-          <FieldRow label="Bill">
-            <select
-              className="in"
-              value={selBill}
-              onChange={(e) => setSelBill(Number(e.target.value))}
-            >
-              <option value={0}>Select…</option>
-              {bills.map((b) => (
-                <option key={b.bill_no} value={b.bill_no}>
-                  #{b.bill_no} – {b.supplier_name} – {formatMoney(b.total_cents)}
-                </option>
-              ))}
-            </select>
-          </FieldRow>
-        </Modal>
-      ) : null}
-
-      {reverseOpen ? (
+      {reverseOpen && !confirmTx ? (
         <Modal
           title="Reverse transaction"
           onClose={() => setReverseOpen(false)}
-          width={480}
+          width={640}
           footer={
             <>
               <button type="button" className="b ol" onClick={() => setReverseOpen(false)}>
@@ -519,35 +588,105 @@ function TransactionsView() {
               <button
                 type="button"
                 className="b bl"
-                onClick={async () => {
-                  const res = await window.api.transactions.reverse(reverseAudit);
-                  if (!res.ok) {
-                    showToast(res.error || 'Could not reverse');
-                    return;
-                  }
-                  setReverseOpen(false);
-                  bumpRefresh();
-                  showToast('Transaction reversed');
-                }}
+                disabled={!reverseTxId}
+                onClick={() => void lookupReverse()}
               >
                 Reverse
               </button>
             </>
           }
         >
-          <FieldRow label="Transaction">
-            <select
+          <FieldRow label="Audit #">
+            <input
               className="in"
+              aria-label="Audit number"
               value={reverseAudit}
-              onChange={(e) => setReverseAudit(Number(e.target.value))}
-            >
-              {rows.map((x) => (
-                <option key={x.audit_no} value={x.audit_no}>
-                  #{x.audit_no} – {formatDateAU(x.date)} – {x.summary}
-                </option>
-              ))}
-            </select>
+              onChange={(e) => {
+                const next = e.target.value;
+                setReverseAudit(next);
+                void applyReverseLookup(next);
+              }}
+            />
           </FieldRow>
+          <FieldRow label="Transaction">
+            <AsyncSelect
+              value={reverseTxId}
+              selectedLabel={reverseTxLabel}
+              placeholder="Search audit #, ref, contact, amount…"
+              loadPage={loadReverseTransactions}
+              onChange={(id, item) => {
+                if (id == null || id === '') {
+                  setReverseAudit('');
+                  setReverseTxId(null);
+                  setReverseTxLabel('');
+                  setReverseLookupError('');
+                  return;
+                }
+                const auditNo = Number(id);
+                setReverseAudit(String(auditNo));
+                setReverseTxId(auditNo);
+                setReverseTxLabel(item?.label || '');
+                void applyReverseLookup(String(auditNo));
+              }}
+            />
+          </FieldRow>
+          {reverseLookupError ? <p className="rt">{reverseLookupError}</p> : null}
+        </Modal>
+      ) : null}
+
+      {confirmTx ? (
+        <Modal
+          title="Confirm reverse"
+          onClose={() => {
+            if (!reverseBusy) setConfirmTx(null);
+          }}
+          width={480}
+          footer={
+            <>
+              <button
+                ref={reverseCancelRef}
+                type="button"
+                className="b ol"
+                autoFocus
+                disabled={reverseBusy}
+                onClick={() => setConfirmTx(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="b bl"
+                disabled={reverseBusy}
+                onClick={() => void confirmReverse()}
+              >
+                Yes, reverse
+              </button>
+            </>
+          }
+        >
+          <p>
+            <b>Audit #</b> #{confirmTx.audit_no}
+          </p>
+          <p>
+            <b>Date</b> {formatDateAU(confirmTx.date)}
+          </p>
+          <p>
+            <b>Type</b> {confirmTx.type}
+          </p>
+          <p>
+            <b>Contact</b> {confirmTx.contact_name || '–'}
+          </p>
+          <p>
+            <b>Summary</b> {confirmTx.summary}
+          </p>
+          <p>
+            <b>Amount</b>{' '}
+            {confirmTx.type === 'Receipt'
+              ? `+${formatMoney(confirmTx.amount_cents)}`
+              : `−${formatMoney(confirmTx.amount_cents)}`}
+          </p>
+          {reverseEffect ? <p>{reverseEffect}</p> : null}
+          <p>This cannot be undone from this screen.</p>
         </Modal>
       ) : null}
     </>
@@ -586,6 +725,11 @@ function InvoicesView() {
   const [payDate, setPayDate] = useState(getTodayISO());
   const [savingPay, setSavingPay] = useState(false);
   const [previewSaving, setPreviewSaving] = useState(false);
+  const [previewInv, setPreviewInv] = useState<Invoice | null>(null);
+  const [partialOpen, setPartialOpen] = useState(false);
+  const [partialInvoice, setPartialInvoice] = useState<Invoice | null>(null);
+  const [partialAmount, setPartialAmount] = useState('');
+  const payLockRef = useRef(false);
 
   const tab = tabs.inv || 'Due';
 
@@ -609,6 +753,9 @@ function InvoicesView() {
     setSelectedInv([]);
     setReceiveSearch('');
     setPayDate(getTodayISO());
+    setPartialOpen(false);
+    setPartialInvoice(null);
+    setPartialAmount('');
     setReceiveOpen(true);
   };
 
@@ -621,11 +768,23 @@ function InvoicesView() {
     );
   });
 
+  const refreshPreview = async (number: string) => {
+    const [html, inv] = await Promise.all([
+      window.api.documents.render('invoice', number, activeBusinessId),
+      window.api.invoices.get(number, activeBusinessId),
+    ]);
+    setPreview(html);
+    setPreviewNo(number);
+    setPreviewInv(inv);
+  };
+
   const saveReceivePayments = async () => {
     if (!selectedInv.length) {
       showToast('Tick at least one invoice');
       return;
     }
+    if (payLockRef.current) return;
+    payLockRef.current = true;
     setSavingPay(true);
     try {
       for (const number of selectedInv) {
@@ -640,6 +799,51 @@ function InvoicesView() {
       bumpRefresh();
       showToast('Payment recorded');
     } finally {
+      payLockRef.current = false;
+      setSavingPay(false);
+    }
+  };
+
+  const openPartialReceive = (inv: Invoice) => {
+    setPartialInvoice(inv);
+    setPartialAmount('');
+    setPartialOpen(true);
+  };
+
+  const confirmPartialReceive = async () => {
+    if (!partialInvoice || payLockRef.current) return;
+    const parsed = parseAmountToCents(partialAmount);
+    if (!parsed.ok || parsed.cents == null) {
+      showToast(parsed.error || 'Enter a partial amount');
+      return;
+    }
+    const balance = invoiceBalanceCents(partialInvoice);
+    if (parsed.cents > balance) {
+      showToast('Amount is more than the balance');
+      return;
+    }
+    payLockRef.current = true;
+    setSavingPay(true);
+    try {
+      const res = await window.api.invoices.receivePayment(
+        partialInvoice.number,
+        activeBusinessId,
+        payDate,
+        parsed.cents
+      );
+      if (!res.ok) {
+        showToast(res.error || 'Could not record payment');
+        return;
+      }
+      setPartialOpen(false);
+      setReceiveOpen(false);
+      bumpRefresh();
+      if (previewNo === partialInvoice.number) {
+        await refreshPreview(partialInvoice.number);
+      }
+      showToast('Payment recorded');
+    } finally {
+      payLockRef.current = false;
       setSavingPay(false);
     }
   };
@@ -692,9 +896,7 @@ function InvoicesView() {
   }, [activeBusinessId, refreshTick, tab, dateFilter, search, page]);
 
   const openInv = async (n: string) => {
-    const html = await window.api.documents.render('invoice', n, activeBusinessId);
-    setPreview(html);
-    setPreviewNo(n);
+    await refreshPreview(n);
   };
 
   if (accView.kind === 'addInvoice') {
@@ -771,7 +973,7 @@ function InvoicesView() {
         />
       </div>
       <Tabs
-        items={['Due', 'Overdue', 'Paid', 'Draft']}
+        items={['Due', 'Overdue', 'Partially paid', 'Paid', 'Draft']}
         active={tab}
         onChange={(v) => setTab('inv', v)}
       />
@@ -781,7 +983,7 @@ function InvoicesView() {
         <ListSearch value={search} onChange={setSearch} placeholder="Search invoices..." />
       </div>
       <DataTable
-        headers={['Invoice #', 'Client', 'Property', 'Ref', 'Due', 'Status', '>Amount']}
+        headers={['Invoice #', 'Client', 'Property', 'Ref', 'Due', 'Status', '>Amount', '>Balance']}
         rows={rows.map((i) => {
           const st = invStatus(i);
           return {
@@ -794,9 +996,10 @@ function InvoicesView() {
               i.reference,
               formatDateAU(i.due_date),
               <Pill key="s" label={st} />,
-              <b key="a" className={i.paid_date ? 'gn' : st === 'Overdue' ? 'rt' : ''}>
+              <b key="a" className={invoiceIsFullyPaid(i) ? 'gn' : st === 'Overdue' ? 'rt' : ''}>
                 {formatMoney(i.total_cents)}
               </b>,
+              formatMoney(invoiceBalanceCents(i)),
             ],
           };
         })}
@@ -812,39 +1015,56 @@ function InvoicesView() {
       {preview && previewNo ? (
         <Modal
           title=""
-          onClose={() => setPreview(null)}
+          onClose={() => {
+            setPreview(null);
+            setPreviewInv(null);
+          }}
           width={760}
           footer={
             <>
               <span>
-                {rows.find((r) => r.number === previewNo)?.paid_date ? null : (
-                  <button
-                    type="button"
-                    className="b bl"
-                    disabled={previewSaving}
-                    onClick={async () => {
-                      setPreviewSaving(true);
-                      try {
-                        const res = await window.api.invoices.receivePayment(
-                          previewNo,
-                          activeBusinessId
-                        );
-                        if (!res.ok) {
-                          showToast(res.error || 'Could not record payment');
-                          return;
+                {previewInv && !previewInv.is_draft && !invoiceIsFullyPaid(previewInv) ? (
+                  <>
+                    <button
+                      type="button"
+                      className="b bl"
+                      disabled={previewSaving}
+                      onClick={async () => {
+                        if (payLockRef.current) return;
+                        payLockRef.current = true;
+                        setPreviewSaving(true);
+                        try {
+                          const res = await window.api.invoices.receivePayment(
+                            previewNo,
+                            activeBusinessId,
+                            getTodayISO()
+                          );
+                          if (!res.ok) {
+                            showToast(res.error || 'Could not record payment');
+                            return;
+                          }
+                          bumpRefresh();
+                          await refreshPreview(previewNo);
+                          showToast('Payment recorded');
+                        } finally {
+                          payLockRef.current = false;
+                          setPreviewSaving(false);
                         }
-                        setPreview(null);
-                        bumpRefresh();
-                        showToast('Payment recorded');
-                      } finally {
-                        setPreviewSaving(false);
-                      }
-                    }}
-                  >
-                    Receive Payment
-                  </button>
-                )}{' '}
-                {rows.find((r) => r.number === previewNo)?.is_draft ? (
+                      }}
+                    >
+                      Fully receive
+                    </button>{' '}
+                    <button
+                      type="button"
+                      className="b"
+                      disabled={previewSaving}
+                      onClick={() => openPartialReceive(previewInv)}
+                    >
+                      Partially receive
+                    </button>
+                  </>
+                ) : null}{' '}
+                {previewInv?.is_draft ? (
                   <>
                     <button
                       type="button"
@@ -900,7 +1120,7 @@ function InvoicesView() {
           onClose={() => {
             if (!savingPay) setReceiveOpen(false);
           }}
-          width={640}
+          width={820}
           footer={
             <>
               <button
@@ -913,11 +1133,30 @@ function InvoicesView() {
               </button>
               <button
                 type="button"
+                className="b"
+                disabled={savingPay}
+                onClick={() => {
+                  if (selectedInv.length !== 1) {
+                    showToast('Tick exactly one invoice');
+                    return;
+                  }
+                  const inv = unpaid.find((row) => row.number === selectedInv[0]);
+                  if (!inv) {
+                    showToast('Tick exactly one invoice');
+                    return;
+                  }
+                  openPartialReceive(inv);
+                }}
+              >
+                Partially received
+              </button>
+              <button
+                type="button"
                 className="b bl"
                 disabled={savingPay}
                 onClick={() => void saveReceivePayments()}
               >
-                {savingPay ? 'Saving…' : 'Save'}
+                {savingPay ? 'Saving…' : 'Fully received'}
               </button>
             </>
           }
@@ -942,7 +1181,7 @@ function InvoicesView() {
           {visibleUnpaid.length ? (
             <div style={{ maxHeight: 320, overflow: 'auto' }}>
               <DataTable
-                headers={['', 'Invoice #', 'Client', 'Due', 'Amount']}
+                headers={['', 'Invoice #', 'Client', 'Due', '>Amount', '>Balance']}
                 rows={visibleUnpaid.map((inv) => ({
                   key: inv.number,
                   cells: [
@@ -963,6 +1202,7 @@ function InvoicesView() {
                     inv.client_name || '–',
                     formatDateAU(inv.due_date),
                     formatMoney(inv.total_cents),
+                    formatMoney(invoiceBalanceCents(inv)),
                   ],
                 }))}
               />
@@ -970,6 +1210,64 @@ function InvoicesView() {
           ) : (
             <p className="mu">No unpaid invoices</p>
           )}
+        </Modal>
+      ) : null}
+
+      {partialOpen && partialInvoice ? (
+        <Modal
+          title="Partially received"
+          onClose={() => {
+            if (!savingPay) setPartialOpen(false);
+          }}
+          width={480}
+          footer={
+            <>
+              <button
+                type="button"
+                className="b ol"
+                disabled={savingPay}
+                onClick={() => setPartialOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="b bl"
+                disabled={savingPay}
+                onClick={() => void confirmPartialReceive()}
+              >
+                Confirm
+              </button>
+            </>
+          }
+        >
+          <p>
+            <b>Total</b> {formatMoney(partialInvoice.total_cents)}
+          </p>
+          <p>
+            <b>Already received</b> {formatMoney(invoicePaidCents(partialInvoice))}
+          </p>
+          <p>
+            <b>Balance</b> {formatMoney(invoiceBalanceCents(partialInvoice))}
+          </p>
+          <FieldRow label="Enter partial amount">
+            <input
+              className="in"
+              aria-label="Enter partial amount"
+              value={partialAmount}
+              onChange={(e) => setPartialAmount(e.target.value)}
+            />
+          </FieldRow>
+          <p>
+            <b>Balance after payment</b>{' '}
+            {formatMoney(
+              Math.max(
+                0,
+                invoiceBalanceCents(partialInvoice) -
+                  (parseAmountToCents(partialAmount).cents || 0)
+              )
+            )}
+          </p>
         </Modal>
       ) : null}
     </>
@@ -2208,29 +2506,15 @@ function AddBillForm({
 
 function PayrollView() {
   const activeBusinessId = useAppStore((s) => s.activeBusinessId);
-  const businesses = useAppStore((s) => s.businesses);
   const settings = useAppStore((s) => s.settings);
   const refreshTick = useAppStore((s) => s.refreshTick);
-  const tabs = useAppStore((s) => s.tabs);
-  const setTab = useAppStore((s) => s.setTab);
   const showToast = useAppStore((s) => s.showToast);
   const bumpRefresh = useAppStore((s) => s.bumpRefresh);
-  const [period, setPeriod] = useState<{
-    period_start: string;
-    period_end: string;
-    date_paid: string;
-    closed: boolean;
-  } | null>(null);
-  const [run, setRun] = useState<Awaited<
-    ReturnType<typeof window.api.payroll.calculateRun>
-  > | null>(null);
-  const [calculated, setCalculated] = useState(false);
   const [payslips, setPayslips] = useState<Payslip[]>([]);
   const [payslipPage, setPayslipPage] = useState(1);
   const [payslipTotal, setPayslipTotal] = useState(0);
   const [payslipsLoading, setPayslipsLoading] = useState(false);
   const [genOpen, setGenOpen] = useState(false);
-  const [staffCount, setStaffCount] = useState(0);
   const [payItems, setPayItems] = useState<ListItem[]>([]);
   const [templates, setTemplates] = useState<Array<{ id: number; name: string }>>([]);
   const [genEmp, setGenEmp] = useState(0);
@@ -2248,10 +2532,7 @@ function PayrollView() {
   const [dateFilter, setDateFilter] = useState('');
   const [payslipSearch, setPayslipSearch] = useState('');
 
-  const tab = tabs.pr || 'Pay run';
-  const biz = businesses.find((b) => b.id === activeBusinessId);
   const superPct = Number(settings?.super_pct ?? 12);
-  const runUsesEstimate = Boolean(run?.totals.any_fallback);
 
   const resetHoursForEmployee = useCallback(
     async (employeeId: number, items: ListItem[]) => {
@@ -2307,7 +2588,7 @@ function PayrollView() {
     void (async () => {
       setPayslipsLoading(true);
       try {
-        const [p, slipPage, stats, tpls, items] = await Promise.all([
+        const [p, slipPage, tpls, items] = await Promise.all([
           window.api.payroll.defaultPeriod(activeBusinessId),
           window.api.payroll.listPayslipsPage(
             activeBusinessId,
@@ -2316,14 +2597,11 @@ function PayrollView() {
               dateFilter
             )
           ),
-          window.api.contacts.stats(activeBusinessId),
           window.api.templates.list(activeBusinessId),
           window.api.lists.list('pay_items', false),
         ]);
-        setPeriod(p);
         setPayslips(slipPage.rows);
         setPayslipTotal(slipPage.total ?? slipPage.rows.length);
-        setStaffCount(stats.employees);
         const payslipTpls = tpls.filter((t: { kind: string }) => t.kind === 'payslip');
         setTemplates(payslipTpls);
         setPayItems(items);
@@ -2345,215 +2623,62 @@ function PayrollView() {
     return () => window.clearTimeout(t);
   }, [genOpen, genEmp, previewOptions]);
 
-  const calc = async () => {
-    const r = await window.api.payroll.calculateRun(activeBusinessId);
-    setRun(r);
-    setPeriod(r.period);
-    setCalculated(true);
-    setTab('pr', 'Pay run');
-    showToast('Pay run calculated');
-  };
-
-  const exportPayRunCsv = () => {
-    if (!run) return;
-    const header = ['Staff', 'Hours', 'Gross', 'Tax', 'Super', 'Net pay'];
-    const lines = [
-      header.join(','),
-      ...run.rows.map((r) =>
-        [
-          escapeCsvCell(r.employee_name),
-          escapeCsvCell(r.hours_label),
-          (r.gross_cents / 100).toFixed(2),
-          (r.tax_cents / 100).toFixed(2),
-          (r.super_cents / 100).toFixed(2),
-          (r.net_cents / 100).toFixed(2),
-        ].join(',')
-      ),
-    ];
-    downloadTextFile('pay-run.csv', lines.join('\n'));
-  };
-
   return (
     <>
       <div className="row">
         <h1 className="ti" style={{ margin: 0 }}>
           Payroll
         </h1>
-        <StatBoxes
-          items={[
-            {
-              value: formatMoney(run?.totals.net_cents || 0),
-              label: 'net pay',
-              colour: 'g',
-            },
-            {
-              value: formatMoney(run?.totals.tax_cents || 0),
-              label: calculated && runUsesEstimate ? 'tax (estimate)' : 'tax',
-              colour: 'o',
-            },
-            {
-              value: formatMoney(run?.totals.super_cents || 0),
-              label: 'super',
-              colour: 'b',
-            },
-            { value: staffCount, label: 'staff', colour: 'p' },
-          ]}
-        />
       </div>
-      <p className="mu">
-        Fortnight {period ? `${formatDateAU(period.period_start)} – ${formatDateAU(period.period_end)}` : ''}{' '}
-        for {biz?.name}. The program calculates pay and makes payslips. Your accountant files tax.
-      </p>
       <div className="row">
         <button type="button" className="b pl" onClick={() => setGenOpen(true)}>
           + Generate Payslip
         </button>
-        <button type="button" className="b st" onClick={() => void calc()}>
-          Calculate pay run
-        </button>
-        {calculated && run ? (
-          <button type="button" className="b ol" onClick={exportPayRunCsv}>
-            Accountant summary
-          </button>
-        ) : null}
-        {calculated && period ? (
-          <button
-            type="button"
-            className="b ol"
-            onClick={async () => {
-              await window.api.payroll.closePeriod(
-                activeBusinessId,
-                period.period_start,
-                period.period_end,
-                !period.closed
-              );
-              bumpRefresh();
-            }}
-          >
-            {period.closed ? 'Reopen period' : 'Close period'}
-          </button>
-        ) : null}
-        {period?.closed ? <Pill label="Closed" /> : null}
       </div>
-      <Tabs items={['Pay run', 'Payslips']} active={tab} onChange={(v) => setTab('pr', v)} />
-      {tab === 'Payslips' ? (
-        <div className="row" style={{ marginTop: 8 }}>
-          <DateFilterBar value={dateFilter} onChange={setDateFilter} hint="Date paid" />
-          <span className="sp" />
-          <ListSearch value={payslipSearch} onChange={setPayslipSearch} placeholder="Search payslips..." />
-        </div>
-      ) : null}
-
-      {tab === 'Payslips' ? (
-        <>
-        <DataTable
-          headers={['#', 'Employee', 'Period', 'Date paid', 'Template', '>Gross', '>Net pay', '']}
-          rows={payslips.map((p) => ({
-            key: p.id,
-            cells: [
-              p.id,
-              p.employee_name,
-              `${formatDateAU(p.period_start)} – ${formatDateAU(p.period_end)}`,
-              formatDateAU(p.date_paid),
-              p.template_name || '–',
-              formatMoney(p.gross_cents),
-              <b key="n" className="gn">
-                {formatMoney(p.net_cents)}
-              </b>,
-              <button
-                key="v"
-                type="button"
-                className="b ol"
-                onClick={async () => {
-                  const html = await window.api.documents.render(
-                    'payslip',
-                    p.id,
-                    activeBusinessId
-                  );
-                  setPreviewHtml(html);
-                }}
-              >
-                View
-              </button>,
-            ],
-          }))}
-        />
-        <TablePager
-          page={payslipPage}
-          pageSize={TABLE_PAGE_SIZE}
-          total={payslipTotal}
-          disabled={payslipsLoading}
-          onChange={setPayslipPage}
-        />
-        </>
-      ) : calculated && run ? (
-        <>
-          <DataTable
-            headers={[
-              'Staff',
-              'Hours',
-              '>Gross',
-              runUsesEstimate ? '>Tax (estimate)' : '>Tax',
-              '>Super',
-              '>Net pay',
-              '',
-            ]}
-            rows={[
-              ...run.rows.map((r) => ({
-                key: r.employee_id,
-                cells: [
-                  r.employee_name,
-                  r.hours_label,
-                  formatMoney(r.gross_cents),
-                  <span key="t" className="or2">
-                    {formatMoney(r.tax_cents)}
-                  </span>,
-                  formatMoney(r.super_cents),
-                  <b key="n" className="gn">
-                    {formatMoney(r.net_cents)}
-                  </b>,
-                  <button
-                    key="p"
-                    type="button"
-                    className="b ol"
-                    onClick={async () => {
-                      const slip = r.payslip;
-                      const html = await window.api.documents.renderPayslipObj(slip);
-                      setPreviewSlip(slip);
-                      setPreviewHtml(html);
-                      setSavedNote(false);
-                    }}
-                  >
-                    Payslip
-                  </button>,
-                ],
-              })),
-              {
-                key: 'total',
-                cells: [
-                  <b key="l">Total net pay</b>,
-                  '',
-                  '',
-                  '',
-                  '',
-                  <b key="t" className="gn">
-                    {formatMoney(run.totals.net_cents)}
-                  </b>,
-                  '',
-                ],
-              },
-            ]}
-          />
-          {runUsesEstimate ? (
-            <p className="mu" style={{ marginTop: 8 }}>
-              Estimated tax uses the percentage in Tax (GST and PAYG). Set a PAYG table for exact
-              figures.
-            </p>
-          ) : null}
-        </>
-      ) : (
-        <div className="em">Press “Calculate pay run” to see the result.</div>
-      )}
+      <div className="row" style={{ marginTop: 8 }}>
+        <DateFilterBar value={dateFilter} onChange={setDateFilter} hint="Date paid" />
+        <span className="sp" />
+        <ListSearch value={payslipSearch} onChange={setPayslipSearch} placeholder="Search payslips..." />
+      </div>
+      <DataTable
+        headers={['#', 'Employee', 'Period', 'Date paid', 'Template', '>Gross', '>Net pay', '']}
+        rows={payslips.map((p) => ({
+          key: p.id,
+          cells: [
+            p.id,
+            p.employee_name,
+            `${formatDateAU(p.period_start)} – ${formatDateAU(p.period_end)}`,
+            formatDateAU(p.date_paid),
+            p.template_name || '–',
+            formatMoney(p.gross_cents),
+            <b key="n" className="gn">
+              {formatMoney(p.net_cents)}
+            </b>,
+            <button
+              key="v"
+              type="button"
+              className="b ol"
+              onClick={async () => {
+                const html = await window.api.documents.render(
+                  'payslip',
+                  p.id,
+                  activeBusinessId
+                );
+                setPreviewHtml(html);
+              }}
+            >
+              View
+            </button>,
+          ],
+        }))}
+      />
+      <TablePager
+        page={payslipPage}
+        pageSize={TABLE_PAGE_SIZE}
+        total={payslipTotal}
+        disabled={payslipsLoading}
+        onChange={setPayslipPage}
+      />
 
       {genOpen ? (
         <Modal
@@ -2580,7 +2705,6 @@ function PayrollView() {
                   }
                   setGenOpen(false);
                   bumpRefresh();
-                  setTab('pr', 'Payslips');
                   const html = await window.api.documents.renderPayslipObj(
                     res.payslip,
                     genTemplate || undefined

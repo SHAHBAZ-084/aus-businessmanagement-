@@ -308,6 +308,7 @@ export interface Invoice {
   due_date: string;
   is_draft: number;
   paid_date: string | null;
+  amount_paid_cents: number;
   job_no: number | null;
   price_mode: PriceMode;
   net_cents: number;

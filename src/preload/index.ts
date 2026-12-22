@@ -165,8 +165,12 @@ const api = {
       ipcRenderer.invoke('invoices:previewCategoryNumber', businessId, chartAccountId),
     markIssued: (number: string, businessId: number) =>
       ipcRenderer.invoke('invoices:markIssued', number, businessId),
-    receivePayment: (number: string, businessId: number, paidDate?: string) =>
-      ipcRenderer.invoke('invoices:receivePayment', number, businessId, paidDate),
+    receivePayment: (
+      number: string,
+      businessId: number,
+      paidDate?: string,
+      amountCents?: number | null
+    ) => ipcRenderer.invoke('invoices:receivePayment', number, businessId, paidDate, amountCents),
   },
   repeating: {
     list: (businessId: number) => ipcRenderer.invoke('repeating:list', businessId),
@@ -197,6 +201,8 @@ const api = {
     addReceipt: (invoiceNumber: string, businessId: number) =>
       ipcRenderer.invoke('transactions:addReceipt', invoiceNumber, businessId),
     addPayment: (billNo: number) => ipcRenderer.invoke('transactions:addPayment', billNo),
+    getForReverse: (businessId: number, auditNo: number) =>
+      ipcRenderer.invoke('transactions:getForReverse', businessId, auditNo),
     reverse: (auditNo: number) => ipcRenderer.invoke('transactions:reverse', auditNo),
     parseBankCsv: (businessId: number, csvText: string) =>
       ipcRenderer.invoke('transactions:parseBankCsv', businessId, csvText),
@@ -211,12 +217,6 @@ const api = {
       ipcRenderer.invoke('payroll:generatePayslip', employeeId, options),
     listPayslipsPage: (businessId: number, query?: Record<string, unknown>) =>
       ipcRenderer.invoke('payroll:listPayslipsPage', businessId, query),
-    closePeriod: (
-      businessId: number,
-      periodStart: string,
-      periodEnd: string,
-      closed: boolean
-    ) => ipcRenderer.invoke('payroll:closePeriod', businessId, periodStart, periodEnd, closed),
   },
   search: {
     query: (businessId: number, q: string, limit?: number) =>

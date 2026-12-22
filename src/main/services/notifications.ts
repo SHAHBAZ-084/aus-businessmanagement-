@@ -58,22 +58,22 @@ export function buildNotificationsForBusiness(
   // Overdue invoices only (index-friendly)
   const overdueInvs = db
     .prepare(
-      `SELECT i.number, i.total_cents, c.name AS client_name
+      `SELECT i.number, (i.total_cents - i.amount_paid_cents) AS balance_cents, c.name AS client_name
        FROM invoices i
        JOIN contacts c ON c.id = i.client_id
-       WHERE i.business_id = ? AND i.paid_date IS NULL AND i.is_draft = 0 AND i.due_date < ?
+       WHERE i.business_id = ? AND i.amount_paid_cents < i.total_cents AND i.is_draft = 0 AND i.due_date < ?
        ORDER BY i.due_date ASC LIMIT ?`
     )
     .all(businessId, today, MAX_PER_GROUP) as Array<{
     number: string;
-    total_cents: number;
+    balance_cents: number;
     client_name: string;
   }>;
   for (const i of overdueInvs) {
     push(
       'Money',
       'Urgent',
-      `Invoice ${i.number} for ${i.client_name} is overdue (${formatMoney(i.total_cents)})`,
+      `Invoice ${i.number} for ${i.client_name} is overdue (${formatMoney(i.balance_cents)})`,
       'accounts:invoices'
     );
   }
@@ -230,7 +230,7 @@ export function buildNotificationsForBusiness(
       const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][
         d.getMonth()
       ];
-      push('People', 'Soon', `Pay run is due ${wd} ${d.getDate()} ${mon}`, 'accounts:payroll');
+      push('People', 'Soon', `Payslips are due ${wd} ${d.getDate()} ${mon}`, 'accounts:payroll');
     }
 
     // Employees missing tax scale (cheap COUNT, not full pay run)

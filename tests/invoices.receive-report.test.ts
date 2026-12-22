@@ -34,7 +34,9 @@ describe('invoice payments and report', () => {
     ctx.db.prepare(`UPDATE invoices SET is_draft = 1 WHERE number = 'INV-DRAFT-1'`).run();
     insert.run('INV-PAID-1', 'Already paid', '2026-11-04', '2026-11-18', 1500);
     ctx.db
-      .prepare(`UPDATE invoices SET paid_date = '2026-11-20' WHERE number = 'INV-PAID-1'`)
+      .prepare(
+        `UPDATE invoices SET paid_date = '2026-11-20', amount_paid_cents = total_cents WHERE number = 'INV-PAID-1'`
+      )
       .run();
   });
 

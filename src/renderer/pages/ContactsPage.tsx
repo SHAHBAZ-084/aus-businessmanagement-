@@ -21,9 +21,15 @@ function invoiceStatus(inv: {
   paid_date: string | null;
   is_draft: number;
   due_date: string;
+  total_cents?: number;
+  amount_paid_cents?: number;
 }): string {
-  if (inv.paid_date) return 'Paid';
   if (inv.is_draft) return 'Draft';
+  const paid = inv.amount_paid_cents || 0;
+  const total = inv.total_cents || 0;
+  if (total > 0 && paid >= total) return 'Paid';
+  if (paid > 0) return 'Partially paid';
+  if (inv.paid_date) return 'Paid';
   return inv.due_date < getTodayISO() ? 'Overdue' : 'Due';
 }
 

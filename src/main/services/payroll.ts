@@ -289,16 +289,6 @@ export function generatePayslip(
     return { ok: false, error: 'Enter the ordinary hours' };
   }
 
-  // Check closed period
-  const periodRow = db
-    .prepare(
-      'SELECT closed FROM pay_periods WHERE business_id = ? AND period_start = ? AND period_end = ?'
-    )
-    .get(slip.business_id, slip.period_start, slip.period_end) as { closed: number } | undefined;
-  if (periodRow?.closed) {
-    return { ok: false, error: 'This pay period is closed. Reopen it in Payroll first.' };
-  }
-
   // Check duplicate
   const dup = db
     .prepare(

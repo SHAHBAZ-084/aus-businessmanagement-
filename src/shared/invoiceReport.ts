@@ -16,6 +16,7 @@ export type InvoiceReportRow = {
   paid_date: string | null;
   is_draft: number;
   total_cents: number;
+  amount_paid_cents?: number | null;
 };
 
 const REPORT_HEADERS = [
@@ -28,11 +29,18 @@ const REPORT_HEADERS = [
   'Paid date',
   'Status',
   'Amount',
+  'Balance',
 ] as const;
 
+function reportBalanceCents(row: InvoiceReportRow): number {
+  if (row.is_draft) return row.total_cents || 0;
+  return Math.max(0, (row.total_cents || 0) - (row.amount_paid_cents || 0));
+}
+
 export function invoiceReportStatus(inv: InvoiceReportRow, today = getTodayISO()): string {
-  if (inv.paid_date) return 'Paid';
   if (inv.is_draft) return 'Draft';
+  if (reportBalanceCents(inv) <= 0 && (inv.total_cents || 0) > 0) return 'Paid';
+  if ((inv.amount_paid_cents || 0) > 0) return 'Partially paid';
   return inv.due_date < today ? 'Overdue' : 'Due';
 }
 
@@ -42,7 +50,7 @@ export function invoiceReportTotals(rows: InvoiceReportRow[]): {
 } {
   return {
     count: rows.length,
-    total_cents: rows.reduce((sum, row) => sum + (row.total_cents || 0), 0),
+    total_cents: rows.reduce((sum, row) => sum + reportBalanceCents(row), 0),
   };
 }
 
@@ -62,10 +70,11 @@ export function buildInvoiceReportCsv(
       row.paid_date ? formatDateAU(row.paid_date) : '',
       invoiceReportStatus(row),
       reportDollars(row.total_cents),
+      reportDollars(reportBalanceCents(row)),
     ]),
     [
-      ['Invoices', '', '', '', '', '', '', String(totals.count), ''],
-      ['Total', '', '', '', '', '', '', '', reportDollars(totals.total_cents)],
+      ['Invoices', '', '', '', '', '', '', String(totals.count), '', ''],
+      ['Total', '', '', '', '', '', '', '', '', reportDollars(totals.total_cents)],
     ]
   );
 }
@@ -83,8 +92,11 @@ export function buildInvoiceReportHtml(input: {
     fallbackTitle: 'Invoices',
     periodLabel: input.periodLabel,
     generatedDate: input.generatedDate,
-    headers: REPORT_HEADERS.map((label) => ({ label, numeric: label === 'Amount' })),
-    colWidths: ['11%', '14%', '16%', '10%', '10%', '10%', '10%', '9%', '10%'],
+    headers: REPORT_HEADERS.map((label) => ({
+      label,
+      numeric: label === 'Amount' || label === 'Balance',
+    })),
+    colWidths: ['10%', '13%', '14%', '9%', '9%', '9%', '9%', '9%', '9%', '9%'],
     rows: input.rows.map((row) => [
       escapeReportHtml(row.number),
       escapeReportHtml(row.client_name || ''),
@@ -95,6 +107,7 @@ export function buildInvoiceReportHtml(input: {
       escapeReportHtml(row.paid_date ? formatDateAU(row.paid_date) : ''),
       escapeReportHtml(invoiceReportStatus(row)),
       escapeReportHtml(formatMoney(row.total_cents)),
+      escapeReportHtml(formatMoney(reportBalanceCents(row))),
     ]),
     emptyLabel: 'No invoices',
     footerRows: [

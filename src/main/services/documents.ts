@@ -9,6 +9,7 @@ import { formatDateAU, formatMoney } from '../../shared/calc';
 import { getBusiness } from './businesses';
 import { getAllSettings } from './settings';
 import { getInvoiceByNumber, getBill } from './accounts';
+import { invoiceBalanceCents, invoicePaidCents } from '../../shared/invoicePay';
 import { getPayslip } from './payroll';
 import { getContact } from './contacts';
 
@@ -198,6 +199,8 @@ export function renderInvoiceHtml(
           'property.building': inv.property_building || '',
           gst_text: gstText,
           total: formatMoney(inv.total_cents),
+          'invoice.paid_to_date': formatMoney(invoicePaidCents(inv)),
+          'invoice.balance_due': formatMoney(invoiceBalanceCents(inv)),
         },
         {
           lines: lines.map((l) => ({
@@ -245,6 +248,8 @@ export function renderInvoiceHtml(
         <tr><td colspan="3" class="r">Subtotal</td><td class="r">${formatMoney(inv.net_cents)}</td></tr>
         <tr><td colspan="3" class="r">${rateLabel}</td><td class="r">${formatMoney(inv.gst_cents)}</td></tr>
         <tr><td colspan="3" class="r"><b>Total</b></td><td class="r"><b>${formatMoney(inv.total_cents)}</b></td></tr>
+        <tr><td colspan="3" class="r">Paid to date</td><td class="r">${formatMoney(invoicePaidCents(inv))}</td></tr>
+        <tr><td colspan="3" class="r"><b>Balance due</b></td><td class="r"><b>${formatMoney(invoiceBalanceCents(inv))}</b></td></tr>
       </table>
     `;
   } else if (!isTaxIncluded && inv.gst_cents === 0) {
@@ -252,12 +257,16 @@ export function renderInvoiceHtml(
       <table class="tot-table">
         <tr><td colspan="3" class="r" style="color:#666;font-size:12px">Excludes taxes</td><td class="r"></td></tr>
         <tr><td colspan="3" class="r"><b>Total</b></td><td class="r"><b>${formatMoney(inv.total_cents)}</b></td></tr>
+        <tr><td colspan="3" class="r">Paid to date</td><td class="r">${formatMoney(invoicePaidCents(inv))}</td></tr>
+        <tr><td colspan="3" class="r"><b>Balance due</b></td><td class="r"><b>${formatMoney(invoiceBalanceCents(inv))}</b></td></tr>
       </table>
     `;
   } else {
     totalsHtml = `
       <table class="tot-table">
         <tr><td colspan="3" class="r"><b>Total</b></td><td class="r"><b>${formatMoney(inv.total_cents)}</b></td></tr>
+        <tr><td colspan="3" class="r">Paid to date</td><td class="r">${formatMoney(invoicePaidCents(inv))}</td></tr>
+        <tr><td colspan="3" class="r"><b>Balance due</b></td><td class="r"><b>${formatMoney(invoiceBalanceCents(inv))}</b></td></tr>
       </table>
     `;
   }

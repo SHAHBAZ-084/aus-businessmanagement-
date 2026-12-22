@@ -587,6 +587,8 @@ textarea.in {
   cursor: pointer;
   color: #1a1a1a;
   background: #ffffff;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .async-select-option:hover,

@@ -24,8 +24,8 @@ describe('100k-row stress', () => {
       const insInv = db.prepare(
         `INSERT INTO invoices
          (business_id, number, client_id, property_id, reference, issue_date, due_date,
-          is_draft, paid_date, price_mode, net_cents, gst_cents, total_cents)
-         VALUES (1, ?, 1, 1, 'General', ?, ?, 0, ?, 'inclusive', 10000, 909, 10000)`
+          is_draft, paid_date, amount_paid_cents, price_mode, net_cents, gst_cents, total_cents)
+         VALUES (1, ?, 1, 1, 'General', ?, ?, 0, ?, ?, 'inclusive', 10000, 909, 10000)`
       );
       const insJob = db.prepare(
         `INSERT INTO jobs
@@ -44,7 +44,7 @@ describe('100k-row stress', () => {
           const d = String((i % 28) + 1).padStart(2, '0');
           const day = `2025-${m}-${d}`;
           const paid = i % 5 === 0 ? day : null;
-          insInv.run(String(3_000_000 + i).padStart(7, '0'), day, day, paid);
+          insInv.run(String(3_000_000 + i).padStart(7, '0'), day, day, paid, paid ? 10000 : 0);
           if (i <= 10_000) {
             insJob.run(10_000 + i, `Job ${i}`, i % 6, day);
           }

@@ -22,6 +22,7 @@ import {
 import { addAudit } from './audit';
 import { getAllSettings } from './settings';
 import { listItemsByKey } from './lists';
+import { invoiceBalanceCents, invoiceIsFullyPaid } from '../../shared/invoicePay';
 
 export interface FolioRow {
   audit_no: string;
@@ -107,8 +108,8 @@ export function computeContactBalanceCents(
   if (type === 'Client') {
     const row = db
       .prepare(
-        `SELECT COALESCE(SUM(total_cents), 0) as s
-         FROM invoices WHERE client_id = ? AND is_draft = 0 AND paid_date IS NULL`
+        `SELECT COALESCE(SUM(total_cents - amount_paid_cents), 0) as s
+         FROM invoices WHERE client_id = ? AND is_draft = 0 AND amount_paid_cents < total_cents`
       )
       .get(contactId) as { s: number };
     return row.s;
@@ -316,9 +317,9 @@ function hydrateContactSummariesBatch(
   (
     db
       .prepare(
-        `SELECT client_id AS id, COALESCE(SUM(total_cents),0) AS s
+        `SELECT client_id AS id, COALESCE(SUM(total_cents - amount_paid_cents),0) AS s
          FROM invoices
-         WHERE client_id IN (${placeholders}) AND is_draft = 0 AND paid_date IS NULL
+         WHERE client_id IN (${placeholders}) AND is_draft = 0 AND amount_paid_cents < total_cents
          GROUP BY client_id`
       )
       .all(...ids) as Array<{ id: number; s: number }>
@@ -1212,10 +1213,13 @@ export function getContactFolio(
       total_cents: number;
       property_address: string | null;
       first_line: string | null;
+      id: number;
+      amount_paid_cents: number;
     }>;
 
     for (const inv of invs) {
       const shortProp = inv.property_address ? inv.property_address.split(',')[0] : '–';
+      const fullyPaid = invoiceIsFullyPaid(inv);
       raw.push({
         date: inv.issue_date,
         ref: inv.number,
@@ -1225,9 +1229,31 @@ export function getContactFolio(
         debit_cents: inv.total_cents,
         credit_cents: 0,
         paid_date: inv.paid_date,
-        status: inv.paid_date ? 'Paid' : 'Pending',
+        status: fullyPaid ? 'Paid' : 'Pending',
       });
-      if (inv.paid_date) {
+      const receipts = db
+        .prepare(
+          `SELECT date, amount_cents, summary
+           FROM transactions
+           WHERE invoice_id = ? AND type = 'Receipt' AND voided_at IS NULL
+           ORDER BY date ASC, audit_no ASC`
+        )
+        .all(inv.id) as Array<{ date: string; amount_cents: number; summary: string }>;
+      if (receipts.length) {
+        for (const rec of receipts) {
+          raw.push({
+            date: rec.date,
+            ref: inv.number,
+            type: 'Receipt',
+            property: shortProp,
+            summary: rec.summary || `Invoice ${inv.number} paid`,
+            debit_cents: 0,
+            credit_cents: rec.amount_cents,
+            paid_date: rec.date,
+            status: null,
+          });
+        }
+      } else if (fullyPaid && inv.paid_date) {
         raw.push({
           date: inv.paid_date,
           ref: inv.number,

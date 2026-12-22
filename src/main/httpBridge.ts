@@ -119,6 +119,7 @@ export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
   'transactions:stats',
   'transactions:addReceipt',
   'transactions:addPayment',
+  'transactions:getForReverse',
   'transactions:reverse',
   'transactions:parseBankCsv',
   'payroll:defaultPeriod',
@@ -126,7 +127,6 @@ export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
   'payroll:previewPayslip',
   'payroll:generatePayslip',
   'payroll:listPayslipsPage',
-  'payroll:closePeriod',
   'search:query',
   'reports:dashboard',
   'reports:run',
@@ -247,8 +247,8 @@ const handlers: Record<string, Handler> = {
   'invoices:previewCategoryNumber': (businessId, chartAccountId) =>
     accSvc.previewCategoryInvoiceNumber(businessId, chartAccountId),
   'invoices:markIssued': (number, businessId) => accSvc.markInvoiceIssued(number, businessId),
-  'invoices:receivePayment': (number, businessId, paidDate) =>
-    accSvc.receiveInvoicePayment(number, businessId, paidDate),
+  'invoices:receivePayment': (number, businessId, paidDate, amountCents) =>
+    accSvc.receiveInvoicePayment(number, businessId, paidDate, amountCents),
   'repeating:list': (businessId) => repeatingSvc.listRepeatingInvoices(businessId),
   'repeating:save': (input) => repeatingSvc.saveRepeatingInvoice(input),
   'repeating:setActive': (id, active) => repeatingSvc.setRepeatingInvoiceActive(id, active),
@@ -271,6 +271,8 @@ const handlers: Record<string, Handler> = {
   'transactions:addReceipt': (invoiceNumber, businessId) =>
     accSvc.receiveInvoicePayment(invoiceNumber, businessId),
   'transactions:addPayment': (billNo) => accSvc.payBills([billNo]),
+  'transactions:getForReverse': (businessId, auditNo) =>
+    accSvc.getTransactionForReverse(businessId, auditNo),
   'transactions:reverse': (auditNo) => accSvc.reverseTransaction(auditNo),
   'transactions:parseBankCsv': (businessId, csvText) =>
     accSvc.parseBankCsvAndMatch(businessId, csvText),
@@ -281,8 +283,6 @@ const handlers: Record<string, Handler> = {
     paySvc.generatePayslip(employeeId, options),
   'payroll:listPayslipsPage': (businessId, query) =>
     paySvc.listPayslipsPage(businessId, query || {}),
-  'payroll:closePeriod': (businessId, periodStart, periodEnd, closed) =>
-    paySvc.closePayPeriod(businessId, periodStart, periodEnd, closed),
   'search:query': (businessId, q, limit) => searchSvc.searchBusiness(businessId, q, limit),
   'reports:dashboard': (businessId) => reportSvc.getDashboardData(businessId),
   'reports:run': (reportKey, businessId, filters) =>

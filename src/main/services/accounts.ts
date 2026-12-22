@@ -90,7 +90,7 @@ function allocateCategoryInvoiceNumber(
   };
 }
 
-export type InvoiceListStatus = 'Due' | 'Overdue' | 'Paid' | 'Draft' | 'All';
+export type InvoiceListStatus = 'Due' | 'Overdue' | 'Partially paid' | 'Paid' | 'Draft' | 'All';
 
 export interface InvoiceStats {
   overdue: number;
@@ -108,11 +108,11 @@ export function getInvoiceStats(
   const row = db
     .prepare(
       `SELECT
-         COALESCE(SUM(CASE WHEN paid_date IS NULL AND is_draft = 0 AND due_date < ? THEN 1 ELSE 0 END), 0) AS overdue,
-         COALESCE(SUM(CASE WHEN paid_date IS NULL AND is_draft = 0 AND due_date >= ? THEN 1 ELSE 0 END), 0) AS due,
-         COALESCE(SUM(CASE WHEN paid_date IS NOT NULL THEN 1 ELSE 0 END), 0) AS paid,
+         COALESCE(SUM(CASE WHEN is_draft = 0 AND amount_paid_cents < total_cents AND due_date < ? THEN 1 ELSE 0 END), 0) AS overdue,
+         COALESCE(SUM(CASE WHEN is_draft = 0 AND amount_paid_cents < total_cents AND due_date >= ? THEN 1 ELSE 0 END), 0) AS due,
+         COALESCE(SUM(CASE WHEN is_draft = 0 AND amount_paid_cents >= total_cents AND total_cents > 0 THEN 1 ELSE 0 END), 0) AS paid,
          COALESCE(SUM(CASE WHEN is_draft = 1 THEN 1 ELSE 0 END), 0) AS draft,
-         COALESCE(SUM(CASE WHEN paid_date IS NULL AND is_draft = 0 THEN total_cents ELSE 0 END), 0) AS total_due_cents
+         COALESCE(SUM(CASE WHEN is_draft = 0 AND amount_paid_cents < total_cents THEN total_cents - amount_paid_cents ELSE 0 END), 0) AS total_due_cents
        FROM invoices
        WHERE business_id = ?`
     )
@@ -175,13 +175,15 @@ export function listInvoicesPage(
   if (status === 'Draft') {
     where += ' AND i.is_draft = 1';
   } else if (status === 'Paid') {
-    where += ' AND i.paid_date IS NOT NULL';
+    where += ' AND i.is_draft = 0 AND i.amount_paid_cents >= i.total_cents AND i.total_cents > 0';
+  } else if (status === 'Partially paid') {
+    where += ' AND i.is_draft = 0 AND i.amount_paid_cents > 0 AND i.amount_paid_cents < i.total_cents';
   } else if (status === 'Overdue') {
-    where += ' AND i.paid_date IS NULL AND i.is_draft = 0 AND i.due_date < ?';
+    where += ' AND i.amount_paid_cents < i.total_cents AND i.is_draft = 0 AND i.due_date < ?';
     whereParams.push(today);
   } else if (status === 'Due') {
-    // Due tab shows Due + Overdue unpaid issued invoices (matches prior UI)
-    where += ' AND i.paid_date IS NULL AND i.is_draft = 0';
+    // Due tab shows Due + Overdue unpaid issued invoices, including part-paid
+    where += ' AND i.amount_paid_cents < i.total_cents AND i.is_draft = 0';
   }
   if (query.dateFrom) {
     where += ' AND i.issue_date >= ?';
@@ -210,7 +212,7 @@ export function listInvoicesPage(
              LEFT JOIN properties p ON p.id = i.property_id
              ${where}`;
   const selectSql = `SELECT i.id, i.business_id, i.number, i.client_id, i.property_id, i.reference,
-                    i.issue_date, i.due_date, i.is_draft, i.paid_date, i.job_no, i.price_mode,
+                    i.issue_date, i.due_date, i.is_draft, i.paid_date, i.amount_paid_cents, i.job_no, i.price_mode,
                     i.net_cents, i.gst_cents, i.total_cents, i.invoice_ref_code, i.chart_account_id,
                     c.name AS client_name,
                     p.address AS property_address,
@@ -481,6 +483,9 @@ export function updateDraftInvoice(
 ): { ok: boolean; error?: string; invoice?: Invoice } {
   const existing = getInvoiceByNumber(invoiceNumber, businessId, db);
   if (!existing) return { ok: false, error: 'Invoice not found' };
+  if ((existing.amount_paid_cents || 0) > 0) {
+    return { ok: false, error: 'A part-paid or paid invoice cannot be edited' };
+  }
   if (!existing.is_draft) return { ok: false, error: 'Only draft invoices can be edited' };
   if (!input.client_id) return { ok: false, error: 'Choose a client' };
   const validLines = (input.lines || []).filter(
@@ -519,6 +524,9 @@ export function updateDraftInvoice(
     };
   });
   const totals = sumDocumentLines(computedLines);
+  if (totals.total_cents < (existing.amount_paid_cents || 0)) {
+    return { ok: false, error: 'Invoice total cannot be below the amount already received' };
+  }
   const chartAccountId = input.chart_account_id ? Number(input.chart_account_id) : null;
   let invoiceRefCode: string | null = null;
   if (chartAccountId) {
@@ -617,22 +625,60 @@ export function markInvoiceIssued(
   return { ok: true };
 }
 
+function resolveReceiveArgs(
+  amountCentsOrDb?: number | null | Database.Database,
+  dbArg?: Database.Database
+): { amountCents: number | null | undefined; db: Database.Database } {
+  if (amountCentsOrDb && typeof amountCentsOrDb === 'object') {
+    return { amountCents: null, db: amountCentsOrDb };
+  }
+  return { amountCents: amountCentsOrDb, db: dbArg || getDb() };
+}
+
 export function receiveInvoicePayment(
   invoiceNumber: string,
   businessId: number,
-  paidDate?: string,
-  db: Database.Database = getDb()
+  paidDate?: string | null,
+  amountCentsOrDb?: number | null | Database.Database,
+  dbArg?: Database.Database
 ): { ok: boolean; error?: string } {
+  const { amountCents, db } = resolveReceiveArgs(amountCentsOrDb, dbArg);
   const inv = getInvoiceByNumber(invoiceNumber, businessId, db);
-  if (!inv) return { ok: false, error: 'No unpaid invoices' };
-  if (inv.paid_date) return { ok: false, error: 'Invoice already paid' };
+  if (!inv) return { ok: false, error: 'Invoice not found' };
+  if (inv.business_id !== businessId) return { ok: false, error: 'Invoice not found' };
+  if (inv.is_draft) return { ok: false, error: 'Draft invoices cannot receive payment' };
+
+  const paid = Math.max(0, Number(inv.amount_paid_cents) || 0);
+  const balance = Math.max(0, inv.total_cents - paid);
+  if (balance <= 0 || inv.paid_date) return { ok: false, error: 'Invoice already paid' };
+
+  let cents: number;
+  if (amountCents == null) {
+    cents = balance;
+  } else {
+    if (!Number.isInteger(amountCents)) {
+      return { ok: false, error: 'Amount can have at most 2 decimal places' };
+    }
+    cents = amountCents;
+  }
+  if (cents <= 0) return { ok: false, error: 'Amount must be greater than zero' };
+  if (cents > balance) return { ok: false, error: 'Amount is more than the balance' };
 
   const date = paidDate || getTodayISO();
+  const nextPaid = paid + cents;
+  const fullyPaid = nextPaid >= inv.total_cents;
   const tx = db.transaction(() => {
-    if (inv.is_draft) {
-      issueInvoiceWithSnapshot(invoiceNumber, businessId, db);
+    const updated = db
+      .prepare(
+        `UPDATE invoices
+         SET amount_paid_cents = ?, paid_date = ?
+         WHERE id = ? AND business_id = ? AND is_draft = 0
+           AND amount_paid_cents = ? AND amount_paid_cents + ? <= total_cents`
+      )
+      .run(nextPaid, fullyPaid ? date : null, inv.id, businessId, paid, cents);
+    if (updated.changes !== 1) {
+      throw new Error('Invoice already paid');
     }
-    db.prepare('UPDATE invoices SET paid_date = ? WHERE id = ?').run(date, inv.id);
     const auditNo = nextCounter('next_audit_no', db);
     db.prepare(
       `INSERT INTO transactions
@@ -645,13 +691,17 @@ export function receiveInvoicePayment(
       inv.number,
       inv.client_id,
       inv.property_id,
-      `Invoice ${inv.number} paid`,
-      inv.total_cents,
+      fullyPaid ? `Invoice ${inv.number} paid` : `Invoice ${inv.number} part paid`,
+      cents,
       inv.id
     );
     addAudit(`Payment recorded for invoice ${inv.number}`, inv.business_id, db);
   });
-  tx();
+  try {
+    tx();
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Could not record payment' };
+  }
   return { ok: true };
 }
 
@@ -662,7 +712,7 @@ export function listUnpaidInvoices(
   return db
     .prepare(
       `SELECT i.id, i.business_id, i.number, i.client_id, i.property_id, i.reference,
-              i.issue_date, i.due_date, i.is_draft, i.paid_date, i.job_no, i.price_mode,
+              i.issue_date, i.due_date, i.is_draft, i.paid_date, i.amount_paid_cents, i.job_no, i.price_mode,
               i.net_cents, i.gst_cents, i.total_cents, i.invoice_ref_code, i.chart_account_id,
               c.name AS client_name,
               p.address AS property_address,
@@ -670,7 +720,7 @@ export function listUnpaidInvoices(
        FROM invoices i
        LEFT JOIN contacts c ON c.id = i.client_id
        LEFT JOIN properties p ON p.id = i.property_id
-       WHERE i.business_id = ? AND i.paid_date IS NULL AND i.is_draft = 0
+       WHERE i.business_id = ? AND i.amount_paid_cents < i.total_cents AND i.is_draft = 0
        ORDER BY i.issue_date DESC, i.id DESC`
     )
     .all(businessId) as Invoice[];
@@ -693,12 +743,14 @@ export function listInvoicesReport(
   if (status === 'Draft') {
     where += ' AND i.is_draft = 1';
   } else if (status === 'Paid') {
-    where += ' AND i.paid_date IS NOT NULL';
+    where += ' AND i.is_draft = 0 AND i.amount_paid_cents >= i.total_cents AND i.total_cents > 0';
+  } else if (status === 'Partially paid') {
+    where += ' AND i.is_draft = 0 AND i.amount_paid_cents > 0 AND i.amount_paid_cents < i.total_cents';
   } else if (status === 'Overdue') {
-    where += ' AND i.paid_date IS NULL AND i.is_draft = 0 AND i.due_date < ?';
+    where += ' AND i.amount_paid_cents < i.total_cents AND i.is_draft = 0 AND i.due_date < ?';
     whereParams.push(today);
   } else if (status === 'Due') {
-    where += ' AND i.paid_date IS NULL AND i.is_draft = 0';
+    where += ' AND i.amount_paid_cents < i.total_cents AND i.is_draft = 0';
   }
   if (query.dateFrom) {
     where += ' AND i.issue_date >= ?';
@@ -720,7 +772,7 @@ export function listInvoicesReport(
   const rows = db
     .prepare(
       `SELECT i.id, i.business_id, i.number, i.client_id, i.property_id, i.reference,
-              i.issue_date, i.due_date, i.is_draft, i.paid_date, i.job_no, i.price_mode,
+              i.issue_date, i.due_date, i.is_draft, i.paid_date, i.amount_paid_cents, i.job_no, i.price_mode,
               i.net_cents, i.gst_cents, i.total_cents, i.invoice_ref_code, i.chart_account_id,
               c.name AS client_name,
               p.address AS property_address,
@@ -735,7 +787,14 @@ export function listInvoicesReport(
   return {
     rows,
     count: rows.length,
-    total_cents: rows.reduce((sum, row) => sum + (row.total_cents || 0), 0),
+    total_cents: rows.reduce(
+      (sum, row) =>
+        sum +
+        (row.is_draft
+          ? row.total_cents || 0
+          : Math.max(0, (row.total_cents || 0) - (row.amount_paid_cents || 0))),
+      0
+    ),
   };
 }
 
@@ -1191,12 +1250,21 @@ export function locateBill(
 function transactionSearchSql(query: { q?: string }, params: unknown[]): string {
   const raw = String(query.q || '').trim();
   if (!raw) return '';
-  const like = `%${raw.toLowerCase()}%`;
-  params.push(like, like, like, like, like, like);
+  const needle = raw.replace(/^#/, '').replace(/^\$/, '').trim();
+  if (!needle) return '';
+  const like = `%${needle.toLowerCase()}%`;
+  params.push(like, like, like, like, like, like, like, like, like, like);
   return ` AND (
     CAST(t.audit_no AS TEXT) LIKE ? OR lower(COALESCE(t.ref, '')) LIKE ?
     OR lower(COALESCE(t.type, '')) LIKE ? OR lower(COALESCE(t.summary, '')) LIKE ?
     OR lower(COALESCE(c.name, '')) LIKE ? OR lower(COALESCE(p.address, '')) LIKE ?
+    OR CAST(COALESCE(t.bill_no, '') AS TEXT) LIKE ?
+    OR EXISTS (
+      SELECT 1 FROM invoices inv
+      WHERE inv.id = t.invoice_id AND lower(inv.number) LIKE ?
+    )
+    OR CAST(t.amount_cents AS TEXT) LIKE ?
+    OR printf('%.2f', t.amount_cents / 100.0) LIKE ?
   )`;
 }
 
@@ -1334,18 +1402,55 @@ export function listTransactionsReport(
   return { rows, in_cents, out_cents, net_cents: in_cents - out_cents };
 }
 
+export type TransactionReversePreview = Transaction & {
+  invoice_number: string | null;
+  voided_at: string | null;
+};
+
+export function getTransactionForReverse(
+  businessId: number,
+  auditNo: number,
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string; transaction?: TransactionReversePreview } {
+  if (!Number.isFinite(auditNo) || auditNo <= 0) {
+    return { ok: false, error: 'That audit number does not exist' };
+  }
+  const tr = db
+    .prepare(
+      `SELECT t.audit_no, t.business_id, t.date, t.ref, t.type, t.contact_id, t.property_id,
+              t.summary, t.amount_cents, t.invoice_id, t.bill_no, t.voided_at,
+              c.name AS contact_name,
+              p.address AS property_address,
+              i.number AS invoice_number
+       FROM transactions t
+       LEFT JOIN contacts c ON c.id = t.contact_id
+       LEFT JOIN properties p ON p.id = t.property_id
+       LEFT JOIN invoices i ON i.id = t.invoice_id
+       WHERE t.audit_no = ? AND t.business_id = ?`
+    )
+    .get(auditNo, businessId) as TransactionReversePreview | undefined;
+  if (!tr) return { ok: false, error: 'That audit number does not exist' };
+  if (tr.voided_at) return { ok: false, error: 'That transaction is already reversed' };
+  return { ok: true, transaction: tr };
+}
+
 export function reverseTransaction(
   auditNo: number,
   db: Database.Database = getDb()
 ): { ok: boolean; error?: string } {
   const tr = db
-    .prepare('SELECT * FROM transactions WHERE audit_no = ? AND voided_at IS NULL')
-    .get(auditNo) as Transaction | undefined;
-  if (!tr) return { ok: false, error: 'Transaction not found' };
+    .prepare('SELECT * FROM transactions WHERE audit_no = ?')
+    .get(auditNo) as (Transaction & { voided_at: string | null }) | undefined;
+  if (!tr) return { ok: false, error: 'That audit number does not exist' };
+  if (tr.voided_at) return { ok: false, error: 'That transaction is already reversed' };
 
   const tx = db.transaction(() => {
     if (tr.invoice_id) {
-      db.prepare('UPDATE invoices SET paid_date = NULL WHERE id = ?').run(tr.invoice_id);
+      db.prepare(
+        `UPDATE invoices
+         SET amount_paid_cents = MAX(0, amount_paid_cents - ?), paid_date = NULL
+         WHERE id = ?`
+      ).run(tr.amount_cents, tr.invoice_id);
     }
     if (tr.bill_no) {
       db.prepare('UPDATE bills SET paid_date = NULL WHERE bill_no = ?').run(tr.bill_no);
@@ -1374,10 +1479,10 @@ export function parseBankCsvAndMatch(
 }> {
   const unpaid = db
     .prepare(
-      `SELECT i.number, i.total_cents, c.name AS client_name
+      `SELECT i.number, (i.total_cents - i.amount_paid_cents) AS total_cents, c.name AS client_name
        FROM invoices i
        JOIN contacts c ON c.id = i.client_id
-       WHERE i.business_id = ? AND i.is_draft = 0 AND i.paid_date IS NULL`
+       WHERE i.business_id = ? AND i.is_draft = 0 AND i.amount_paid_cents < i.total_cents`
     )
     .all(businessId) as Array<{ number: string; total_cents: number; client_name: string }>;
 

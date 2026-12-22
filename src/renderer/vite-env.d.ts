@@ -245,7 +245,8 @@ interface WindowApi {
     receivePayment: (
       number: string,
       businessId: number,
-      paidDate?: string
+      paidDate?: string,
+      amountCents?: number | null
     ) => Promise<OkResult>;
   };
   repeating: {
@@ -308,6 +309,14 @@ interface WindowApi {
     ) => Promise<{ in_cents: number; out_cents: number }>;
     addReceipt: (invoiceNumber: string, businessId: number) => Promise<OkResult>;
     addPayment: (billNo: number) => Promise<OkResult>;
+    getForReverse: (
+      businessId: number,
+      auditNo: number
+    ) => Promise<
+      OkResult<{
+        transaction?: Transaction & { invoice_number: string | null; voided_at: string | null };
+      }>
+    >;
     reverse: (auditNo: number) => Promise<OkResult>;
     parseBankCsv: (businessId: number, csvText: string) => Promise<unknown>;
   };
@@ -357,12 +366,6 @@ interface WindowApi {
       businessId: number,
       query?: Record<string, unknown>
     ) => Promise<ListPageResult<Payslip>>;
-    closePeriod: (
-      businessId: number,
-      periodStart: string,
-      periodEnd: string,
-      closed: boolean
-    ) => Promise<OkResult>;
   };
   search: {
     query: (

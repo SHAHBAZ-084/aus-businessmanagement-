@@ -17,6 +17,7 @@ import { calculatePayRun } from './payroll';
 import { getBackupStatus } from './backup';
 import { escapeCsvCell } from '../../shared/csv';
 import { listLeaveEntries } from './leave';
+import { listInvoiceCashSlices, sumCashSlices } from './invoiceCash';
 
 /** Page size for report row streams (never silently hide rows — use Load more). */
 export const REPORT_PAGE_SIZE = 100;
@@ -69,9 +70,9 @@ export function getDashboardData(
   const invAgg = db
     .prepare(
       `SELECT
-         COALESCE(SUM(CASE WHEN paid_date IS NULL AND is_draft = 0 THEN total_cents ELSE 0 END), 0) AS invoices_due_cents,
-         COALESCE(SUM(CASE WHEN paid_date IS NULL AND is_draft = 0 THEN 1 ELSE 0 END), 0) AS unpaid_issued,
-         COALESCE(SUM(CASE WHEN paid_date IS NULL AND is_draft = 0 AND due_date < ? THEN 1 ELSE 0 END), 0) AS overdue_count
+         COALESCE(SUM(CASE WHEN amount_paid_cents < total_cents AND is_draft = 0 THEN total_cents - amount_paid_cents ELSE 0 END), 0) AS invoices_due_cents,
+         COALESCE(SUM(CASE WHEN amount_paid_cents < total_cents AND is_draft = 0 THEN 1 ELSE 0 END), 0) AS unpaid_issued,
+         COALESCE(SUM(CASE WHEN amount_paid_cents < total_cents AND is_draft = 0 AND due_date < ? THEN 1 ELSE 0 END), 0) AS overdue_count
        FROM invoices WHERE business_id = ?`
     )
     .get(today, businessId) as {
@@ -174,15 +175,12 @@ export function getDashboardData(
   const [curY, curM] = today.split('-').map(Number);
   const start = new Date(Date.UTC(curY, curM - revMonths, 1));
   const startYm = `${start.getUTCFullYear()}-${String(start.getUTCMonth() + 1).padStart(2, '0')}`;
-  const paidByMonth = db
-    .prepare(
-      `SELECT substr(paid_date, 1, 7) AS ym, COALESCE(SUM(net_cents), 0) AS amount_cents
-       FROM invoices
-       WHERE business_id = ? AND paid_date IS NOT NULL AND paid_date >= ?
-       GROUP BY ym`
-    )
-    .all(businessId, startYm + '-01') as Array<{ ym: string; amount_cents: number }>;
-  const byYm = new Map(paidByMonth.map((r) => [r.ym, Number(r.amount_cents) || 0]));
+  const cashSlices = listInvoiceCashSlices(businessId, db, startYm + '-01');
+  const byYm = new Map<string, number>();
+  for (const slice of cashSlices) {
+    const ym = slice.date.slice(0, 7);
+    byYm.set(ym, (byYm.get(ym) || 0) + slice.net_cents);
+  }
   const revenueBars: Array<{ label: string; amount_cents: number }> = [];
   for (let i = revMonths - 1; i >= 0; i--) {
     const d = new Date(Date.UTC(curY, curM - 1 - i, 1));
@@ -578,9 +576,9 @@ export function runReport(
     let where = 'WHERE i.business_id = ?';
     const params: unknown[] = [businessId];
     if (reportKey === 'invoices_unpaid') {
-      where += ' AND i.paid_date IS NULL AND i.is_draft = 0';
+      where += ' AND i.amount_paid_cents < i.total_cents AND i.is_draft = 0';
     } else if (reportKey === 'invoices_paid') {
-      where += ' AND i.paid_date IS NOT NULL';
+      where += ' AND i.is_draft = 0 AND i.amount_paid_cents >= i.total_cents AND i.total_cents > 0';
     }
     where += rangeSql.clause;
     params.push(...rangeSql.params);
@@ -593,14 +591,17 @@ export function runReport(
     const aggWhere = where.replace(/ AND i\.id < \?/, '');
     const agg = db
       .prepare(
-        `SELECT COUNT(*) AS n, COALESCE(SUM(i.total_cents), 0) AS total_cents
+        `SELECT COUNT(*) AS n,
+                COALESCE(SUM(CASE WHEN i.is_draft = 0 AND i.amount_paid_cents >= i.total_cents
+                  THEN i.amount_paid_cents
+                  ELSE i.total_cents - i.amount_paid_cents END), 0) AS total_cents
          FROM invoices i ${aggWhere}`
       )
       .get(...aggParams) as { n: number; total_cents: number };
 
     const invs = db
       .prepare(
-        `SELECT i.id, i.number, i.due_date, i.paid_date, i.is_draft, i.total_cents,
+        `SELECT i.id, i.number, i.due_date, i.paid_date, i.is_draft, i.total_cents, i.amount_paid_cents,
                 c.name AS client_name, p.address AS property_address
          FROM invoices i
          LEFT JOIN contacts c ON c.id = i.client_id
@@ -620,20 +621,27 @@ export function runReport(
       amount: formatMoney(Number(agg.total_cents) || 0),
     };
 
-    const getSt = (i: Record<string, unknown>) =>
-      i.paid_date ? 'Paid' : i.is_draft ? 'Draft' : (i.due_date as string) < today ? 'Overdue' : 'Due';
+    const invoiceBalance = (i: Record<string, unknown>) =>
+      Math.max(0, Number(i.total_cents || 0) - Number(i.amount_paid_cents || 0));
+    const getSt = (i: Record<string, unknown>) => {
+      if (i.is_draft) return 'Draft';
+      if (invoiceBalance(i) <= 0 && Number(i.total_cents || 0) > 0) return 'Paid';
+      if (Number(i.amount_paid_cents || 0) > 0) return 'Partially paid';
+      return (i.due_date as string) < today ? 'Overdue' : 'Due';
+    };
 
     if (reportKey === 'invoices_paid') {
       return {
         key: reportKey,
         title: 'Invoices - Paid',
-        columns: ['Number', 'Client', 'Paid', '>Amount'],
+        columns: ['Number', 'Client', 'Paid', '>Amount', '>Balance'],
         rows: page.map((i) => ({
           cells: [
             String(i.number),
             String(i.client_name || ''),
             formatDateAU(i.paid_date as string),
             formatMoney(Number(i.total_cents || 0)),
+            formatMoney(invoiceBalance(i)),
           ],
         })),
         nextCursor,
@@ -645,7 +653,7 @@ export function runReport(
     return {
       key: reportKey,
       title: reportKey === 'invoices_unpaid' ? 'Invoices - Unpaid' : 'Invoices',
-      columns: ['Number', 'Client', 'Property', 'Due', 'Status', '>Amount'],
+      columns: ['Number', 'Client', 'Property', 'Due', 'Status', '>Amount', '>Balance'],
       rows: page.map((i) => ({
         cells: [
           String(i.number),
@@ -654,6 +662,7 @@ export function runReport(
           formatDateAU(i.due_date as string),
           getSt(i),
           formatMoney(Number(i.total_cents || 0)),
+          formatMoney(invoiceBalance(i)),
         ],
       })),
       nextCursor,
@@ -774,13 +783,7 @@ export function runReport(
   }
 
   if (reportKey === 'gst_summary') {
-    const invGst = (
-      db
-        .prepare(
-          `SELECT COALESCE(SUM(gst_cents), 0) as s FROM invoices WHERE business_id = ? AND paid_date IS NOT NULL`
-        )
-        .get(businessId) as { s: number }
-    ).s;
+    const invGst = sumCashSlices(listInvoiceCashSlices(businessId, db, from, to)).gst_cents;
     const billGst = (
       db
         .prepare(
@@ -801,13 +804,7 @@ export function runReport(
   }
 
   if (reportKey === 'profit_and_loss') {
-    const income = (
-      db
-        .prepare(
-          `SELECT COALESCE(SUM(net_cents), 0) as s FROM invoices WHERE business_id = ? AND paid_date IS NOT NULL`
-        )
-        .get(businessId) as { s: number }
-    ).s;
+    const income = sumCashSlices(listInvoiceCashSlices(businessId, db, from, to)).net_cents;
     const billsPaid = (
       db
         .prepare(
@@ -858,31 +855,23 @@ export function runReport(
       'Nov',
       'Dec',
     ];
-    let sql = `SELECT substr(paid_date, 1, 7) AS ym, COALESCE(SUM(net_cents), 0) AS amount_cents
-       FROM invoices
-       WHERE business_id = ? AND paid_date IS NOT NULL`;
-    const params: unknown[] = [businessId];
-    if (from) {
-      sql += ' AND paid_date >= ?';
-      params.push(from);
-    }
-    if (to) {
-      sql += ' AND paid_date <= ?';
-      params.push(to);
-    }
+    let rangeFrom = from;
+    let rangeTo = to;
     if (!from && !to) {
       const revMonths = Math.max(1, Number(settings.revenue_chart_months || 6));
       const [curY, curM] = today.split('-').map(Number);
       const start = new Date(Date.UTC(curY, curM - revMonths, 1));
       const startYm = `${start.getUTCFullYear()}-${String(start.getUTCMonth() + 1).padStart(2, '0')}`;
-      sql += ' AND paid_date >= ?';
-      params.push(`${startYm}-01`);
+      rangeFrom = `${startYm}-01`;
     }
-    sql += ' GROUP BY ym ORDER BY ym';
-    const paidByMonth = db.prepare(sql).all(...params) as Array<{
-      ym: string;
-      amount_cents: number;
-    }>;
+    const cashByMonth = new Map<string, number>();
+    for (const slice of listInvoiceCashSlices(businessId, db, rangeFrom, rangeTo)) {
+      const ym = slice.date.slice(0, 7);
+      cashByMonth.set(ym, (cashByMonth.get(ym) || 0) + slice.net_cents);
+    }
+    const paidByMonth = Array.from(cashByMonth.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([ym, amount_cents]) => ({ ym, amount_cents }));
     const byYm = new Map(paidByMonth.map((r) => [r.ym, Number(r.amount_cents) || 0]));
 
     let rows: Array<{ label: string; amount_cents: number }>;
@@ -920,7 +909,7 @@ export function runReport(
       .prepare(
         `SELECT c.name AS client_name,
                 COALESCE(SUM(CASE WHEN i.is_draft = 0 THEN i.total_cents ELSE 0 END), 0) AS invoiced_cents,
-                COALESCE(SUM(CASE WHEN i.paid_date IS NOT NULL THEN i.total_cents ELSE 0 END), 0) AS paid_cents
+                COALESCE(SUM(CASE WHEN i.is_draft = 0 THEN i.amount_paid_cents ELSE 0 END), 0) AS paid_cents
          FROM contacts c
          LEFT JOIN invoices i ON i.client_id = c.id
          WHERE c.business_id = ? AND c.type = 'Client' AND c.archived = 0
@@ -992,7 +981,7 @@ export function runReport(
         const ui = (
           db
             .prepare(
-              'SELECT COALESCE(SUM(total_cents), 0) as s FROM invoices WHERE business_id = ? AND is_draft = 0 AND paid_date IS NULL'
+              'SELECT COALESCE(SUM(total_cents - amount_paid_cents), 0) as s FROM invoices WHERE business_id = ? AND is_draft = 0 AND amount_paid_cents < total_cents'
             )
             .get(b.id) as { s: number }
         ).s;
@@ -1074,12 +1063,15 @@ export function runCustomReport(
     rawRows = db
       .prepare(
         `SELECT i.number AS "Invoice #", c.name AS "Client", i.reference AS "Ref", i.issue_date AS "Issued",
-                i.due_date AS "Due", i.paid_date AS "Paid", i.total_cents AS "Total"
+                i.due_date AS "Due", i.paid_date AS "Paid", i.total_cents AS "Total",
+                i.amount_paid_cents AS "PaidToDate", (i.total_cents - i.amount_paid_cents) AS "Balance"
          FROM invoices i LEFT JOIN contacts c ON c.id = i.client_id WHERE i.business_id = ?`
       )
       .all(businessId) as Array<Record<string, unknown>>;
     rawRows.forEach((r) => {
       r.Total = formatMoney(Number(r.Total || 0));
+      r.PaidToDate = formatMoney(Number(r.PaidToDate || 0));
+      r.Balance = formatMoney(Number(r.Balance || 0));
     });
   } else if (definition.dataset === 'Bills') {
     rawRows = db

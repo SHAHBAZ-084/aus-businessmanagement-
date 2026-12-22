@@ -189,8 +189,8 @@ function main(): void {
     const insInv = db.prepare(
       `INSERT INTO invoices
        (business_id, number, client_id, property_id, reference, issue_date, due_date,
-        is_draft, paid_date, price_mode, net_cents, gst_cents, total_cents)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'exclusive', ?, ?, ?)`
+        is_draft, paid_date, amount_paid_cents, price_mode, net_cents, gst_cents, total_cents)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'exclusive', ?, ?, ?)`
     );
     const insInvLine = db.prepare(
       `INSERT INTO invoice_lines
@@ -260,6 +260,7 @@ function main(): void {
         due,
         isDraft,
         paidDate,
+        paidDate ? calc.total_cents : 0,
         calc.net_cents,
         calc.gst_cents,
         calc.total_cents

@@ -103,7 +103,16 @@ export function AsyncSelect({
         </button>
       ) : null}
       {open ? (
-        <div className="async-select-menu">
+        <div
+          className="async-select-menu"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            if (!nextCursor || loading) return;
+            if (el.scrollTop + el.clientHeight >= el.scrollHeight - 24) {
+              void fetchPage(q, nextCursor, true);
+            }
+          }}
+        >
           {rows.map((r) => (
             <button
               key={String(r.id)}

@@ -44,6 +44,10 @@ describe('receiveInvoicePayment draft snapshot', () => {
     expect(created.ok).toBe(true);
     const number = created.invoice!.number;
 
+    const draftPay = receiveInvoicePayment(number, 1, '2026-12-22', db);
+    expect(draftPay.ok).toBe(false);
+
+    markInvoiceIssued(number, 1, db);
     const paid = receiveInvoicePayment(number, 1, '2026-12-22', db);
     expect(paid.ok).toBe(true);
 

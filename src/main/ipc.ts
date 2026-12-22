@@ -209,8 +209,8 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   );
   handle(
     'invoices:receivePayment',
-    (_e, number: string, businessId: number, paidDate?: string) =>
-      accSvc.receiveInvoicePayment(number, businessId, paidDate)
+    (_e, number: string, businessId: number, paidDate?: string, amountCents?: number | null) =>
+      accSvc.receiveInvoicePayment(number, businessId, paidDate, amountCents)
   );
   handle('repeating:list', (_e, businessId: number) =>
     repeatingSvc.listRepeatingInvoices(businessId)
@@ -247,6 +247,9 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
     accSvc.receiveInvoicePayment(invoiceNumber, businessId)
   );
   handle('transactions:addPayment', (_e, billNo: number) => accSvc.payBills([billNo]));
+  handle('transactions:getForReverse', (_e, businessId: number, auditNo: number) =>
+    accSvc.getTransactionForReverse(businessId, auditNo)
+  );
   handle('transactions:reverse', (_e, auditNo: number) =>
     accSvc.reverseTransaction(auditNo)
   );
@@ -269,11 +272,6 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   );
   handle('payroll:listPayslipsPage', (_e, businessId: number, query?) =>
     paySvc.listPayslipsPage(businessId, query || {})
-  );
-  handle(
-    'payroll:closePeriod',
-    (_e, businessId: number, periodStart: string, periodEnd: string, closed: boolean) =>
-      paySvc.closePayPeriod(businessId, periodStart, periodEnd, closed)
   );
 
   // Search (FTS5) — prefers dbWorker readonly connection
