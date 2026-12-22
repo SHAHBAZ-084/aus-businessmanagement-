@@ -1347,14 +1347,25 @@ a.lk,
 }
 
 .lb {
-  background: var(--sf);
-  border: 1px solid var(--ln);
+  background: #ffffff;
+  color: #3a3f47;
+  border: 1px solid #d5deea;
   border-radius: 12px;
   padding: 28px;
   width: 360px;
   max-width: 92vw;
   text-align: center;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 16px 40px rgba(0, 16, 40, 0.35);
+}
+
+.lb .mu {
+  color: #5d6b78;
+}
+
+.lb .in {
+  background: #ffffff;
+  color: #3a3f47;
+  border-color: #cfd8e3;
 }
 
 .rhs {

@@ -45,24 +45,10 @@ export type ReportFilters = {
 
 export function getDashboardData(
   businessId: number,
-  db: Database.Database = getDb(),
-  staffContactId?: number | null
+  db: Database.Database = getDb()
 ) {
   const settings = getAllSettings(db);
   const today = getTodayISO();
-
-  let staffName: string | null = null;
-  if (staffContactId) {
-    const staff = db
-      .prepare('SELECT name FROM contacts WHERE id = ? AND business_id = ?')
-      .get(staffContactId, businessId) as { name: string } | undefined;
-    staffName = staff?.name ?? null;
-  }
-
-  const jobFilter = staffContactId
-    ? ' AND assigned_contact_id = ?'
-    : '';
-  const jobParams: unknown[] = staffContactId ? [businessId, staffContactId] : [businessId];
 
   const jobCounts = db
     .prepare(
@@ -76,9 +62,9 @@ export function getDashboardData(
          COALESCE(SUM(CASE WHEN status = 2 AND assigned_contact_id IS NULL THEN 1 ELSE 0 END), 0) AS to_assign,
          COALESCE(SUM(CASE WHEN status = 4 THEN 1 ELSE 0 END), 0) AS to_invoice,
          COALESCE(SUM(CASE WHEN status = 5 THEN 1 ELSE 0 END), 0) AS st5
-       FROM jobs WHERE business_id = ?${jobFilter}`
+       FROM jobs WHERE business_id = ?`
     )
-    .get(...jobParams) as Record<string, number>;
+    .get(businessId) as Record<string, number>;
 
   const invAgg = db
     .prepare(
@@ -103,10 +89,6 @@ export function getDashboardData(
     )
     .get(today, businessId) as { bills_due_cents: number; bills_overdue: number };
 
-  const taskFilter = staffContactId ? ' AND assignee_contact_id = ?' : '';
-  const taskParams: unknown[] = staffContactId
-    ? [today, today, businessId, staffContactId]
-    : [today, today, businessId];
   const taskAgg = db
     .prepare(
       `SELECT
@@ -114,9 +96,9 @@ export function getDashboardData(
          COALESCE(SUM(CASE WHEN status < 3 AND due_date = ? THEN 1 ELSE 0 END), 0) AS due_today,
          COALESCE(SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END), 0) AS in_progress,
          COALESCE(SUM(CASE WHEN status = 3 THEN 1 ELSE 0 END), 0) AS completed
-       FROM tasks WHERE business_id = ?${taskFilter}`
+       FROM tasks WHERE business_id = ?`
     )
-    .get(...taskParams) as {
+    .get(today, today, businessId) as {
     overdue: number;
     due_today: number;
     in_progress: number;
@@ -124,17 +106,15 @@ export function getDashboardData(
   };
 
   const payRun = calculatePayRun(businessId, db);
-  const leaveSql = staffContactId
-    ? `SELECT COUNT(*) AS c FROM leave_entries le
+  const onLeaveToday = (
+    db
+      .prepare(
+        `SELECT COUNT(*) AS c FROM leave_entries le
        JOIN contacts c ON c.id = le.contact_id
-       WHERE c.business_id = ? AND le.contact_id = ? AND le.first_day <= ? AND le.last_day >= ?`
-    : `SELECT COUNT(*) AS c FROM leave_entries le
-       JOIN contacts c ON c.id = le.contact_id
-       WHERE c.business_id = ? AND le.first_day <= ? AND le.last_day >= ?`;
-  const leaveParams = staffContactId
-    ? [businessId, staffContactId, today, today]
-    : [businessId, today, today];
-  const onLeaveToday = (db.prepare(leaveSql).get(...leaveParams) as { c: number }).c;
+       WHERE c.business_id = ? AND le.first_day <= ? AND le.last_day >= ?`
+      )
+      .get(businessId, today, today) as { c: number }
+  ).c;
 
   // Arrears sparkline: one narrow SELECT, then O(days) over that set (not N full scans)
   const arrDays = Math.max(7, Number(settings.arrears_chart_days || 30));
@@ -222,9 +202,7 @@ export function getDashboardData(
       invoices_due_cents: Number(invAgg.invoices_due_cents) || 0,
       bills_due_cents: Number(billAgg.bills_due_cents) || 0,
       bills_overdue: Number(billAgg.bills_overdue) || 0,
-      payroll_due_cents: staffContactId
-        ? payRun.rows.find((r) => r.employee_id === staffContactId)?.net_cents ?? 0
-        : payRun.totals.net_cents,
+      payroll_due_cents: payRun.totals.net_cents,
       on_leave_today: onLeaveToday,
     },
     jobs_to_move: {

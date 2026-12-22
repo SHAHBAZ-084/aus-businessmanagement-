@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { NotificationItem } from '../../shared/types';
 import { useAppStore } from '../store/useAppStore';
-import { BusinessLogo, Modal, NavIcon, Pill } from './UI';
+import { BusinessLogo, FieldRow, Modal, NavIcon, Pill } from './UI';
 
 export function TopBar() {
   const businesses = useAppStore((s) => s.businesses);
@@ -17,6 +17,13 @@ export function TopBar() {
   const [notifFilter, setNotifFilter] = useState('All');
   const [notes, setNotes] = useState<NotificationItem[]>([]);
   const [otherCount, setOtherCount] = useState(0);
+  const [pwdOpen, setPwdOpen] = useState(false);
+  const [pwdCurrent, setPwdCurrent] = useState('');
+  const [pwdNext, setPwdNext] = useState('');
+  const [pwdRepeat, setPwdRepeat] = useState('');
+  const [pwdError, setPwdError] = useState('');
+  const [pwdBusy, setPwdBusy] = useState(false);
+  const showToast = useAppStore((s) => s.showToast);
 
   const biz = businesses.find((b) => b.id === activeBusinessId) || businesses[0];
 
@@ -187,6 +194,19 @@ export function TopBar() {
                 type="button"
                 onClick={() => {
                   setProfileOpen(false);
+                  setPwdCurrent('');
+                  setPwdNext('');
+                  setPwdRepeat('');
+                  setPwdError('');
+                  setPwdOpen(true);
+                }}
+              >
+                Change password
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileOpen(false);
                   lockScreen();
                 }}
               >
@@ -196,6 +216,80 @@ export function TopBar() {
           ) : null}
         </div>
       </header>
+
+      {pwdOpen ? (
+        <Modal
+          title="Change password"
+          onClose={() => setPwdOpen(false)}
+          width={420}
+          footer={
+            <>
+              <button type="button" className="b ol" onClick={() => setPwdOpen(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="b bl"
+                disabled={pwdBusy}
+                onClick={async () => {
+                  setPwdBusy(true);
+                  setPwdError('');
+                  try {
+                    const res = await window.api.auth.changeUserPassword(
+                      pwdCurrent,
+                      pwdNext,
+                      pwdRepeat
+                    );
+                    if (!res.ok) {
+                      setPwdError(res.error || 'Could not change password');
+                      return;
+                    }
+                    setPwdOpen(false);
+                    showToast('Password changed');
+                  } catch (err) {
+                    const msg = err instanceof Error ? err.message : String(err);
+                    setPwdError(msg || 'Could not change password');
+                  } finally {
+                    setPwdBusy(false);
+                  }
+                }}
+              >
+                Save
+              </button>
+            </>
+          }
+        >
+          <p className="mu">This changes the password used to sign in and unlock the app.</p>
+          <FieldRow label="Current password">
+            <input
+              className="in"
+              type="password"
+              aria-label="Current password"
+              value={pwdCurrent}
+              onChange={(e) => setPwdCurrent(e.target.value)}
+            />
+          </FieldRow>
+          <FieldRow label="New password">
+            <input
+              className="in"
+              type="password"
+              aria-label="New password"
+              value={pwdNext}
+              onChange={(e) => setPwdNext(e.target.value)}
+            />
+          </FieldRow>
+          <FieldRow label="Repeat new password">
+            <input
+              className="in"
+              type="password"
+              aria-label="Repeat new password"
+              value={pwdRepeat}
+              onChange={(e) => setPwdRepeat(e.target.value)}
+            />
+          </FieldRow>
+          {pwdError ? <p className="rt">{pwdError}</p> : null}
+        </Modal>
+      ) : null}
 
       {notifOpen ? (
         <Modal

@@ -27,6 +27,7 @@ import {
   assertChannelAllowed,
   clearAdminElevation,
   lockSession,
+  markAdminElevated,
   markSessionUnlocked,
 } from './sessionGate';
 
@@ -38,6 +39,7 @@ type Handler = (...args: any[]) => unknown | Promise<unknown>;
 /** Channels the dev/E2E bridge may invoke (no backup/auth-credential/business-delete). */
 export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
   'auth:login',
+  'auth:adminLogin',
   'auth:lock',
   'auth:getUsername',
   'auth:clearAdmin',
@@ -160,6 +162,17 @@ const handlers: Record<string, Handler> = {
     if (res.ok) markSessionUnlocked();
     return res;
   },
+  'auth:adminLogin': (password) => {
+    const res = authSvc.verifyAdminPassword(password);
+    if (res.ok) markAdminElevated();
+    return res;
+  },
+  'auth:changeUserPassword': (current, next, repeat) =>
+    authSvc.changeUserPassword(current, next, repeat),
+  'auth:changeAdminPassword': (current, next, repeat) =>
+    authSvc.changeAdminPassword(current, next, repeat),
+  'auth:changeUsername': (currentAdminPassword, newUsername) =>
+    authSvc.changeUsername(currentAdminPassword, newUsername),
   'auth:lock': () => {
     lockSession();
     return { ok: true };
@@ -271,8 +284,7 @@ const handlers: Record<string, Handler> = {
   'payroll:closePeriod': (businessId, periodStart, periodEnd, closed) =>
     paySvc.closePayPeriod(businessId, periodStart, periodEnd, closed),
   'search:query': (businessId, q, limit) => searchSvc.searchBusiness(businessId, q, limit),
-  'reports:dashboard': (businessId, staffContactId) =>
-    reportSvc.getDashboardData(businessId, undefined, staffContactId ?? null),
+  'reports:dashboard': (businessId) => reportSvc.getDashboardData(businessId),
   'reports:run': (reportKey, businessId, filters) =>
     reportSvc.runReport(reportKey, businessId, filters),
   'reports:listSaved': () => reportSvc.listSavedReports(),

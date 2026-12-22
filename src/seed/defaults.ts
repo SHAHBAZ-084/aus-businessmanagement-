@@ -110,7 +110,9 @@ export function seedFirstRunDefaults(db: Database.Database): void {
   const tx = db.transaction(() => {
     // 1. Default admin user
     const hash = bcrypt.hashSync('1234', 10);
-    db.prepare('INSERT INTO users (username, password_hash) VALUES (?, ?)').run('admin', hash);
+    db.prepare(
+      'INSERT INTO users (username, password_hash, admin_password_hash) VALUES (?, ?, ?)'
+    ).run('admin', hash, hash);
 
     // 2. Settings
     const insSet = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');

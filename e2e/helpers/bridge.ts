@@ -85,7 +85,8 @@ async function ensureSession(): Promise<void> {
   const res = await rawInvoke<{ ok: boolean }>('auth:login', ['admin', '1234']);
   if (!res?.ok) throw new Error('E2E bridge auth:login failed');
   // Elevate for Admin-only channels used by paging seed / audit walks
-  await rawInvoke('auth:login', ['admin', '1234']);
+  const admin = await rawInvoke<{ ok: boolean }>('auth:adminLogin', ['1234']);
+  if (!admin?.ok) throw new Error('E2E bridge auth:adminLogin failed');
   sessionReady = true;
 }
 

@@ -13,8 +13,13 @@ const api = {
   auth: {
     login: (username: string, password: string) =>
       ipcRenderer.invoke('auth:login', username, password),
-    changeCredentials: (current: string, newUser: string, newPass: string) =>
-      ipcRenderer.invoke('auth:changeCredentials', current, newUser, newPass),
+    adminLogin: (password: string) => ipcRenderer.invoke('auth:adminLogin', password),
+    changeUserPassword: (current: string, next: string, repeat: string) =>
+      ipcRenderer.invoke('auth:changeUserPassword', current, next, repeat),
+    changeAdminPassword: (current: string, next: string, repeat: string) =>
+      ipcRenderer.invoke('auth:changeAdminPassword', current, next, repeat),
+    changeUsername: (currentAdminPassword: string, newUsername: string) =>
+      ipcRenderer.invoke('auth:changeUsername', currentAdminPassword, newUsername),
     lock: () => ipcRenderer.invoke('auth:lock'),
     clearAdmin: () => ipcRenderer.invoke('auth:clearAdmin'),
     getUsername: () => ipcRenderer.invoke('auth:getUsername'),
@@ -218,8 +223,7 @@ const api = {
       ipcRenderer.invoke('search:query', businessId, q, limit),
   },
   reports: {
-    dashboard: (businessId: number, staffContactId?: number | null) =>
-      ipcRenderer.invoke('reports:dashboard', businessId, staffContactId ?? null),
+    dashboard: (businessId: number) => ipcRenderer.invoke('reports:dashboard', businessId),
     run: (reportKey: string, businessId: number, filters?: Record<string, unknown>) =>
       ipcRenderer.invoke('reports:run', reportKey, businessId, filters),
     listSaved: () => ipcRenderer.invoke('reports:listSaved'),

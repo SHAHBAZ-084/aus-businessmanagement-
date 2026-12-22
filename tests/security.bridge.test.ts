@@ -9,6 +9,7 @@ import { PRODUCTION_CSP } from '../src/shared/csp';
 import {
   assertChannelAllowed,
   lockSession,
+  markAdminElevated,
   markSessionUnlocked,
   resetSessionGateForTests,
 } from '../src/main/sessionGate';
@@ -39,6 +40,9 @@ describe('HTTP bridge gating', () => {
     expect(BRIDGE_ALLOW_CHANNELS.has('backup:runNow')).toBe(false);
     expect(BRIDGE_ALLOW_CHANNELS.has('backup:restore')).toBe(false);
     expect(BRIDGE_ALLOW_CHANNELS.has('auth:changeCredentials')).toBe(false);
+    expect(BRIDGE_ALLOW_CHANNELS.has('auth:changeUserPassword')).toBe(false);
+    expect(BRIDGE_ALLOW_CHANNELS.has('auth:changeAdminPassword')).toBe(false);
+    expect(BRIDGE_ALLOW_CHANNELS.has('auth:adminLogin')).toBe(true);
     expect(BRIDGE_ALLOW_CHANNELS.has('businesses:delete')).toBe(false);
     expect(BRIDGE_ALLOW_CHANNELS.has('contacts:listPage')).toBe(true);
   });
@@ -68,6 +72,7 @@ describe('IPC session gate', () => {
   it('allows auth:login and settings:getAll before login', () => {
     expect(() => assertChannelAllowed('auth:login')).not.toThrow();
     expect(() => assertChannelAllowed('settings:getAll')).not.toThrow();
+    expect(() => assertChannelAllowed('auth:adminLogin')).toThrow(/Sign in required/);
   });
 
   it('allows data channels after login', () => {
@@ -85,7 +90,9 @@ describe('IPC session gate', () => {
   it('admin mutations need elevation', () => {
     markSessionUnlocked();
     expect(() => assertChannelAllowed('businesses:delete')).toThrow(/Admin sign in/);
-    markSessionUnlocked(); // second login elevates
+    markSessionUnlocked();
+    expect(() => assertChannelAllowed('businesses:delete')).toThrow(/Admin sign in/);
+    markAdminElevated();
     expect(() => assertChannelAllowed('businesses:delete')).not.toThrow();
   });
 });

@@ -1,7 +1,7 @@
 /**
  * Main-process session gate. IPC handlers refuse until auth:login succeeds;
- * auth:lock clears the session. Admin/Portfolio mutation channels need a
- * second login while the session is already unlocked (elevateAdmin).
+ * auth:lock clears the session. Admin/Portfolio mutation channels need the
+ * admin password via auth:adminLogin while the session is already unlocked.
  */
 
 let sessionUnlocked = false;
@@ -21,7 +21,8 @@ export const PUBLIC_IPC_CHANNELS = new Set<string>([
  * templates list, audit history on the contact card) only need sessionUnlocked.
  */
 export const ADMIN_ELEVATED_CHANNELS = new Set<string>([
-  'auth:changeCredentials',
+  'auth:changeAdminPassword',
+  'auth:changeUsername',
   'businesses:save',
   'businesses:delete',
   'businesses:setLogo',
@@ -61,12 +62,13 @@ export function isAdminElevated(): boolean {
 }
 
 export function markSessionUnlocked(): void {
-  if (sessionUnlocked) {
-    adminElevated = true;
-  } else {
-    sessionUnlocked = true;
-    adminElevated = false;
-  }
+  sessionUnlocked = true;
+  adminElevated = false;
+}
+
+export function markAdminElevated(): void {
+  if (!sessionUnlocked) return;
+  adminElevated = true;
 }
 
 export function lockSession(): void {

@@ -1462,27 +1462,32 @@ function SecurityAdmin() {
   const showToast = useAppStore((s) => s.showToast);
   const lockScreen = useAppStore((s) => s.lockScreen);
   const [username, setUsername] = useState('');
+  const [savedUsername, setSavedUsername] = useState('');
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [repeat, setRepeat] = useState('');
   const [al, setAl] = useState(settings?.auto_lock_minutes ?? 10);
 
   useEffect(() => {
-    void window.api.auth.getUsername().then(setUsername);
+    void window.api.auth.getUsername().then((name) => {
+      setUsername(name);
+      setSavedUsername(name);
+    });
   }, []);
 
   return (
     <>
       <h1 className="ti">Login & security</h1>
       <p className="mu">
-        Admin and Portfolio Settings ask for the sign-in every time you open them. Click the logo in
-        the top bar to lock the screen at any time.
+        Admin and Portfolio Settings ask for the admin password every time you open them. Click the
+        logo in the top bar to lock the screen at any time.
       </p>
-      <h2 className="sc">Username and password</h2>
+      <h2 className="sc">Username</h2>
       <FieldRow label="Username">
         <input className="in" value={username} onChange={(e) => setUsername(e.target.value)} />
       </FieldRow>
-      <FieldRow label="Current password">
+      <h2 className="sc">Admin password</h2>
+      <FieldRow label="Current admin password">
         <input
           className="in"
           type="password"
@@ -1490,7 +1495,7 @@ function SecurityAdmin() {
           onChange={(e) => setCurrent(e.target.value)}
         />
       </FieldRow>
-      <FieldRow label="New password (leave empty to keep)">
+      <FieldRow label="New admin password (leave empty to keep)">
         <input
           className="in"
           type="password"
@@ -1498,7 +1503,7 @@ function SecurityAdmin() {
           onChange={(e) => setNext(e.target.value)}
         />
       </FieldRow>
-      <FieldRow label="Repeat new password">
+      <FieldRow label="Repeat new admin password">
         <input
           className="in"
           type="password"
@@ -1520,23 +1525,29 @@ function SecurityAdmin() {
           type="button"
           className="b bl"
           onClick={async () => {
-            if (next || username) {
-              if (next && next !== repeat) {
+            const usernameChanged = username.trim() !== savedUsername;
+            if (usernameChanged) {
+              const userRes = await window.api.auth.changeUsername(current, username);
+              if (!userRes.ok) {
+                showToast(userRes.error || 'Could not change username');
+                return;
+              }
+              setSavedUsername(username.trim());
+            }
+            if (next) {
+              if (next !== repeat) {
                 showToast('The two new passwords do not match');
                 return;
               }
-              if (next || true) {
-                const res = await window.api.auth.changeCredentials(
-                  current,
-                  username,
-                  next || current
-                );
-                if (!res.ok) {
-                  showToast(res.error || 'Could not change credentials');
-                  return;
-                }
+              const res = await window.api.auth.changeAdminPassword(current, next, repeat);
+              if (!res.ok) {
+                showToast(res.error || 'Could not change admin password');
+                return;
               }
+              setNext('');
+              setRepeat('');
             }
+            setCurrent('');
             await window.api.settings.save({ auto_lock_minutes: al });
             await refresh();
             showToast('Security settings saved');

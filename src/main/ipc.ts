@@ -23,6 +23,7 @@ import {
   assertChannelAllowed,
   clearAdminElevation,
   lockSession,
+  markAdminElevated,
   markSessionUnlocked,
 } from './sessionGate';
 
@@ -40,10 +41,23 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
     if (res.ok) markSessionUnlocked();
     return res;
   });
+  handle('auth:adminLogin', (_e, password: string) => {
+    const res = authSvc.verifyAdminPassword(password);
+    if (res.ok) markAdminElevated();
+    return res;
+  });
   handle(
-    'auth:changeCredentials',
-    (_e, current: string, newUser: string, newPass: string) =>
-      authSvc.changeCredentials(current, newUser, newPass)
+    'auth:changeUserPassword',
+    (_e, current: string, next: string, repeat: string) =>
+      authSvc.changeUserPassword(current, next, repeat)
+  );
+  handle(
+    'auth:changeAdminPassword',
+    (_e, current: string, next: string, repeat: string) =>
+      authSvc.changeAdminPassword(current, next, repeat)
+  );
+  handle('auth:changeUsername', (_e, currentAdminPassword: string, newUsername: string) =>
+    authSvc.changeUsername(currentAdminPassword, newUsername)
   );
   handle('auth:lock', () => {
     lockSession();
@@ -268,11 +282,11 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   );
 
   // Reports & Dashboard
-  handle('reports:dashboard', async (_e, businessId: number, staffContactId?: number) =>
+  handle('reports:dashboard', async (_e, businessId: number) =>
     await new Promise((resolve, reject) => {
       setImmediate(() => {
         try {
-          resolve(reportSvc.getDashboardData(businessId, undefined, staffContactId ?? null));
+          resolve(reportSvc.getDashboardData(businessId));
         } catch (err) {
           reject(err);
         }

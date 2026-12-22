@@ -1,3 +1,5 @@
+/// <reference types="vite/client" />
+
 import type {
   BackupRow,
   BackupStatus,
@@ -37,11 +39,10 @@ type ListPageResult<T> = {
 interface WindowApi {
   auth: {
     login: (username: string, password: string) => Promise<{ ok: boolean; username?: string }>;
-    changeCredentials: (
-      current: string,
-      newUser: string,
-      newPass: string
-    ) => Promise<OkResult>;
+    adminLogin: (password: string) => Promise<{ ok: boolean }>;
+    changeUserPassword: (current: string, next: string, repeat: string) => Promise<OkResult>;
+    changeAdminPassword: (current: string, next: string, repeat: string) => Promise<OkResult>;
+    changeUsername: (currentAdminPassword: string, newUsername: string) => Promise<OkResult>;
     lock: () => Promise<{ ok: boolean }>;
     clearAdmin: () => Promise<{ ok: boolean }>;
     getUsername: () => Promise<string>;
@@ -379,7 +380,7 @@ interface WindowApi {
     }>;
   };
   reports: {
-    dashboard: (businessId: number, staffContactId?: number | null) => Promise<any>;
+    dashboard: (businessId: number) => Promise<any>;
     run: (
       reportKey: string,
       businessId: number,

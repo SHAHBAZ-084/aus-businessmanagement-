@@ -1,7 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { formatMoney } from '../../shared/calc';
 import { BackupStatus } from '../../shared/types';
-import { AsyncSelect } from '../components/AsyncSelect';
 import { BarChart, DonutChart, Modal, Pill, SparkLine } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
 
@@ -82,8 +81,6 @@ export function DashboardPage() {
   const showToast = useAppStore((s) => s.showToast);
   const biz = businesses.find((b) => b.id === activeBusinessId);
   const [data, setData] = useState<DashData | null>(null);
-  const [staffId, setStaffId] = useState(0);
-  const [staffLabel, setStaffLabel] = useState('');
   const [editOpen, setEditOpen] = useState(false);
   const [editHidden, setEditHidden] = useState<string[]>([]);
 
@@ -95,9 +92,8 @@ export function DashboardPage() {
   const isHidden = (id: string) => hidden.has(id);
 
   useEffect(() => {
-    const staffContactId = staffId > 0 ? staffId : null;
-    void window.api.reports.dashboard(activeBusinessId, staffContactId).then(setData);
-  }, [activeBusinessId, refreshTick, staffId]);
+    void window.api.reports.dashboard(activeBusinessId).then(setData);
+  }, [activeBusinessId, refreshTick]);
 
   const openEdit = () => {
     setEditHidden([...(settings?.dashboard_hidden_cards || [])]);
@@ -190,29 +186,6 @@ export function DashboardPage() {
         <button type="button" className="b pl" onClick={openEdit}>
           Edit Dashboard
         </button>
-        <div style={{ width: 180 }} aria-label="Staff filter">
-          <AsyncSelect
-            value={staffId || null}
-            selectedLabel={staffLabel}
-            placeholder="All staff"
-            loadPage={async ({ q, cursor }) => {
-              const page = await window.api.contacts.listPage(activeBusinessId, {
-                type: 'Employee',
-                q: q || undefined,
-                limit: 50,
-                cursor,
-              });
-              return {
-                rows: page.rows.map((e) => ({ id: e.id, label: e.name })),
-                nextCursor: page.nextCursor,
-              };
-            }}
-            onChange={(id, item) => {
-              setStaffId(id ? Number(id) : 0);
-              setStaffLabel(item?.label || '');
-            }}
-          />
-        </div>
       </div>
 
       <div className="g6">
