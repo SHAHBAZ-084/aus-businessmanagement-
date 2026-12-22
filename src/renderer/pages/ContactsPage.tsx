@@ -1702,7 +1702,8 @@ function ContactEditForm({
       />
 
       {tab === 'Contact' ? (
-        <>
+        <div className="contact-split">
+          <div>
           <h2 className="sc">Personal info</h2>
           <FieldRow label="Type">
             <select
@@ -1819,7 +1820,8 @@ function ContactEditForm({
           <p className="mu">
             Every invoice, bill, job and payslip of this contact uses the business chosen here.
           </p>
-
+          </div>
+          <div>
           {type === 'Employee' ? (
             <>
               <h2 className="sc">Business info</h2>
@@ -2075,7 +2077,8 @@ function ContactEditForm({
               </FieldRow>
             </>
           ) : null}
-        </>
+          </div>
+        </div>
       ) : null}
 
       {tab === 'Details' ? (

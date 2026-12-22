@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { formatMoney } from '../../shared/calc';
 import { BackupStatus } from '../../shared/types';
 import { AsyncSelect } from '../components/AsyncSelect';
@@ -23,6 +23,34 @@ interface DashData {
   jobs_closed?: number;
   revenue_bars: Array<{ label: string; amount_cents: number }>;
   tasks_breakdown: { overdue: number; due_today: number };
+}
+
+function TileValue({ value, color }: { value: string; color: string }) {
+  const ref = useRef<HTMLElement>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+
+    const fit = () => {
+      el.style.fontSize = '26px';
+      if (el.scrollWidth > el.clientWidth) {
+        const next = Math.max(16, (26 * el.clientWidth) / el.scrollWidth);
+        el.style.fontSize = `${next}px`;
+      }
+    };
+
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(el.parentElement || el);
+    return () => observer.disconnect();
+  }, [value]);
+
+  return (
+    <b ref={ref} style={{ color }}>
+      {value}
+    </b>
+  );
 }
 
 const DASHBOARD_ITEMS: Array<{ id: string; label: string }> = [
@@ -192,7 +220,7 @@ export function DashboardPage() {
           .filter((t) => !isHidden(t[5]))
           .map((t, i) => (
             <button key={t[5]} type="button" className={`tl ${t[4] ? 'pc' : ''}`} onClick={t[2]}>
-              <b style={{ color: t[3] }}>{t[0]}</b>
+              <TileValue value={t[0]} color={t[3]} />
               {t[1]}
             </button>
           ))}

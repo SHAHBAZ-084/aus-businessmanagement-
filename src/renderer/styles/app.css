@@ -273,6 +273,27 @@ h2.sc {
   margin: 18px 0 8px;
 }
 
+.contact-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px 40px;
+  align-items: start;
+}
+
+.contact-split h2.sc {
+  margin-top: 0;
+}
+
+.contact-split .fl {
+  grid-template-columns: minmax(120px, 190px) minmax(0, 1fr);
+}
+
+@media (max-width: 980px) {
+  .contact-split {
+    grid-template-columns: 1fr;
+  }
+}
+
 .b {
   border: 0;
   border-radius: 4px;
@@ -581,12 +602,14 @@ textarea.in {
   cursor: pointer;
   font: inherit;
   color: inherit;
+  min-width: 0;
 }
 
 .tl b {
   display: block;
   font-size: 26px;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .tl.pc {
