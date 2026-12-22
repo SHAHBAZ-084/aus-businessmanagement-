@@ -36,7 +36,6 @@ const ADM_GROUPS: Array<[string, Array<[AdminSub, string]>]> = [
       ['wa', 'Work and alerts'],
     ],
   ],
-  ['Lists', [['ls', 'Lists']]],
   [
     'Security',
     [

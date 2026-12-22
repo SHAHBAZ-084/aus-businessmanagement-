@@ -61,15 +61,6 @@ interface WindowApi {
   };
   lists: {
     list: (listKey?: string, includeInactive?: boolean) => Promise<ListItem[]>;
-    save: (item: {
-      id?: number;
-      list_key: string;
-      name: string;
-      active?: number;
-      meta?: Record<string, unknown>;
-    }) => Promise<OkResult<{ item?: ListItem }>>;
-    toggleActive: (id: number, active: boolean) => Promise<OkResult>;
-    delete: (id: number) => Promise<OkResult>;
   };
   tax: {
     listCodes: () => Promise<TaxCode[]>;

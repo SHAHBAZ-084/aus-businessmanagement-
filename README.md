@@ -12,7 +12,7 @@ Offline Windows desktop app for Australian property care and maintenance busines
 - **Jobs & tasks** — status workflow, quotes → invoice, templates, calendar with leave
 - **Payroll** — pay run, PAYG table or fallback %, payslips, YTD and leave balances
 - **Reports & dashboard** — standard reports, custom builder, live dashboard tiles
-- **Admin** — settings, lists, tax/PAYG, holidays, backup/restore, audit log
+- **Admin** — settings, tax/PAYG, holidays, backup/restore, audit log
 - **Offline-first** — local SQLite (WAL); no network calls except opening a saved Google Drive backup link
 
 ## Requirements

@@ -86,11 +86,6 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   handle('lists:list', (_e, listKey?: string, includeInactive = true) =>
     listSvc.listItemsByKey(listKey, includeInactive)
   );
-  handle('lists:save', (_e, item) => listSvc.saveListItem(item));
-  handle('lists:toggleActive', (_e, id: number, active: boolean) =>
-    listSvc.toggleListItemActive(id, active)
-  );
-  handle('lists:delete', (_e, id: number) => listSvc.deleteListItem(id));
 
   // Tax
   handle('tax:listCodes', () => taxSvc.listTaxCodes());

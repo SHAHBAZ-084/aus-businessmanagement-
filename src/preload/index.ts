@@ -45,16 +45,6 @@ const api = {
   lists: {
     list: (listKey?: string, includeInactive = true) =>
       ipcRenderer.invoke('lists:list', listKey, includeInactive),
-    save: (item: {
-      id?: number;
-      list_key: string;
-      name: string;
-      active?: number;
-      meta?: Record<string, unknown>;
-    }) => ipcRenderer.invoke('lists:save', item),
-    toggleActive: (id: number, active: boolean) =>
-      ipcRenderer.invoke('lists:toggleActive', id, active),
-    delete: (id: number) => ipcRenderer.invoke('lists:delete', id),
   },
   tax: {
     listCodes: () => ipcRenderer.invoke('tax:listCodes'),
