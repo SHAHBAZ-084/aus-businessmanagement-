@@ -6,6 +6,11 @@
 
 let sessionUnlocked = false;
 let adminElevated = false;
+let sessionLockListener: (() => void) | null = null;
+
+export function setSessionLockListener(listener: (() => void) | null): void {
+  sessionLockListener = listener;
+}
 
 /** Channels allowed before sign-in (lock screen / theme). */
 export const PUBLIC_IPC_CHANNELS = new Set<string>([
@@ -74,6 +79,7 @@ export function markAdminElevated(): void {
 export function lockSession(): void {
   sessionUnlocked = false;
   adminElevated = false;
+  sessionLockListener?.();
 }
 
 export function clearAdminElevation(): void {
@@ -83,6 +89,7 @@ export function clearAdminElevation(): void {
 export function resetSessionGateForTests(): void {
   sessionUnlocked = false;
   adminElevated = false;
+  sessionLockListener = null;
 }
 
 export function assertChannelAllowed(channel: string): void {

@@ -50,6 +50,16 @@ export default function App() {
     void bootstrap();
   }, [bootstrap]);
 
+  useEffect(() => {
+    const showLocked = () => useAppStore.getState().showSessionLocked();
+    window.addEventListener('pbm-session-locked', showLocked);
+    const off = window.api?.auth?.onLocked?.(showLocked);
+    return () => {
+      window.removeEventListener('pbm-session-locked', showLocked);
+      off?.();
+    };
+  }, []);
+
   if (locked) {
     return (
       <>

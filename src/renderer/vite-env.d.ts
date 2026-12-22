@@ -46,6 +46,7 @@ interface WindowApi {
     lock: () => Promise<{ ok: boolean }>;
     clearAdmin: () => Promise<{ ok: boolean }>;
     getUsername: () => Promise<string>;
+    onLocked?: (callback: () => void) => () => void;
   };
   settings: {
     getAll: () => Promise<SettingsMap>;

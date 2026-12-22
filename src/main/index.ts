@@ -3,6 +3,7 @@ import { app, BrowserWindow, dialog, session } from 'electron';
 import { initDatabase, closeDb } from './db';
 import { shouldStartHttpBridge, startHttpBridge } from './httpBridge';
 import { registerIpcHandlers } from './ipc';
+import { setSessionLockListener } from './sessionGate';
 import { startBackupScheduler, stopBackupScheduler } from './services/backup';
 import { verifyAuditChainAtStartup } from './services/audit';
 import { APP_TITLE } from '../shared/constants';
@@ -99,6 +100,11 @@ app.whenReady().then(() => {
   registerIpcHandlers(() => {
     if (mainWindow) {
       mainWindow.webContents.reload();
+    }
+  });
+  setSessionLockListener(() => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('session:locked');
     }
   });
   if (shouldStartHttpBridge({ isPackaged: app.isPackaged, env: process.env })) {

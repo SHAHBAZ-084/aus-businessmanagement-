@@ -30,7 +30,11 @@ async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   });
   const data = (await res.json()) as { ok?: boolean; result?: T; error?: string };
   if (!res.ok || data.ok === false) {
-    throw new Error(data.error || `Bridge call failed: ${channel}`);
+    const message = data.error || `Bridge call failed: ${channel}`;
+    if (/sign in required/i.test(message)) {
+      window.dispatchEvent(new Event('pbm-session-locked'));
+    }
+    throw new Error(message);
   }
   return data.result as T;
 }

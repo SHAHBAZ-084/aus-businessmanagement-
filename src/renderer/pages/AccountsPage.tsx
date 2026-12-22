@@ -1446,27 +1446,37 @@ function AddInvoiceForm({
         tax_code_id: l.tax_code_id || null,
         line_mode: l.line_mode === 'hrs' ? ('hrs' as const) : ('qty' as const),
       }));
-    const res = editInvoiceNumber
-      ? await window.api.invoices.update(editInvoiceNumber, activeBusinessId, {
-          client_id: clientId,
-          property_id: propertyId,
-          issue_date: date,
-          price_mode: priceMode,
-          chart_account_id: chartAccountId,
-          reference,
-          lines: payloadLines,
-        })
-      : await window.api.invoices.create({
-          business_id: activeBusinessId,
-          client_id: clientId,
-          property_id: propertyId,
-          issue_date: date,
-          price_mode: priceMode,
-          is_draft: true,
-          chart_account_id: chartAccountId,
-          reference,
-          lines: payloadLines,
-        });
+    let res: { ok: boolean; error?: string; invoice?: { number?: string } };
+    try {
+      res = editInvoiceNumber
+        ? await window.api.invoices.update(editInvoiceNumber, activeBusinessId, {
+            client_id: clientId,
+            property_id: propertyId,
+            issue_date: date,
+            price_mode: priceMode,
+            chart_account_id: chartAccountId,
+            reference,
+            lines: payloadLines,
+          })
+        : await window.api.invoices.create({
+            business_id: activeBusinessId,
+            client_id: clientId,
+            property_id: propertyId,
+            issue_date: date,
+            price_mode: priceMode,
+            is_draft: true,
+            chart_account_id: chartAccountId,
+            reference,
+            lines: payloadLines,
+          });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not save';
+      showToast(message || 'Could not save');
+      if (/sign in required/i.test(message)) {
+        useAppStore.getState().showSessionLocked();
+      }
+      return;
+    }
     if (!res.ok) {
       showToast(res.error || 'Could not save');
       return;

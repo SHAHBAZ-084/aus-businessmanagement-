@@ -48,6 +48,7 @@ interface AppState {
   setAccView: (v: AppState['accView']) => void;
   setReportView: (v: AppState['reportView']) => void;
   lockScreen: () => void;
+  showSessionLocked: () => void;
   openGate: (target: 'adm' | 'port') => void;
   cancelGate: () => void;
   unlockSuccess: () => Promise<void>;
@@ -179,6 +180,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   lockScreen: () => {
     void window.api?.auth?.lock?.();
+    get().showSessionLocked();
+  },
+
+  showSessionLocked: () => {
     set({
       locked: true,
       lockTitle: 'Screen locked',

@@ -23,6 +23,11 @@ const api = {
     lock: () => ipcRenderer.invoke('auth:lock'),
     clearAdmin: () => ipcRenderer.invoke('auth:clearAdmin'),
     getUsername: () => ipcRenderer.invoke('auth:getUsername'),
+    onLocked: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on('session:locked', listener);
+      return () => ipcRenderer.removeListener('session:locked', listener);
+    },
   },
   settings: {
     getAll: (): Promise<SettingsMap> => ipcRenderer.invoke('settings:getAll'),
