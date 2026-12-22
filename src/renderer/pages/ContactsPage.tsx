@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { diffDaysISO, formatDateAU, formatMoney, getTodayISO } from '../../shared/calc';
+import { formatDateAU, formatMoney, getTodayISO } from '../../shared/calc';
 import { TABLE_PAGE_SIZE } from '../../shared/paging';
 import {
   Contact,
@@ -15,6 +15,7 @@ import { TablePager } from '../components/TablePager';
 import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
 import { contactPickerLabel, makeContactLoadPage } from '../utils/asyncPickers';
+import { folioRowsForTab } from '../../shared/folio';
 
 function invoiceStatus(inv: {
   paid_date: string | null;
@@ -43,26 +44,6 @@ function docFileLabel(filePath?: string | null): string {
   if (!filePath) return '–';
   const parts = filePath.replace(/\\/g, '/').split('/');
   return parts[parts.length - 1]?.replace(/^\d+-/, '') || filePath;
-}
-
-function contactDocumentAlerts(
-  contact: Contact,
-  defaultAlertDays: number,
-  today = getTodayISO()
-): string[] {
-  const docs = contact.documents || [];
-  const out: string[] = [];
-  for (const doc of docs) {
-    if (!doc.expires) continue;
-    const daysLeft = diffDaysISO(doc.expires, today);
-    const typeName = doc.doc_type_name || 'Document';
-    if (daysLeft < 0) out.push(`${typeName} expired`);
-    else if (daysLeft <= defaultAlertDays) {
-      out.push(`${typeName} expires in ${daysLeft} days`);
-    }
-  }
-  if (out.length === 0 && contact.expiring_text) out.push(contact.expiring_text);
-  return out;
 }
 
 export function ContactsPage() {
@@ -100,6 +81,8 @@ export function ContactsPage() {
       summary: string;
       debit_cents: number;
       credit_cents: number;
+      paid_date: string | null;
+      status: 'Pending' | 'Paid' | null;
     }>;
   } | null>(null);
   const [leaveOpen, setLeaveOpen] = useState(false);
@@ -111,8 +94,6 @@ export function ContactsPage() {
     notes: '',
   });
   const [leavePreview, setLeavePreview] = useState({ working_days: 0, hours: 0 });
-  const [alertsOpen, setAlertsOpen] = useState(false);
-  const [actionsOpen, setActionsOpen] = useState(false);
   const [labelItems, setLabelItems] = useState<ListItem[]>([]);
   const [attachments, setAttachments] = useState<Array<{ id: number; file_name: string }>>([]);
 
@@ -158,13 +139,6 @@ export function ContactsPage() {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reload on tab/filter/tick/page
   }, [activeBusinessId, refreshTick, tab, filter, page]);
-
-  useEffect(() => {
-    if (!actionsOpen) return;
-    const close = () => setActionsOpen(false);
-    document.addEventListener('click', close);
-    return () => document.removeEventListener('click', close);
-  }, [actionsOpen]);
 
   useEffect(() => {
     if (contactView.kind === 'list' || !contactView.id) {
@@ -251,12 +225,8 @@ export function ContactsPage() {
 
   if (contactView.kind === 'folio' && detail && folio) {
     const foTab = tabs.fo || 'All Transactions';
-    const rows = folio.rows.filter((r) => {
-      if (foTab === 'Pending Bills') return r.type === 'Bill';
-      if (foTab === 'Paid Bills') return r.type === 'Payment';
-      if (foTab === 'Pending Invoice') return r.type === 'Invoice';
-      return true;
-    });
+    const rows = folioRowsForTab(folio.rows, foTab);
+    const paidBillsTab = foTab === 'Paid Bills';
     return (
       <>
         <h1 className="ti">
@@ -312,19 +282,36 @@ export function ContactsPage() {
           onChange={(v) => setTab('fo', v)}
         />
         <DataTable
-          headers={['Audit #', 'Date', 'Ref', 'Type', 'Property', 'Summary', '>Debit', '>Credit']}
+          headers={
+            paidBillsTab
+              ? ['Bill date', 'Paid date', 'Ref', 'Property', 'Summary', '>Amount', 'Status']
+              : ['Audit #', 'Date', 'Ref', 'Type', 'Property', 'Summary', 'Status', '>Debit', '>Credit']
+          }
           rows={rows.map((r, i) => ({
             key: i,
-            cells: [
-              r.audit_no,
-              formatDateAU(r.date),
-              r.ref,
-              <Pill key="t" label={r.type} />,
-              r.property || '–',
-              r.summary,
-              r.debit_cents ? <span className="rt">{formatMoney(r.debit_cents)}</span> : '',
-              r.credit_cents ? <span className="gn">{formatMoney(r.credit_cents)}</span> : '',
-            ],
+            cells: paidBillsTab
+              ? [
+                  formatDateAU(r.date),
+                  formatDateAU(r.paid_date),
+                  r.ref,
+                  r.property || '–',
+                  r.summary,
+                  <span key="a" className="rt">
+                    {formatMoney(r.debit_cents)}
+                  </span>,
+                  r.status ? <Pill key="s" label={r.status} /> : '',
+                ]
+              : [
+                  r.audit_no,
+                  formatDateAU(r.date),
+                  r.ref,
+                  <Pill key="t" label={r.type} />,
+                  r.property || '–',
+                  r.summary,
+                  r.status ? <Pill key="s" label={r.status} /> : '',
+                  r.debit_cents ? <span className="rt">{formatMoney(r.debit_cents)}</span> : '',
+                  r.credit_cents ? <span className="gn">{formatMoney(r.credit_cents)}</span> : '',
+                ],
           }))}
         />
       </>
@@ -343,10 +330,6 @@ export function ContactsPage() {
         .map((id) => labelItems.find((l) => l.id === id)?.name)
         .filter(Boolean)
         .join(', ') || '–';
-    const docAlerts = contactDocumentAlerts(
-      detail,
-      Number(settings?.doc_expiry_alert_days || 90)
-    );
     const complianceCount = detail.expired_count || 0;
 
     const attachFile = () => {
@@ -366,79 +349,26 @@ export function ContactsPage() {
       input.click();
     };
 
+    const openContactFile = async (kind: 'attachment' | 'document', id: number) => {
+      const res = await window.api.contacts.openFile(kind, id);
+      if (!res.ok) showToast(res.error || 'Could not open file');
+    };
+
+    const exportDetails = async () => {
+      const html = await window.api.documents.render('contact', detail.id, activeBusinessId);
+      const safeName =
+        (detail.name || 'contact').replace(/[<>:"/\\|?*]/g, ' ').trim() || 'contact';
+      const res = await window.api.documents.savePdf(html, `${safeName}.pdf`);
+      if (!res.ok && res.error) showToast(res.error);
+    };
+
     return (
       <>
         <h1 className="ti">{detail.name}</h1>
         <div className="row">
-          <button
-            type="button"
-            className="b"
-            onClick={() => useAppStore.getState().navigate('tsk')}
-          >
-            Task
+          <button type="button" className="b" onClick={() => void exportDetails()}>
+            Export details
           </button>
-          <button type="button" className="b" onClick={() => setAlertsOpen(true)}>
-            Alerts
-          </button>
-          <div style={{ position: 'relative' }}>
-            <button
-              type="button"
-              className="b ol"
-              onClick={(e) => {
-                e.stopPropagation();
-                setActionsOpen((v) => !v);
-              }}
-            >
-              Actions ▾
-            </button>
-            {actionsOpen ? (
-              <div
-                className="card"
-                style={{
-                  position: 'absolute',
-                  top: '100%',
-                  left: 0,
-                  zIndex: 20,
-                  minWidth: 180,
-                  marginTop: 4,
-                }}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <button
-                  type="button"
-                  className="b"
-                  style={{ display: 'block', width: '100%', textAlign: 'left' }}
-                  onClick={async () => {
-                    setActionsOpen(false);
-                    await window.api.contacts.archive(detail.id, true);
-                    bumpRefresh();
-                    setContactView({ kind: 'list' });
-                    showToast('Contact archived');
-                  }}
-                >
-                  Archive contact
-                </button>
-                <button
-                  type="button"
-                  className="b"
-                  style={{ display: 'block', width: '100%', textAlign: 'left', marginTop: 4 }}
-                  onClick={() => {
-                    setActionsOpen(false);
-                    void (async () => {
-                      const html = await window.api.documents.render(
-                        'contact',
-                        detail.id,
-                        activeBusinessId
-                      );
-                      await window.api.documents.print(html);
-                    })();
-                  }}
-                >
-                  Print contact
-                </button>
-              </div>
-            ) : null}
-          </div>
           <button type="button" className="b ol" onClick={() => setContactView({ kind: 'list' })}>
             ← All contacts
           </button>
@@ -448,9 +378,6 @@ export function ContactsPage() {
             <div className="sh">
               <h3>Personal info</h3>
               <div className="ib">
-                <button type="button" aria-label="Upload" onClick={attachFile}>
-                  ↑
-                </button>
                 <button type="button" aria-label="Attach file" onClick={attachFile}>
                   📎
                 </button>
@@ -813,7 +740,13 @@ export function ContactsPage() {
             {attachments.length ? (
               attachments.map((a) => (
                 <p key={a.id} className="mu">
-                  {a.file_name}
+                  <button
+                    type="button"
+                    className="lk"
+                    onClick={() => void openContactFile('attachment', a.id)}
+                  >
+                    {a.file_name}
+                  </button>
                 </p>
               ))
             ) : (
@@ -833,7 +766,18 @@ export function ContactsPage() {
                       d.reference || '–',
                       d.issued ? formatDateAU(d.issued) : '–',
                       d.expires ? formatDateAU(d.expires) : '–',
-                      docFileLabel(d.file_path),
+                      d.file_path && d.id ? (
+                        <button
+                          key="file"
+                          type="button"
+                          className="lk"
+                          onClick={() => void openContactFile('document', d.id!)}
+                        >
+                          {docFileLabel(d.file_path)}
+                        </button>
+                      ) : (
+                        docFileLabel(d.file_path)
+                      ),
                     ],
                   }))}
                 />
@@ -841,29 +785,6 @@ export function ContactsPage() {
             ) : null}
           </div>
         </div>
-
-        {alertsOpen ? (
-          <Modal
-            title={`Alerts – ${detail.name}`}
-            onClose={() => setAlertsOpen(false)}
-            width={480}
-            footer={
-              <button type="button" className="b ol" onClick={() => setAlertsOpen(false)}>
-                Close
-              </button>
-            }
-          >
-            {docAlerts.length ? (
-              <ul>
-                {docAlerts.map((text) => (
-                  <li key={text}>{text}</li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mu">No alerts</p>
-            )}
-          </Modal>
-        ) : null}
 
         {leaveOpen ? (
           <Modal

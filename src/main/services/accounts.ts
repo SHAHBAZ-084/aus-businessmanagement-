@@ -12,6 +12,7 @@ import {
   PageQuery,
   resolveTablePage,
   PageResult,
+  TABLE_PAGE_SIZE,
 } from '../../shared/paging';
 import { addAudit } from './audit';
 import {
@@ -160,6 +161,7 @@ export function listInvoicesPage(
     includeLines?: boolean;
     dateFrom?: string;
     dateTo?: string;
+    q?: string;
   } = {},
   db: Database.Database = getDb()
 ): PageResult<Invoice> {
@@ -188,6 +190,15 @@ export function listInvoicesPage(
   if (query.dateTo) {
     where += ' AND i.issue_date <= ?';
     whereParams.push(String(query.dateTo));
+  }
+  const invoiceQ = String(query.q || '').trim();
+  if (invoiceQ) {
+    const like = `%${invoiceQ.toLowerCase()}%`;
+    where += ` AND (
+      lower(i.number) LIKE ? OR lower(COALESCE(i.reference, '')) LIKE ?
+      OR lower(COALESCE(c.name, '')) LIKE ? OR lower(COALESCE(p.address, '')) LIKE ?
+    )`;
+    whereParams.push(like, like, like, like);
   }
   if (cursor && cursor[0] != null && cursor[1] != null) {
     where += ` AND (i.issue_date < ? OR (i.issue_date = ? AND i.id < ?))`;
@@ -644,6 +655,90 @@ export function receiveInvoicePayment(
   return { ok: true };
 }
 
+export function listUnpaidInvoices(
+  businessId: number,
+  db: Database.Database = getDb()
+): Invoice[] {
+  return db
+    .prepare(
+      `SELECT i.id, i.business_id, i.number, i.client_id, i.property_id, i.reference,
+              i.issue_date, i.due_date, i.is_draft, i.paid_date, i.job_no, i.price_mode,
+              i.net_cents, i.gst_cents, i.total_cents, i.invoice_ref_code, i.chart_account_id,
+              c.name AS client_name,
+              p.address AS property_address,
+              p.building_name AS property_building
+       FROM invoices i
+       LEFT JOIN contacts c ON c.id = i.client_id
+       LEFT JOIN properties p ON p.id = i.property_id
+       WHERE i.business_id = ? AND i.paid_date IS NULL AND i.is_draft = 0
+       ORDER BY i.issue_date DESC, i.id DESC`
+    )
+    .all(businessId) as Invoice[];
+}
+
+export function listInvoicesReport(
+  businessId: number,
+  query: {
+    status?: InvoiceListStatus;
+    dateFrom?: string;
+    dateTo?: string;
+    q?: string;
+  } = {},
+  db: Database.Database = getDb()
+): { rows: Invoice[]; count: number; total_cents: number } {
+  const today = getTodayISO();
+  const whereParams: unknown[] = [businessId];
+  let where = `WHERE i.business_id = ?`;
+  const status = query.status || 'All';
+  if (status === 'Draft') {
+    where += ' AND i.is_draft = 1';
+  } else if (status === 'Paid') {
+    where += ' AND i.paid_date IS NOT NULL';
+  } else if (status === 'Overdue') {
+    where += ' AND i.paid_date IS NULL AND i.is_draft = 0 AND i.due_date < ?';
+    whereParams.push(today);
+  } else if (status === 'Due') {
+    where += ' AND i.paid_date IS NULL AND i.is_draft = 0';
+  }
+  if (query.dateFrom) {
+    where += ' AND i.issue_date >= ?';
+    whereParams.push(String(query.dateFrom));
+  }
+  if (query.dateTo) {
+    where += ' AND i.issue_date <= ?';
+    whereParams.push(String(query.dateTo));
+  }
+  const invoiceQ = String(query.q || '').trim();
+  if (invoiceQ) {
+    const like = `%${invoiceQ.toLowerCase()}%`;
+    where += ` AND (
+      lower(i.number) LIKE ? OR lower(COALESCE(i.reference, '')) LIKE ?
+      OR lower(COALESCE(c.name, '')) LIKE ? OR lower(COALESCE(p.address, '')) LIKE ?
+    )`;
+    whereParams.push(like, like, like, like);
+  }
+  const rows = db
+    .prepare(
+      `SELECT i.id, i.business_id, i.number, i.client_id, i.property_id, i.reference,
+              i.issue_date, i.due_date, i.is_draft, i.paid_date, i.job_no, i.price_mode,
+              i.net_cents, i.gst_cents, i.total_cents, i.invoice_ref_code, i.chart_account_id,
+              c.name AS client_name,
+              p.address AS property_address,
+              p.building_name AS property_building
+       FROM invoices i
+       LEFT JOIN contacts c ON c.id = i.client_id
+       LEFT JOIN properties p ON p.id = i.property_id
+       ${where}
+       ORDER BY i.issue_date DESC, i.id DESC`
+    )
+    .all(...whereParams) as Invoice[];
+  return {
+    rows,
+    count: rows.length,
+    total_cents: rows.reduce((sum, row) => sum + (row.total_cents || 0), 0),
+  };
+}
+
 export function listBillsPage(
   businessId: number,
   query: PageQuery & {
@@ -652,6 +747,8 @@ export function listBillsPage(
     windowDays?: number;
     dateFrom?: string;
     dateTo?: string;
+    dateField?: 'due' | 'created';
+    q?: string;
   } = {},
   db: Database.Database = getDb()
 ): PageResult<Bill> {
@@ -677,13 +774,24 @@ export function listBillsPage(
     where += ' AND b.paid_date IS NULL AND b.due_date <= ?';
     whereParams.push(windowEnd);
   }
+  const billDateCol = query.dateField === 'due' ? 'b.due_date' : 'b.created_date';
   if (query.dateFrom) {
-    where += ' AND b.created_date >= ?';
+    where += ` AND ${billDateCol} >= ?`;
     whereParams.push(String(query.dateFrom));
   }
   if (query.dateTo) {
-    where += ' AND b.created_date <= ?';
+    where += ` AND ${billDateCol} <= ?`;
     whereParams.push(String(query.dateTo));
+  }
+  const billQ = String(query.q || '').trim();
+  if (billQ) {
+    const like = `%${billQ.toLowerCase()}%`;
+    where += ` AND (
+      CAST(b.bill_no AS TEXT) LIKE ? OR lower(COALESCE(b.reference, '')) LIKE ?
+      OR lower(COALESCE(b.details, '')) LIKE ? OR lower(COALESCE(c.name, '')) LIKE ?
+      OR lower(COALESCE(p.address, '')) LIKE ? OR lower(COALESCE(ca.name, b.chart_account, '')) LIKE ?
+    )`;
+    whereParams.push(like, like, like, like, like, like);
   }
   if (cursor && cursor[0] != null && cursor[1] != null) {
     where += ` AND (b.due_date < ? OR (b.due_date = ? AND b.bill_no < ?))`;
@@ -812,6 +920,20 @@ export function saveBill(
     return { ok: false, error: 'Enter an amount above 0' };
   }
   if (!input.supplier_id) return { ok: false, error: 'Choose a supplier' };
+
+  if (input.replace_bill_no) {
+    const previous = db
+      .prepare('SELECT bill_no, paid_date, voided_at FROM bills WHERE bill_no = ?')
+      .get(input.replace_bill_no) as
+      | { bill_no: number; paid_date: string | null; voided_at: string | null }
+      | undefined;
+    if (!previous || previous.voided_at) {
+      return { ok: false, error: 'Bill not found' };
+    }
+    if (previous.paid_date) {
+      return { ok: false, error: 'Reverse the payment before replacing this bill' };
+    }
+  }
 
   const settings = getAllSettings(db);
   const priceMode: PriceMode = input.price_mode || settings.default_price_mode || 'inclusive';
@@ -1010,19 +1132,91 @@ export function payBills(
   return { ok: true, count };
 }
 
-export function deleteBill(billNo: number, db: Database.Database = getDb()): { ok: boolean } {
-  const b = getBill(billNo, db);
-  if (!b) return { ok: false };
+export function deleteBill(
+  billNo: number,
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string } {
+  const b = getBill(billNo, db) as (Bill & { voided_at?: string | null }) | null;
+  if (!b || b.voided_at) return { ok: false, error: 'Bill not found' };
+  if (b.paid_date) {
+    return { ok: false, error: 'Reverse the payment before deleting this bill' };
+  }
   const tx = db.transaction(() => {
     // Soft-delete: keep the row and number; exclude via voided_at in lists/totals.
     db.prepare(
       `UPDATE bills SET voided_at = datetime('now'), voided_reason = 'deleted'
-       WHERE bill_no = ?`
+       WHERE bill_no = ? AND paid_date IS NULL AND voided_at IS NULL`
     ).run(billNo);
     addAudit(`Admin deleted bill #${billNo}`, b.business_id, db);
   });
   tx();
   return { ok: true };
+}
+
+export function locateBill(
+  billNo: number,
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string; bill_no?: number; tab?: 'Due' | 'Future' | 'Paid'; page?: number } {
+  const bill = db
+    .prepare(
+      `SELECT bill_no, business_id, due_date, paid_date, voided_at FROM bills WHERE bill_no = ?`
+    )
+    .get(billNo) as
+    | {
+        bill_no: number;
+        business_id: number;
+        due_date: string;
+        paid_date: string | null;
+        voided_at: string | null;
+      }
+    | undefined;
+  if (!bill || bill.voided_at) return { ok: false, error: 'Bill not found' };
+
+  const settings = getAllSettings(db);
+  const windowDays = Math.max(0, Number(settings.bill_due_window_days || 14));
+  const today = getTodayISO();
+  const windowEnd = addDaysISO(today, windowDays);
+  const tab: 'Due' | 'Future' | 'Paid' = bill.paid_date
+    ? 'Paid'
+    : bill.due_date > windowEnd
+      ? 'Future'
+      : 'Due';
+
+  const params: unknown[] = [bill.business_id];
+  let where = `WHERE b.business_id = ? AND b.voided_at IS NULL`;
+  if (tab === 'Paid') {
+    where += ' AND b.paid_date IS NOT NULL';
+  } else if (tab === 'Future') {
+    where += ' AND b.paid_date IS NULL AND b.due_date > ?';
+    params.push(windowEnd);
+  } else {
+    where += ' AND b.paid_date IS NULL AND b.due_date <= ?';
+    params.push(windowEnd);
+  }
+  where += ` AND (b.due_date > ? OR (b.due_date = ? AND b.bill_no > ?))`;
+  params.push(bill.due_date, bill.due_date, bill.bill_no);
+
+  const ahead = (
+    db.prepare(`SELECT COUNT(*) AS n FROM bills b ${where}`).get(...params) as { n: number }
+  ).n;
+  return {
+    ok: true,
+    bill_no: bill.bill_no,
+    tab,
+    page: Math.floor(ahead / TABLE_PAGE_SIZE) + 1,
+  };
+}
+
+function transactionSearchSql(query: { q?: string }, params: unknown[]): string {
+  const raw = String(query.q || '').trim();
+  if (!raw) return '';
+  const like = `%${raw.toLowerCase()}%`;
+  params.push(like, like, like, like, like, like);
+  return ` AND (
+    CAST(t.audit_no AS TEXT) LIKE ? OR lower(COALESCE(t.ref, '')) LIKE ?
+    OR lower(COALESCE(t.type, '')) LIKE ? OR lower(COALESCE(t.summary, '')) LIKE ?
+    OR lower(COALESCE(c.name, '')) LIKE ? OR lower(COALESCE(p.address, '')) LIKE ?
+  )`;
 }
 
 function transactionDateFilterSql(
@@ -1050,17 +1244,21 @@ function transactionDateFilterSql(
 
 export function getTransactionStats(
   businessId: number,
-  query: { dateFrom?: string; dateTo?: string; datePrefix?: string } = {},
+  query: { dateFrom?: string; dateTo?: string; datePrefix?: string; q?: string } = {},
   db: Database.Database = getDb()
 ): { in_cents: number; out_cents: number } {
   const params: unknown[] = [businessId];
-  const dateSql = transactionDateFilterSql(query, params).replace(/t\./g, '');
+  const dateSql = transactionDateFilterSql(query, params);
+  const searchSql = transactionSearchSql(query, params);
   const row = db
     .prepare(
       `SELECT
-         COALESCE(SUM(CASE WHEN type = 'Receipt' THEN amount_cents ELSE 0 END), 0) AS in_cents,
-         COALESCE(SUM(CASE WHEN type = 'Payment' THEN amount_cents ELSE 0 END), 0) AS out_cents
-       FROM transactions WHERE business_id = ? AND voided_at IS NULL${dateSql}`
+         COALESCE(SUM(CASE WHEN t.type = 'Receipt' THEN t.amount_cents ELSE 0 END), 0) AS in_cents,
+         COALESCE(SUM(CASE WHEN t.type = 'Payment' THEN t.amount_cents ELSE 0 END), 0) AS out_cents
+       FROM transactions t
+       LEFT JOIN contacts c ON c.id = t.contact_id
+       LEFT JOIN properties p ON p.id = t.property_id
+       WHERE t.business_id = ? AND t.voided_at IS NULL${dateSql}${searchSql}`
     )
     .get(...params) as { in_cents: number; out_cents: number };
   return {
@@ -1071,7 +1269,7 @@ export function getTransactionStats(
 
 export function listTransactionsPage(
   businessId: number,
-  query: PageQuery & { dateFrom?: string; dateTo?: string; datePrefix?: string } = {},
+  query: PageQuery & { dateFrom?: string; dateTo?: string; datePrefix?: string; q?: string } = {},
   db: Database.Database = getDb()
 ): PageResult<Transaction> {
   const paging = resolveTablePage(query);
@@ -1080,6 +1278,7 @@ export function listTransactionsPage(
   const whereParams: unknown[] = [businessId];
   let where = `WHERE t.business_id = ? AND t.voided_at IS NULL`;
   where += transactionDateFilterSql(query, whereParams);
+  where += transactionSearchSql(query, whereParams);
   if (cursor && cursor[0] != null && cursor[1] != null) {
     where += ` AND (t.date < ? OR (t.date = ? AND t.audit_no < ?))`;
     whereParams.push(String(cursor[0]), String(cursor[0]), Number(cursor[1]));
@@ -1116,6 +1315,42 @@ export function listTransactionsPage(
         ? encodeCursor([page[page.length - 1].date, page[page.length - 1].audit_no])
         : null,
   };
+}
+
+export function listTransactionsReport(
+  businessId: number,
+  query: { dateFrom?: string; dateTo?: string; datePrefix?: string; q?: string } = {},
+  db: Database.Database = getDb()
+): {
+  rows: Transaction[];
+  in_cents: number;
+  out_cents: number;
+  net_cents: number;
+} {
+  const whereParams: unknown[] = [businessId];
+  let where = `WHERE t.business_id = ? AND t.voided_at IS NULL`;
+  where += transactionDateFilterSql(query, whereParams);
+  where += transactionSearchSql(query, whereParams);
+  const rows = db
+    .prepare(
+      `SELECT t.audit_no, t.business_id, t.date, t.ref, t.type, t.contact_id, t.property_id,
+              t.summary, t.amount_cents, t.invoice_id, t.bill_no,
+              c.name AS contact_name,
+              p.address AS property_address
+       FROM transactions t
+       LEFT JOIN contacts c ON c.id = t.contact_id
+       LEFT JOIN properties p ON p.id = t.property_id
+       ${where}
+       ORDER BY t.date DESC, t.audit_no DESC`
+    )
+    .all(...whereParams) as Transaction[];
+  let in_cents = 0;
+  let out_cents = 0;
+  for (const row of rows) {
+    if (row.type === 'Receipt') in_cents += row.amount_cents;
+    else if (row.type === 'Payment') out_cents += row.amount_cents;
+  }
+  return { rows, in_cents, out_cents, net_cents: in_cents - out_cents };
 }
 
 export function reverseTransaction(

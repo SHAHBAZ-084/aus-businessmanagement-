@@ -344,6 +344,27 @@ h2.sc {
   flex: 1;
 }
 
+.flt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--ln);
+  border-radius: 8px;
+  background: var(--sf);
+}
+
+.flt .in {
+  width: auto;
+  min-width: 120px;
+}
+
+.flt input[type='date'] {
+  width: 150px;
+}
+
 .tbs {
   display: flex;
   gap: 20px;

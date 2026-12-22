@@ -32,6 +32,8 @@ export interface FolioRow {
   summary: string;
   debit_cents: number;
   credit_cents: number;
+  paid_date: string | null;
+  status: 'Pending' | 'Paid' | null;
 }
 
 function getNextFolioCode(type: ContactType, db: Database.Database): string {
@@ -1222,6 +1224,8 @@ export function getContactFolio(
         summary: inv.first_line || `Invoice ${inv.number}`,
         debit_cents: inv.total_cents,
         credit_cents: 0,
+        paid_date: inv.paid_date,
+        status: inv.paid_date ? 'Paid' : 'Pending',
       });
       if (inv.paid_date) {
         raw.push({
@@ -1232,6 +1236,8 @@ export function getContactFolio(
           summary: `Invoice ${inv.number} paid`,
           debit_cents: 0,
           credit_cents: inv.total_cents,
+          paid_date: inv.paid_date,
+          status: null,
         });
       }
     }
@@ -1241,7 +1247,7 @@ export function getContactFolio(
         `SELECT b.*, p.address AS property_address
          FROM bills b
          LEFT JOIN properties p ON p.id = b.property_id
-         WHERE b.supplier_id = ?`
+         WHERE b.supplier_id = ? AND b.voided_at IS NULL`
       )
       .all(contactId) as Array<{
       bill_no: number;
@@ -1262,6 +1268,8 @@ export function getContactFolio(
         summary: b.details,
         debit_cents: b.total_cents,
         credit_cents: 0,
+        paid_date: b.paid_date,
+        status: b.paid_date ? 'Paid' : 'Pending',
       });
       if (b.paid_date) {
         raw.push({
@@ -1272,6 +1280,8 @@ export function getContactFolio(
           summary: `Bill #${b.bill_no} paid`,
           debit_cents: 0,
           credit_cents: b.total_cents,
+          paid_date: b.paid_date,
+          status: null,
         });
       }
     }
@@ -1294,6 +1304,8 @@ export function getContactFolio(
         summary: `Pay run ${s.period_start} to ${s.period_end}`,
         debit_cents: s.net_cents,
         credit_cents: 0,
+        paid_date: s.date_paid,
+        status: null,
       });
       raw.push({
         date: s.date_paid,
@@ -1303,6 +1315,8 @@ export function getContactFolio(
         summary: 'Paid',
         debit_cents: 0,
         credit_cents: s.net_cents,
+        paid_date: s.date_paid,
+        status: null,
       });
     }
   }

@@ -53,8 +53,12 @@ export function listJobsPage(
   if (query.q && String(query.q).trim()) {
     const raw = String(query.q).trim();
     const q = `%${raw.toLowerCase()}%`;
-    where += ` AND (lower(j.summary) LIKE ? OR CAST(j.job_no AS TEXT) LIKE ?)`;
-    whereParams.push(q, `%${raw}%`);
+    where += ` AND (
+      lower(j.summary) LIKE ? OR CAST(j.job_no AS TEXT) LIKE ?
+      OR lower(COALESCE(p.address, '')) LIKE ? OR lower(COALESCE(c.name, '')) LIKE ?
+      OR lower(COALESCE(a.name, '')) LIKE ?
+    )`;
+    whereParams.push(q, `%${raw}%`, q, q, q);
   }
   if (cursor && cursor[0] != null) {
     where += ' AND j.job_no < ?';
@@ -406,8 +410,12 @@ export function listTasksPage(
   }
   if (query.q && String(query.q).trim()) {
     const q = `%${String(query.q).trim().toLowerCase()}%`;
-    where += ' AND lower(t.summary) LIKE ?';
-    whereParams.push(q);
+    where += ` AND (
+      lower(t.summary) LIKE ? OR CAST(t.task_no AS TEXT) LIKE ?
+      OR lower(COALESCE(p.address, '')) LIKE ? OR lower(COALESCE(c.name, '')) LIKE ?
+      OR lower(COALESCE(ac.name, '')) LIKE ?
+    )`;
+    whereParams.push(q, `%${String(query.q).trim()}%`, q, q, q);
   }
   // Keyset on (due_date ASC NULLS LAST, task_no ASC)
   if (cursor && cursor.length >= 2) {

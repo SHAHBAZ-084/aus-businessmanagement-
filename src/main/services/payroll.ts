@@ -452,7 +452,7 @@ function mapPayslipRow(r: Record<string, unknown>): Payslip {
 
 export function listPayslipsPage(
   businessId: number,
-  query: PageQuery & { dateFrom?: string; dateTo?: string } = {},
+  query: PageQuery & { dateFrom?: string; dateTo?: string; q?: string } = {},
   db: Database.Database = getDb()
 ): PageResult<Payslip> {
   const paging = resolveTablePage(query);
@@ -467,6 +467,15 @@ export function listPayslipsPage(
   if (query.dateTo) {
     where += ' AND p.date_paid <= ?';
     whereParams.push(String(query.dateTo));
+  }
+  const slipQ = String(query.q || '').trim();
+  if (slipQ) {
+    const like = `%${slipQ.toLowerCase()}%`;
+    where += ` AND (
+      CAST(p.id AS TEXT) LIKE ? OR lower(COALESCE(c.name, '')) LIKE ?
+      OR lower(COALESCE(p.template_name, '')) LIKE ?
+    )`;
+    whereParams.push(like, like, like);
   }
   if (cursor && cursor[0] != null && cursor[1] != null) {
     where += ` AND (p.date_paid < ? OR (p.date_paid = ? AND p.id < ?))`;

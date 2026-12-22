@@ -301,7 +301,7 @@ export function JobsPage() {
         <input
           className="in"
           style={{ width: 200 }}
-          placeholder="Filter..."
+          placeholder="Search jobs..."
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />

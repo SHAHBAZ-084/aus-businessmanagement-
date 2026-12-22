@@ -12,6 +12,14 @@ import {
   Transaction,
 } from '../../shared/types';
 import { TABLE_PAGE_SIZE } from '../../shared/paging';
+import {
+  buildInvoiceReportCsv,
+  buildInvoiceReportHtml,
+} from '../../shared/invoiceReport';
+import {
+  buildTransactionReportCsv,
+  buildTransactionReportHtml,
+} from '../../shared/transactionReport';
 import { AsyncSelect } from '../components/AsyncSelect';
 import { DataTable } from '../components/DataTable';
 import { TablePager } from '../components/TablePager';
@@ -55,6 +63,92 @@ function withExactDate(
   return next;
 }
 
+function monthBounds(iso: string, offsetMonths: number): { from: string; to: string } {
+  const [y, m] = iso.split('-').map(Number);
+  const start = new Date(y, m - 1 + offsetMonths, 1);
+  const end = new Date(start.getFullYear(), start.getMonth() + 1, 0);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return {
+    from: `${start.getFullYear()}-${pad(start.getMonth() + 1)}-01`,
+    to: `${end.getFullYear()}-${pad(end.getMonth() + 1)}-${pad(end.getDate())}`,
+  };
+}
+
+function ListSearch({
+  value,
+  onChange,
+  placeholder,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+}) {
+  return (
+    <input
+      className="in"
+      style={{ width: 220 }}
+      placeholder={placeholder || 'Search...'}
+      aria-label={placeholder || 'Search'}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
+
+function BillsDateFilter({
+  period,
+  from,
+  to,
+  onPeriod,
+  onFrom,
+  onTo,
+  onFilter,
+}: {
+  period: string;
+  from: string;
+  to: string;
+  onPeriod: (v: string) => void;
+  onFrom: (v: string) => void;
+  onTo: (v: string) => void;
+  onFilter: () => void;
+}) {
+  return (
+    <div className="flt">
+      <select
+        className="in"
+        aria-label="Bill date period"
+        value={period}
+        onChange={(e) => onPeriod(e.target.value)}
+      >
+        <option>All</option>
+        <option>This Month</option>
+        <option>Last Month</option>
+        <option>This Year</option>
+        <option>Custom</option>
+      </select>
+      <span className="mu">from</span>
+      <input
+        className="in"
+        type="date"
+        aria-label="Bills from date"
+        value={from}
+        onChange={(e) => onFrom(e.target.value)}
+      />
+      <span className="mu">to</span>
+      <input
+        className="in"
+        type="date"
+        aria-label="Bills to date"
+        value={to}
+        onChange={(e) => onTo(e.target.value)}
+      />
+      <button type="button" className="b st" onClick={onFilter}>
+        Filter
+      </button>
+    </div>
+  );
+}
+
 function DateFilterBar({
   value,
   onChange,
@@ -65,7 +159,7 @@ function DateFilterBar({
   hint?: string;
 }) {
   return (
-    <div className="row" style={{ gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+    <div className="row" style={{ gap: 8, marginTop: 0, marginBottom: 0, flexWrap: 'wrap' }}>
       <span className="mu">{hint || 'Date'}</span>
       <input
         className="in"
@@ -83,15 +177,6 @@ function DateFilterBar({
     </div>
   );
 }
-
-type BankImportRow = {
-  date: string;
-  description: string;
-  amount_cents: number;
-  matched_invoice_number: string | null;
-  matched_label: string;
-  import: boolean;
-};
 
 function downloadTextFile(filename: string, text: string): void {
   const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
@@ -177,132 +262,108 @@ export function AccountsPage() {
 
 function TransactionsView() {
   const activeBusinessId = useAppStore((s) => s.activeBusinessId);
+  const businesses = useAppStore((s) => s.businesses);
   const refreshTick = useAppStore((s) => s.refreshTick);
   const tabs = useAppStore((s) => s.tabs);
   const setTab = useAppStore((s) => s.setTab);
   const showToast = useAppStore((s) => s.showToast);
   const bumpRefresh = useAppStore((s) => s.bumpRefresh);
   const [rows, setRows] = useState<Transaction[]>([]);
-  const [receiptOpen, setReceiptOpen] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [reverseOpen, setReverseOpen] = useState(false);
   const [reverseAudit, setReverseAudit] = useState(0);
-  const [importOpen, setImportOpen] = useState(false);
-  const [importRows, setImportRows] = useState<BankImportRow[]>([]);
-  const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [bills, setBills] = useState<Bill[]>([]);
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [loadingPage, setLoadingPage] = useState(false);
   const [txStats, setTxStats] = useState({ in_cents: 0, out_cents: 0 });
-  const [selInv, setSelInv] = useState('');
   const [selBill, setSelBill] = useState(0);
   const [dateFilter, setDateFilter] = useState('');
-  const csvInputRef = useRef<HTMLInputElement>(null);
+  const [search, setSearch] = useState('');
 
   const tab = tabs.tr || 'This Month';
 
   useEffect(() => {
     setPage(1);
-  }, [activeBusinessId, tab, dateFilter]);
+  }, [activeBusinessId, tab, dateFilter, search]);
 
   useEffect(() => {
     void (async () => {
       setLoadingPage(true);
       try {
         const q = withExactDate(
-          { ...transactionTabQuery(tab), limit: TABLE_PAGE_SIZE, page },
+          { ...transactionTabQuery(tab), limit: TABLE_PAGE_SIZE, page, q: search.trim() },
           dateFilter
         );
-        const [pg, st, invPage, billPage] = await Promise.all([
+        const [pg, st, billPage] = await Promise.all([
           window.api.transactions.listPage(activeBusinessId, q),
           window.api.transactions.stats(activeBusinessId, q),
-          window.api.invoices.listPage(activeBusinessId, { limit: 50, status: 'Due' }),
           window.api.bills.listPage(activeBusinessId, { limit: 50, status: 'Due', windowDays: 36500 }),
         ]);
         setRows(pg.rows);
         setTotal(pg.total ?? pg.rows.length);
         setTxStats(st);
-        setInvoices(invPage.rows);
         setBills(billPage.rows);
       } finally {
         setLoadingPage(false);
       }
     })();
-  }, [activeBusinessId, refreshTick, tab, dateFilter, page]);
+  }, [activeBusinessId, refreshTick, tab, dateFilter, search, page]);
 
   const inn = txStats.in_cents;
   const out = txStats.out_cents;
 
-  const exportCsv = () => {
-    const header = ['Audit #', 'Date', 'Ref', 'Type', 'Property', 'Summary', 'Amount'];
-    const lines = [
-      header.join(','),
-      ...rows.map((x) =>
-        [
-          x.audit_no,
-          x.date,
-          escapeCsvCell(x.ref || ''),
-          x.type,
-          escapeCsvCell((x.property_address || '').split(',')[0] || ''),
-          escapeCsvCell(x.summary),
-          (x.type === 'Receipt' ? x.amount_cents : -x.amount_cents) / 100,
-        ].join(',')
-      ),
-    ];
-    downloadTextFile('transactions.csv', lines.join('\n'));
-  };
-
-  const onBankCsvPicked = async (file: File) => {
-    const csvText = await file.text();
-    const parsed = (await window.api.transactions.parseBankCsv(
-      activeBusinessId,
-      csvText
-    )) as BankImportRow[];
-    if (!parsed.length) {
-      showToast('No receipt rows found in that file');
-      return;
-    }
-    setImportRows(
-      parsed.map((r) => ({
-        ...r,
-        import: Boolean(r.matched_invoice_number),
-      }))
+  const reportQuery = () =>
+    withExactDate(
+      { ...transactionTabQuery(tab), q: search.trim() },
+      dateFilter
     );
-    setImportOpen(true);
+
+  const reportPeriodLabel = () => {
+    if (dateFilter) return `${tab}, ${formatDateAU(dateFilter)}`;
+    return tab;
   };
 
-  const confirmBankImport = async () => {
-    const toImport = importRows.filter((r) => r.import && r.matched_invoice_number);
-    if (!toImport.length) {
-      showToast('Tick at least one matched row to import');
-      return;
-    }
-    let count = 0;
-    for (const row of toImport) {
-      const no = row.matched_invoice_number!;
-      const res = await window.api.invoices.receivePayment(no, activeBusinessId, row.date);
-      if (res.ok) count++;
-    }
-    setImportOpen(false);
-    setImportRows([]);
-    bumpRefresh();
-    showToast(`${count} receipt(s) imported`);
+  const loadReport = async () => {
+    const report = await window.api.transactions.listReport(activeBusinessId, reportQuery());
+    const businessName =
+      businesses.find((b) => b.id === activeBusinessId)?.name || 'Transactions';
+    return { report, businessName };
+  };
+
+  const downloadReportCsv = async () => {
+    const { report } = await loadReport();
+    downloadTextFile(
+      'transactions-report.csv',
+      buildTransactionReportCsv(report.rows, {
+        in_cents: report.in_cents,
+        out_cents: report.out_cents,
+        net_cents: report.net_cents,
+      })
+    );
+  };
+
+  const downloadReportPdf = async () => {
+    const { report, businessName } = await loadReport();
+    const html = buildTransactionReportHtml({
+      businessName,
+      periodLabel: reportPeriodLabel(),
+      generatedDate: getTodayISO(),
+      rows: report.rows,
+      totals: {
+        in_cents: report.in_cents,
+        out_cents: report.out_cents,
+        net_cents: report.net_cents,
+      },
+    });
+    const res = await window.api.documents.savePdf(html, 'transactions-report.pdf', {
+      landscape: true,
+    });
+    if (!res.ok && res.error) showToast(res.error);
   };
 
   return (
     <>
-      <input
-        ref={csvInputRef}
-        type="file"
-        accept=".csv,text/csv"
-        style={{ display: 'none' }}
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          e.target.value = '';
-          if (f) void onBankCsvPicked(f);
-        }}
-      />
       <div className="row">
         <h1 className="ti" style={{ margin: 0 }}>
           Transactions
@@ -316,35 +377,28 @@ function TransactionsView() {
         />
       </div>
       <div className="row">
-        <button
-          type="button"
-          className="b st"
-          onClick={() => csvInputRef.current?.click()}
-        >
-          ⇪ Import Bank File
-        </button>
-        <button type="button" className="b st" onClick={() => setReceiptOpen(true)}>
-          Add Receipt
-        </button>
         <button type="button" className="b st" onClick={() => setPaymentOpen(true)}>
           Add Payment
         </button>
+        <button
+          type="button"
+          className="b st"
+          onClick={() => {
+            if (!rows.length) {
+              showToast('No transactions in this tab');
+              return;
+            }
+            setReverseAudit(rows[0].audit_no);
+            setReverseOpen(true);
+          }}
+        >
+          Reverse transaction
+        </button>
         <ActionsMenu
-          label="Other Actions ▾"
+          label="Download report ▾"
           items={[
-            {
-              label: 'Reverse transaction',
-              onClick: () => {
-                if (!rows.length) {
-                  showToast('No transactions in this tab');
-                  return;
-                }
-                setReverseAudit(rows[0].audit_no);
-                setReverseOpen(true);
-              },
-            },
-            { label: 'Print', onClick: () => window.print() },
-            { label: 'Export CSV', onClick: exportCsv },
+            { label: 'PDF', onClick: () => void downloadReportPdf() },
+            { label: 'CSV', onClick: () => void downloadReportCsv() },
           ]}
         />
       </div>
@@ -353,7 +407,11 @@ function TransactionsView() {
         active={tab}
         onChange={(v) => setTab('tr', v)}
       />
-      <DateFilterBar value={dateFilter} onChange={setDateFilter} hint="Date" />
+      <div className="row" style={{ marginTop: 8 }}>
+        <DateFilterBar value={dateFilter} onChange={setDateFilter} hint="Date" />
+        <span className="sp" />
+        <ListSearch value={search} onChange={setSearch} placeholder="Search transactions..." />
+      </div>
       <DataTable
         headers={['Audit #', 'Date', 'Ref', 'Type', 'Property', 'Summary', '>Amount']}
         rows={rows.map((x) => ({
@@ -380,48 +438,6 @@ function TransactionsView() {
         disabled={loadingPage}
         onChange={setPage}
       />
-
-      {receiptOpen ? (
-        <Modal
-          title="Add Receipt"
-          onClose={() => setReceiptOpen(false)}
-          width={480}
-          footer={
-            <>
-              <button type="button" className="b ol" onClick={() => setReceiptOpen(false)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="b bl"
-                onClick={async () => {
-                  if (!selInv) {
-                    showToast('No unpaid invoices');
-                    return;
-                  }
-                  await window.api.invoices.receivePayment(selInv, activeBusinessId);
-                  setReceiptOpen(false);
-                  bumpRefresh();
-                  showToast('Payment recorded');
-                }}
-              >
-                Save
-              </button>
-            </>
-          }
-        >
-          <FieldRow label="Invoice">
-            <select className="in" value={selInv} onChange={(e) => setSelInv(e.target.value)}>
-              <option value="">Select…</option>
-              {invoices.map((i) => (
-                <option key={i.number} value={i.number}>
-                  {i.number} – {i.client_name} – {formatMoney(i.total_cents)}
-                </option>
-              ))}
-            </select>
-          </FieldRow>
-        </Modal>
-      ) : null}
 
       {paymentOpen ? (
         <Modal
@@ -466,82 +482,6 @@ function TransactionsView() {
               ))}
             </select>
           </FieldRow>
-        </Modal>
-      ) : null}
-
-      {importOpen ? (
-        <Modal
-          title="Import bank file"
-          onClose={() => setImportOpen(false)}
-          width={720}
-          footer={
-            <>
-              <button type="button" className="b ol" onClick={() => setImportOpen(false)}>
-                Cancel
-              </button>
-              <button type="button" className="b bl" onClick={() => void confirmBankImport()}>
-                Import
-              </button>
-            </>
-          }
-        >
-          <p className="mu">
-            Rows are pre-matched when the amount equals an unpaid invoice. Change Match to pick
-            another invoice, then tick Import.
-          </p>
-          <DataTable
-            headers={['', 'Date', 'Description', 'Amount', 'Match']}
-            rows={importRows.map((r, i) => ({
-              key: i,
-              cells: [
-                <input
-                  key="c"
-                  type="checkbox"
-                  className="ck"
-                  checked={r.import}
-                  disabled={!r.matched_invoice_number}
-                  onChange={(e) => {
-                    const next = [...importRows];
-                    next[i] = { ...r, import: e.target.checked };
-                    setImportRows(next);
-                  }}
-                />,
-                formatDateAU(r.date),
-                r.description,
-                <span key="a" className="gn">
-                  +{formatMoney(r.amount_cents)}
-                </span>,
-                <select
-                  key="m"
-                  className="in"
-                  style={{ width: 220 }}
-                  value={r.matched_invoice_number || ''}
-                  onClick={(e) => e.stopPropagation()}
-                  onChange={(e) => {
-                    const no = e.target.value || null;
-                    const inv = invoices.find((x) => x.number === no);
-                    const next = [...importRows];
-                    next[i] = {
-                      ...r,
-                      matched_invoice_number: no,
-                      matched_label: inv
-                        ? `${inv.number} - ${inv.client_name || ''}`
-                        : '',
-                      import: Boolean(no),
-                    };
-                    setImportRows(next);
-                  }}
-                >
-                  <option value="">— none —</option>
-                  {invoices.map((inv) => (
-                    <option key={inv.number} value={inv.number}>
-                      {inv.number} – {inv.client_name} – {formatMoney(inv.total_cents)}
-                    </option>
-                  ))}
-                </select>,
-              ],
-            }))}
-          />
         </Modal>
       ) : null}
 
@@ -595,6 +535,7 @@ function TransactionsView() {
 
 function InvoicesView() {
   const activeBusinessId = useAppStore((s) => s.activeBusinessId);
+  const businesses = useAppStore((s) => s.businesses);
   const refreshTick = useAppStore((s) => s.refreshTick);
   const accView = useAppStore((s) => s.accView);
   const setAccView = useAppStore((s) => s.setAccView);
@@ -616,34 +557,100 @@ function InvoicesView() {
   const [preview, setPreview] = useState<string | null>(null);
   const [previewNo, setPreviewNo] = useState<string | null>(null);
   const [dateFilter, setDateFilter] = useState('');
+  const [search, setSearch] = useState('');
+  const [receiveOpen, setReceiveOpen] = useState(false);
+  const [unpaid, setUnpaid] = useState<Invoice[]>([]);
+  const [receiveSearch, setReceiveSearch] = useState('');
+  const [selectedInv, setSelectedInv] = useState<string[]>([]);
+  const [payDate, setPayDate] = useState(getTodayISO());
+  const [savingPay, setSavingPay] = useState(false);
+  const [previewSaving, setPreviewSaving] = useState(false);
 
   const tab = tabs.inv || 'Due';
 
   const invoiceQuery = (pageNo: number) =>
-    withExactDate({ limit: TABLE_PAGE_SIZE, page: pageNo, status: tab }, dateFilter);
+    withExactDate(
+      { limit: TABLE_PAGE_SIZE, page: pageNo, status: tab, q: search.trim() },
+      dateFilter
+    );
 
-  const exportInvCsv = () => {
-    const header = ['Invoice #', 'Client', 'Property', 'Ref', 'Due', 'Status', 'Amount'];
-    const lines = [
-      header.join(','),
-      ...rows.map((i) =>
-        [
-          escapeCsvCell(i.number),
-          escapeCsvCell(i.client_name || ''),
-          escapeCsvCell((i.property_address || '').split(',')[0] || ''),
-          escapeCsvCell(i.reference || ''),
-          i.due_date,
-          invStatus(i),
-          (i.total_cents / 100).toFixed(2),
-        ].join(',')
-      ),
-    ];
-    downloadTextFile(`invoices-${tab.toLowerCase().replace(/\s+/g, '-')}.csv`, lines.join('\n'));
+  const reportQuery = () =>
+    withExactDate({ status: tab, q: search.trim() }, dateFilter);
+
+  const reportPeriodLabel = () => {
+    const period = dateFilter ? `${tab}, ${formatDateAU(dateFilter)}` : tab;
+    return search.trim() ? `${period}, search ${search.trim()}` : period;
+  };
+
+  const openReceivePayments = async () => {
+    const rowsUnpaid = await window.api.invoices.listUnpaid(activeBusinessId);
+    setUnpaid(rowsUnpaid);
+    setSelectedInv([]);
+    setReceiveSearch('');
+    setPayDate(getTodayISO());
+    setReceiveOpen(true);
+  };
+
+  const visibleUnpaid = unpaid.filter((inv) => {
+    const q = receiveSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      inv.number.toLowerCase().includes(q) ||
+      (inv.client_name || '').toLowerCase().includes(q)
+    );
+  });
+
+  const saveReceivePayments = async () => {
+    if (!selectedInv.length) {
+      showToast('Tick at least one invoice');
+      return;
+    }
+    setSavingPay(true);
+    try {
+      for (const number of selectedInv) {
+        const res = await window.api.invoices.receivePayment(number, activeBusinessId, payDate);
+        if (!res.ok) {
+          showToast(res.error || 'Could not record payment');
+          bumpRefresh();
+          return;
+        }
+      }
+      setReceiveOpen(false);
+      bumpRefresh();
+      showToast('Payment recorded');
+    } finally {
+      setSavingPay(false);
+    }
+  };
+
+  const downloadInvoiceCsv = async () => {
+    const report = await window.api.invoices.listReport(activeBusinessId, reportQuery());
+    downloadTextFile(
+      'invoices-report.csv',
+      buildInvoiceReportCsv(report.rows, { count: report.count, total_cents: report.total_cents })
+    );
+  };
+
+  const downloadInvoicePdf = async () => {
+    const report = await window.api.invoices.listReport(activeBusinessId, reportQuery());
+    const businessName =
+      businesses.find((b) => b.id === activeBusinessId)?.name || 'Invoices';
+    const html = buildInvoiceReportHtml({
+      businessName,
+      periodLabel: reportPeriodLabel(),
+      generatedDate: getTodayISO(),
+      rows: report.rows,
+      totals: { count: report.count, total_cents: report.total_cents },
+    });
+    const res = await window.api.documents.savePdf(html, 'invoices-report.pdf', {
+      landscape: true,
+    });
+    if (!res.ok && res.error) showToast(res.error);
   };
 
   useEffect(() => {
     setPage(1);
-  }, [activeBusinessId, tab, dateFilter]);
+  }, [activeBusinessId, tab, dateFilter, search]);
 
   useEffect(() => {
     void (async () => {
@@ -661,7 +668,7 @@ function InvoicesView() {
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeBusinessId, refreshTick, tab, dateFilter, page]);
+  }, [activeBusinessId, refreshTick, tab, dateFilter, search, page]);
 
   const openInv = async (n: string) => {
     const html = await window.api.documents.render('invoice', n, activeBusinessId);
@@ -731,18 +738,14 @@ function InvoicesView() {
         >
           Add Invoices
         </button>
-        <button
-          type="button"
-          className="b st"
-          onClick={() => showToast('Use Add Receipt under Transactions, or open an invoice')}
-        >
+        <button type="button" className="b st" onClick={() => void openReceivePayments()}>
           Receive Payments
         </button>
         <ActionsMenu
-          label="Actions ▾"
+          label="Download report ▾"
           items={[
-            { label: 'Print list', onClick: () => window.print() },
-            { label: 'Export CSV', onClick: exportInvCsv },
+            { label: 'PDF', onClick: () => void downloadInvoicePdf() },
+            { label: 'CSV', onClick: () => void downloadInvoiceCsv() },
           ]}
         />
       </div>
@@ -751,7 +754,11 @@ function InvoicesView() {
         active={tab}
         onChange={(v) => setTab('inv', v)}
       />
-      <DateFilterBar value={dateFilter} onChange={setDateFilter} hint="Issue date" />
+      <div className="row" style={{ marginTop: 8 }}>
+        <DateFilterBar value={dateFilter} onChange={setDateFilter} hint="Issue date" />
+        <span className="sp" />
+        <ListSearch value={search} onChange={setSearch} placeholder="Search invoices..." />
+      </div>
       <DataTable
         headers={['Invoice #', 'Client', 'Property', 'Ref', 'Due', 'Status', '>Amount']}
         rows={rows.map((i) => {
@@ -793,11 +800,24 @@ function InvoicesView() {
                   <button
                     type="button"
                     className="b bl"
+                    disabled={previewSaving}
                     onClick={async () => {
-                      await window.api.invoices.receivePayment(previewNo, activeBusinessId);
-                      setPreview(null);
-                      bumpRefresh();
-                      showToast('Payment recorded');
+                      setPreviewSaving(true);
+                      try {
+                        const res = await window.api.invoices.receivePayment(
+                          previewNo,
+                          activeBusinessId
+                        );
+                        if (!res.ok) {
+                          showToast(res.error || 'Could not record payment');
+                          return;
+                        }
+                        setPreview(null);
+                        bumpRefresh();
+                        showToast('Payment recorded');
+                      } finally {
+                        setPreviewSaving(false);
+                      }
                     }}
                   >
                     Receive Payment
@@ -850,6 +870,85 @@ function InvoicesView() {
           }
         >
           <div dangerouslySetInnerHTML={{ __html: preview }} />
+        </Modal>
+      ) : null}
+
+      {receiveOpen ? (
+        <Modal
+          title="Receive Payments"
+          onClose={() => {
+            if (!savingPay) setReceiveOpen(false);
+          }}
+          width={640}
+          footer={
+            <>
+              <button
+                type="button"
+                className="b ol"
+                disabled={savingPay}
+                onClick={() => setReceiveOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="b bl"
+                disabled={savingPay}
+                onClick={() => void saveReceivePayments()}
+              >
+                {savingPay ? 'Saving…' : 'Save'}
+              </button>
+            </>
+          }
+        >
+          <FieldRow label="Payment date">
+            <input
+              className="in"
+              type="date"
+              value={payDate}
+              onChange={(e) => setPayDate(e.target.value || getTodayISO())}
+            />
+          </FieldRow>
+          <FieldRow label="Search">
+            <input
+              className="in"
+              placeholder="Invoice number or client"
+              aria-label="Search unpaid invoices"
+              value={receiveSearch}
+              onChange={(e) => setReceiveSearch(e.target.value)}
+            />
+          </FieldRow>
+          {visibleUnpaid.length ? (
+            <div style={{ maxHeight: 320, overflow: 'auto' }}>
+              <DataTable
+                headers={['', 'Invoice #', 'Client', 'Due', 'Amount']}
+                rows={visibleUnpaid.map((inv) => ({
+                  key: inv.number,
+                  cells: [
+                    <input
+                      key="c"
+                      type="checkbox"
+                      className="ck"
+                      checked={selectedInv.includes(inv.number)}
+                      onChange={(e) => {
+                        setSelectedInv((cur) =>
+                          e.target.checked
+                            ? [...cur, inv.number]
+                            : cur.filter((n) => n !== inv.number)
+                        );
+                      }}
+                    />,
+                    inv.number,
+                    inv.client_name || '–',
+                    formatDateAU(inv.due_date),
+                    formatMoney(inv.total_cents),
+                  ],
+                }))}
+              />
+            </div>
+          ) : (
+            <p className="mu">No unpaid invoices</p>
+          )}
         </Modal>
       ) : null}
     </>
@@ -1309,22 +1408,99 @@ function BillsView() {
   const [billUploadQueue, setBillUploadQueue] = useState<
     Array<{ fileName: string; fileBytes: Uint8Array }>
   >([]);
-  const [dateFilter, setDateFilter] = useState('');
+  const [search, setSearch] = useState('');
+  const [period, setPeriod] = useState('All');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [appliedFilter, setAppliedFilter] = useState({
+    from: '',
+    to: '',
+  });
+  const revealBillRef = useRef<number | null>(null);
+  const revealPageRef = useRef<number | null>(null);
   const billsFileRef = useRef<HTMLInputElement>(null);
 
   const tab = tabs.bl || 'Due';
   const windowDays = Number(settings?.bill_due_window_days || 14);
   const today = getTodayISO();
 
-  const billQuery = (pageNo: number) =>
-    withExactDate(
-      { limit: TABLE_PAGE_SIZE, page: pageNo, status: tab, windowDays },
-      dateFilter
-    );
+  const billQuery = (pageNo: number) => {
+    const q: Record<string, unknown> = {
+      limit: TABLE_PAGE_SIZE,
+      page: pageNo,
+      status: tab,
+      windowDays,
+      dateField: 'due',
+      q: search.trim(),
+    };
+    if (appliedFilter.from) q.dateFrom = appliedFilter.from;
+    if (appliedFilter.to) q.dateTo = appliedFilter.to;
+    return q;
+  };
+
+  const applyBillFilter = (next?: { from?: string; to?: string }) => {
+    let from = next?.from ?? fromDate;
+    let to = next?.to ?? toDate;
+    if (from && to && from > to) {
+      const swap = from;
+      from = to;
+      to = swap;
+      setFromDate(from);
+      setToDate(to);
+    }
+    setAppliedFilter({ from, to });
+  };
+
+  const changeBillPeriod = (next: string) => {
+    setPeriod(next);
+    if (next === 'All') {
+      setFromDate('');
+      setToDate('');
+      applyBillFilter({ from: '', to: '' });
+      return;
+    }
+    if (next === 'This Month' || next === 'Last Month') {
+      const bounds = monthBounds(today, next === 'Last Month' ? -1 : 0);
+      setFromDate(bounds.from);
+      setToDate(bounds.to);
+      applyBillFilter({ from: bounds.from, to: bounds.to });
+      return;
+    }
+    if (next === 'This Year') {
+      const year = today.slice(0, 4);
+      const from = `${year}-01-01`;
+      const to = `${year}-12-31`;
+      setFromDate(from);
+      setToDate(to);
+      applyBillFilter({ from, to });
+    }
+  };
 
   useEffect(() => {
+    if (revealPageRef.current != null) {
+      setPage(revealPageRef.current);
+      revealPageRef.current = null;
+      return;
+    }
     setPage(1);
-  }, [activeBusinessId, tab, windowDays, dateFilter]);
+  }, [activeBusinessId, tab, windowDays, search, appliedFilter]);
+
+  const revealSavedBill = async (billNo: number) => {
+    const loc = await window.api.bills.locate(billNo);
+    if (!loc.ok || !loc.tab || !loc.page) return;
+    const filtersClear = !search && !appliedFilter.from && !appliedFilter.to;
+    if (tab === loc.tab && filtersClear) {
+      setPage(loc.page);
+      return;
+    }
+    revealPageRef.current = loc.page;
+    setSearch('');
+    setPeriod('All');
+    setFromDate('');
+    setToDate('');
+    setAppliedFilter({ from: '', to: '' });
+    setTab('bl', loc.tab);
+  };
 
   useEffect(() => {
     void (async () => {
@@ -1343,7 +1519,7 @@ function BillsView() {
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeBusinessId, refreshTick, tab, windowDays, dateFilter, page]);
+  }, [activeBusinessId, refreshTick, tab, windowDays, search, appliedFilter, page]);
 
   if (accView.kind === 'addBill') {
     return (
@@ -1351,6 +1527,10 @@ function BillsView() {
         onBack={() => {
           setAccView({ kind: 'list' });
           setBillUploadQueue([]);
+          if (revealBillRef.current) void revealSavedBill(revealBillRef.current);
+        }}
+        onSaved={(billNo) => {
+          revealBillRef.current = billNo;
         }}
         uploadQueue={billUploadQueue}
         setUploadQueue={setBillUploadQueue}
@@ -1437,7 +1617,25 @@ function BillsView() {
         </button>
       </div>
       <Tabs items={['Due', 'Future', 'Paid']} active={tab} onChange={(v) => setTab('bl', v)} />
-      <DateFilterBar value={dateFilter} onChange={setDateFilter} hint="Created date" />
+      <BillsDateFilter
+        period={period}
+        from={fromDate}
+        to={toDate}
+        onPeriod={changeBillPeriod}
+        onFrom={(v) => {
+          setFromDate(v);
+          setPeriod('Custom');
+        }}
+        onTo={(v) => {
+          setToDate(v);
+          setPeriod('Custom');
+        }}
+        onFilter={() => applyBillFilter()}
+      />
+      <div className="row">
+        <span className="sp" />
+        <ListSearch value={search} onChange={setSearch} placeholder="Search bills..." />
+      </div>
       <DataTable
         headers={[
           '',
@@ -1527,10 +1725,14 @@ function BillsView() {
                   type="button"
                   className="b ol"
                   onClick={async () => {
+                    if (detailBill.paid_date) {
+                      showToast('Reverse the payment before deleting this bill');
+                      return;
+                    }
                     if (!window.confirm(`Delete bill #${detailBill.bill_no}?`)) return;
                     const res = await window.api.bills.delete(detailBill.bill_no);
                     if (!res.ok) {
-                      showToast('Could not delete bill');
+                      showToast(res.error || 'Could not delete bill');
                       return;
                     }
                     setDetailBill(null);
@@ -1540,17 +1742,21 @@ function BillsView() {
                 >
                   Delete
                 </button>{' '}
-                <button
-                  type="button"
-                  className="b ol"
-                  onClick={() => {
-                    const no = detailBill.bill_no;
-                    setDetailBill(null);
-                    setAccView({ kind: 'addBill', replaceBillNo: no });
-                  }}
-                >
-                  Edit & Replace
-                </button>{' '}
+                {detailBill.paid_date ? null : (
+                  <>
+                    <button
+                      type="button"
+                      className="b ol"
+                      onClick={() => {
+                        const no = detailBill.bill_no;
+                        setDetailBill(null);
+                        setAccView({ kind: 'addBill', replaceBillNo: no });
+                      }}
+                    >
+                      Edit & Replace
+                    </button>{' '}
+                  </>
+                )}
                 <button
                   type="button"
                   className="b ol"
@@ -1674,10 +1880,12 @@ function BillsView() {
 
 function AddBillForm({
   onBack,
+  onSaved,
   uploadQueue,
   setUploadQueue,
 }: {
   onBack: () => void;
+  onSaved: (billNo: number) => void;
   uploadQueue: Array<{ fileName: string; fileBytes: Uint8Array }>;
   setUploadQueue: (q: Array<{ fileName: string; fileBytes: Uint8Array }>) => void;
 }) {
@@ -1824,20 +2032,25 @@ function AddBillForm({
       return false;
     }
     bumpRefresh();
+    const savedNo = res.bill?.bill_no;
+    if (savedNo) onSaved(savedNo);
+    const loc = savedNo ? await window.api.bills.locate(savedNo) : null;
+    const where =
+      loc?.ok && loc.tab && loc.page ? ` It is on the ${loc.tab} tab, page ${loc.page}.` : '';
     if (accView.replaceBillNo) {
-      showToast(`Bill #${accView.replaceBillNo} replaced`);
+      showToast(`Bill #${accView.replaceBillNo} replaced.${where}`);
       onBack();
       return false;
     }
     if (accView.copyBillNo) {
-      showToast('Bill copied as new bill');
+      showToast(`Bill copied as new bill.${where}`);
       setAccView({ kind: 'addBill' });
       setDetails('');
       setAmount('');
       setRef('');
       return false;
     }
-    showToast('Bill saved. Ready for the next one.');
+    showToast(`Bill saved. Ready for the next one.${where}`);
     return true;
   };
 
@@ -2056,6 +2269,7 @@ function PayrollView() {
   const [previewSlip, setPreviewSlip] = useState<Payslip | null>(null);
   const [savedNote, setSavedNote] = useState(false);
   const [dateFilter, setDateFilter] = useState('');
+  const [payslipSearch, setPayslipSearch] = useState('');
 
   const tab = tabs.pr || 'Pay run';
   const biz = businesses.find((b) => b.id === activeBusinessId);
@@ -2110,7 +2324,7 @@ function PayrollView() {
 
   useEffect(() => {
     setPayslipPage(1);
-  }, [activeBusinessId, dateFilter]);
+  }, [activeBusinessId, dateFilter, payslipSearch]);
 
   useEffect(() => {
     void (async () => {
@@ -2120,7 +2334,10 @@ function PayrollView() {
           window.api.payroll.defaultPeriod(activeBusinessId),
           window.api.payroll.listPayslipsPage(
             activeBusinessId,
-            withExactDate({ limit: TABLE_PAGE_SIZE, page: payslipPage }, dateFilter)
+            withExactDate(
+              { limit: TABLE_PAGE_SIZE, page: payslipPage, q: payslipSearch.trim() },
+              dateFilter
+            )
           ),
           window.api.contacts.stats(activeBusinessId),
           window.api.templates.list(activeBusinessId),
@@ -2141,7 +2358,7 @@ function PayrollView() {
         setPayslipsLoading(false);
       }
     })();
-  }, [activeBusinessId, refreshTick, dateFilter, payslipPage]);
+  }, [activeBusinessId, refreshTick, dateFilter, payslipSearch, payslipPage]);
 
   useEffect(() => {
     if (!genOpen || !genEmp) return;
@@ -2243,7 +2460,11 @@ function PayrollView() {
       </div>
       <Tabs items={['Pay run', 'Payslips']} active={tab} onChange={(v) => setTab('pr', v)} />
       {tab === 'Payslips' ? (
-        <DateFilterBar value={dateFilter} onChange={setDateFilter} hint="Date paid" />
+        <div className="row" style={{ marginTop: 8 }}>
+          <DateFilterBar value={dateFilter} onChange={setDateFilter} hint="Date paid" />
+          <span className="sp" />
+          <ListSearch value={payslipSearch} onChange={setPayslipSearch} placeholder="Search payslips..." />
+        </div>
       ) : null}
 
       {tab === 'Payslips' ? (

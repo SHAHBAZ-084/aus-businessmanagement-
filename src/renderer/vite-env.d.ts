@@ -105,6 +105,8 @@ interface WindowApi {
         summary: string;
         debit_cents: number;
         credit_cents: number;
+        paid_date: string | null;
+        status: 'Pending' | 'Paid' | null;
       }>;
       summary: {
         opening_cents: number;
@@ -125,6 +127,7 @@ interface WindowApi {
       fileBytes: Uint8Array
     ) => Promise<{ id: number; file_name: string; file_path: string }>;
     listAttachments: (id: number) => Promise<Array<{ id: number; file_name: string }>>;
+    openFile: (kind: 'attachment' | 'document', id: number) => Promise<OkResult>;
     nextEmployeeNo: () => Promise<string>;
   };
   properties: {
@@ -177,6 +180,11 @@ interface WindowApi {
       businessId: number,
       query?: Record<string, unknown>
     ) => Promise<ListPageResult<Invoice>>;
+    listUnpaid: (businessId: number) => Promise<Invoice[]>;
+    listReport: (
+      businessId: number,
+      query?: Record<string, unknown>
+    ) => Promise<{ rows: Invoice[]; count: number; total_cents: number }>;
     stats: (businessId: number) => Promise<{
       overdue: number;
       due: number;
@@ -275,12 +283,24 @@ interface WindowApi {
     create: (bill: Record<string, unknown>) => Promise<OkResult<{ bill?: Bill }>>;
     pay: (nos: number[]) => Promise<OkResult>;
     delete: (no: number) => Promise<OkResult>;
+    locate: (no: number) => Promise<
+      OkResult<{ bill_no?: number; tab?: 'Due' | 'Future' | 'Paid'; page?: number }>
+    >;
   };
   transactions: {
     listPage: (
       businessId: number,
       query?: Record<string, unknown>
     ) => Promise<ListPageResult<Transaction>>;
+    listReport: (
+      businessId: number,
+      query?: Record<string, unknown>
+    ) => Promise<{
+      rows: Transaction[];
+      in_cents: number;
+      out_cents: number;
+      net_cents: number;
+    }>;
     stats: (
       businessId: number,
       query?: Record<string, unknown>
@@ -417,7 +437,11 @@ interface WindowApi {
     ) => Promise<string>;
     renderPayslipObj: (payslip: Payslip, templateName?: string) => Promise<string>;
     print: (html: string) => Promise<OkResult>;
-    savePdf: (html: string, suggestedName: string) => Promise<OkResult>;
+    savePdf: (
+      html: string,
+      suggestedName: string,
+      options?: { landscape?: boolean }
+    ) => Promise<OkResult>;
   };
   templates: {
     list: (businessId: number) => Promise<TemplateRecord[]>;

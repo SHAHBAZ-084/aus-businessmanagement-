@@ -553,13 +553,13 @@ function renderContactCardHtml(c: Contact): string {
   </div>`;
 }
 
-function wrapPrintHtml(innerHtml: string): string {
+function wrapPrintHtml(innerHtml: string, landscape = false): string {
   return `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
 <style>
-  @page { size: A4 portrait; margin: 15mm; }
+  @page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: 15mm; }
   body { margin: 0; font-family: "Nunito Sans", "Segoe UI", Arial, sans-serif; color: #111; background: #fff; }
   .pp { background: #fff; color: #111; font-size: 13.5px; }
   .pp .inv-top { display: flex; flex-direction: row; justify-content: space-between; align-items: flex-start; gap: 16px; margin: 6px 0 20px; }
@@ -604,18 +604,20 @@ function wrapPrintHtml(innerHtml: string): string {
 </html>`;
 }
 
-async function createHiddenPrintWindow(html: string): Promise<BrowserWindow> {
+async function createHiddenPrintWindow(html: string, landscape = false): Promise<BrowserWindow> {
   const win = new BrowserWindow({
     show: false,
-    width: 794,
-    height: 1123,
+    width: landscape ? 1123 : 794,
+    height: landscape ? 794 : 1123,
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
   });
-  await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(wrapPrintHtml(html)));
+  await win.loadURL(
+    'data:text/html;charset=utf-8,' + encodeURIComponent(wrapPrintHtml(html, landscape))
+  );
   return win;
 }
 
@@ -631,8 +633,10 @@ export async function printDocumentHtml(html: string): Promise<{ ok: boolean }> 
 
 export async function saveDocumentPdf(
   html: string,
-  suggestedName: string
+  suggestedName: string,
+  options?: { landscape?: boolean }
 ): Promise<{ ok: boolean; filePath?: string; canceled?: boolean }> {
+  const landscape = Boolean(options?.landscape);
   const res = await dialog.showSaveDialog({
     title: 'Save as PDF',
     defaultPath: suggestedName,
@@ -641,10 +645,11 @@ export async function saveDocumentPdf(
   if (res.canceled || !res.filePath) {
     return { ok: false, canceled: true };
   }
-  const win = await createHiddenPrintWindow(html);
+  const win = await createHiddenPrintWindow(html, landscape);
   try {
     const pdfBuf = await win.webContents.printToPDF({
       pageSize: 'A4',
+      landscape,
       printBackground: true,
       margins: { top: 0.59, bottom: 0.59, left: 0.59, right: 0.59 },
     });

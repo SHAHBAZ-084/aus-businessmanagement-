@@ -17,6 +17,7 @@ import * as paySvc from './services/payroll';
 import * as reportSvc from './services/reports';
 import * as notifSvc from './services/notifications';
 import * as docSvc from './services/documents';
+import { openContactFile } from './services/contactFiles';
 import * as auditSvc from './services/audit';
 import * as searchSvc from './services/search';
 import * as repeatingSvc from './services/repeating';
@@ -67,6 +68,7 @@ export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
   'contacts:leaveBalances',
   'contacts:addAttachment',
   'contacts:listAttachments',
+  'contacts:openFile',
   'contacts:nextEmployeeNo',
   'properties:list',
   'properties:save',
@@ -89,6 +91,8 @@ export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
   'tasks:savePreset',
   'tasks:deletePreset',
   'invoices:listPage',
+  'invoices:listUnpaid',
+  'invoices:listReport',
   'invoices:stats',
   'invoices:get',
   'invoices:create',
@@ -107,7 +111,9 @@ export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
   'bills:create',
   'bills:pay',
   'bills:delete',
+  'bills:locate',
   'transactions:listPage',
+  'transactions:listReport',
   'transactions:stats',
   'transactions:addReceipt',
   'transactions:addPayment',
@@ -193,6 +199,7 @@ const handlers: Record<string, Handler> = {
   'contacts:addAttachment': (id, fileName, fileBytes) =>
     contactSvc.addContactAttachment(id, fileName, fileBytes),
   'contacts:listAttachments': (id) => contactSvc.listContactAttachments(id),
+  'contacts:openFile': (kind, id) => openContactFile(kind, id),
   'contacts:nextEmployeeNo': () => contactSvc.getNextEmployeeNo(),
   'properties:list': (businessId) => contactSvc.listProperties(businessId),
   'properties:save': (prop) => contactSvc.saveProperty(prop),
@@ -217,6 +224,8 @@ const handlers: Record<string, Handler> = {
     jobSvc.savePresetTemplate(businessId, 'task', name, payload),
   'tasks:deletePreset': (id) => jobSvc.deletePresetTemplate(id),
   'invoices:listPage': (businessId, query) => accSvc.listInvoicesPage(businessId, query || {}),
+  'invoices:listUnpaid': (businessId) => accSvc.listUnpaidInvoices(businessId),
+  'invoices:listReport': (businessId, query) => accSvc.listInvoicesReport(businessId, query || {}),
   'invoices:stats': (businessId) => accSvc.getInvoiceStats(businessId),
   'invoices:get': (number, businessId) => accSvc.getInvoiceByNumber(number, businessId),
   'invoices:create': (draft) => accSvc.createInvoice(draft),
@@ -239,8 +248,11 @@ const handlers: Record<string, Handler> = {
   'bills:create': (bill) => accSvc.saveBill(bill),
   'bills:pay': (nos) => accSvc.payBills(nos),
   'bills:delete': (no) => accSvc.deleteBill(no),
+  'bills:locate': (no) => accSvc.locateBill(no),
   'transactions:listPage': (businessId, query) =>
     accSvc.listTransactionsPage(businessId, query || {}),
+  'transactions:listReport': (businessId, query) =>
+    accSvc.listTransactionsReport(businessId, query || {}),
   'transactions:stats': (businessId, query) =>
     accSvc.getTransactionStats(businessId, query || {}),
   'transactions:addReceipt': (invoiceNumber, businessId) =>
@@ -276,7 +288,8 @@ const handlers: Record<string, Handler> = {
   'documents:renderPayslipObj': (payslip, templateName) =>
     docSvc.renderPayslipHtml(payslip, templateName),
   'documents:print': (html) => docSvc.printDocumentHtml(html),
-  'documents:savePdf': (html, suggestedName) => docSvc.saveDocumentPdf(html, suggestedName),
+  'documents:savePdf': (html, suggestedName, options) =>
+    docSvc.saveDocumentPdf(html, suggestedName, options),
   'templates:list': (businessId) => portfolioSvc.listTemplates(businessId),
   'templates:upload': (businessId, kind, fileName, fileBytes, customName) =>
     portfolioSvc.uploadTemplate(businessId, kind, fileName, fileBytes, customName),

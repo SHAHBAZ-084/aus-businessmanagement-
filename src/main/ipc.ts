@@ -15,6 +15,7 @@ import * as reportSvc from './services/reports';
 import * as notifSvc from './services/notifications';
 import * as backupSvc from './services/backup';
 import * as docSvc from './services/documents';
+import { openContactFile } from './services/contactFiles';
 import * as auditSvc from './services/audit';
 import * as searchSvc from './services/search';
 import * as repeatingSvc from './services/repeating';
@@ -115,6 +116,7 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   handle('contacts:listAttachments', (_e, id: number) =>
     contactSvc.listContactAttachments(id)
   );
+  handle('contacts:openFile', (_e, kind: unknown, id: unknown) => openContactFile(kind, id));
   handle('contacts:nextEmployeeNo', () => contactSvc.getNextEmployeeNo());
 
   handle('properties:list', (_e, businessId: number) =>
@@ -167,6 +169,12 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   handle('invoices:listPage', (_e, businessId: number, query?) =>
     accSvc.listInvoicesPage(businessId, query || {})
   );
+  handle('invoices:listUnpaid', (_e, businessId: number) =>
+    accSvc.listUnpaidInvoices(businessId)
+  );
+  handle('invoices:listReport', (_e, businessId: number, query?) =>
+    accSvc.listInvoicesReport(businessId, query || {})
+  );
   handle('invoices:stats', (_e, businessId: number) => accSvc.getInvoiceStats(businessId));
   handle('invoices:get', (_e, number: string, businessId?: number) =>
     accSvc.getInvoiceByNumber(number, businessId)
@@ -210,9 +218,13 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   handle('bills:create', (_e, bill) => accSvc.saveBill(bill));
   handle('bills:pay', (_e, nos: number[]) => accSvc.payBills(nos));
   handle('bills:delete', (_e, no: number) => accSvc.deleteBill(no));
+  handle('bills:locate', (_e, no: number) => accSvc.locateBill(no));
 
   handle('transactions:listPage', (_e, businessId: number, query?) =>
     accSvc.listTransactionsPage(businessId, query || {})
+  );
+  handle('transactions:listReport', (_e, businessId: number, query?) =>
+    accSvc.listTransactionsReport(businessId, query || {})
   );
   handle('transactions:stats', (_e, businessId: number, query?) =>
     accSvc.getTransactionStats(businessId, query || {})
@@ -366,8 +378,10 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
     docSvc.renderPayslipHtml(payslip, templateName)
   );
   handle('documents:print', (_e, html: string) => docSvc.printDocumentHtml(html));
-  handle('documents:savePdf', (_e, html: string, suggestedName: string) =>
-    docSvc.saveDocumentPdf(html, suggestedName)
+  handle(
+    'documents:savePdf',
+    (_e, html: string, suggestedName: string, options?: { landscape?: boolean }) =>
+      docSvc.saveDocumentPdf(html, suggestedName, options)
   );
 
   // Templates & Portfolio

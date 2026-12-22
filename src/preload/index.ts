@@ -71,6 +71,8 @@ const api = {
     addAttachment: (id: number, fileName: string, fileBytes: Uint8Array) =>
       ipcRenderer.invoke('contacts:addAttachment', id, fileName, fileBytes),
     listAttachments: (id: number) => ipcRenderer.invoke('contacts:listAttachments', id),
+    openFile: (kind: 'attachment' | 'document', id: number) =>
+      ipcRenderer.invoke('contacts:openFile', kind, id),
     nextEmployeeNo: () => ipcRenderer.invoke('contacts:nextEmployeeNo'),
   },
   properties: {
@@ -111,6 +113,9 @@ const api = {
   invoices: {
     listPage: (businessId: number, query?: Record<string, unknown>) =>
       ipcRenderer.invoke('invoices:listPage', businessId, query),
+    listUnpaid: (businessId: number) => ipcRenderer.invoke('invoices:listUnpaid', businessId),
+    listReport: (businessId: number, query?: Record<string, unknown>) =>
+      ipcRenderer.invoke('invoices:listReport', businessId, query),
     stats: (businessId: number) => ipcRenderer.invoke('invoices:stats', businessId),
     get: (number: string, businessId?: number) =>
       ipcRenderer.invoke('invoices:get', number, businessId),
@@ -175,10 +180,13 @@ const api = {
     create: (bill: Record<string, unknown>) => ipcRenderer.invoke('bills:create', bill),
     pay: (nos: number[]) => ipcRenderer.invoke('bills:pay', nos),
     delete: (no: number) => ipcRenderer.invoke('bills:delete', no),
+    locate: (no: number) => ipcRenderer.invoke('bills:locate', no),
   },
   transactions: {
     listPage: (businessId: number, query?: Record<string, unknown>) =>
       ipcRenderer.invoke('transactions:listPage', businessId, query),
+    listReport: (businessId: number, query?: Record<string, unknown>) =>
+      ipcRenderer.invoke('transactions:listReport', businessId, query),
     stats: (businessId: number, query?: Record<string, unknown>) =>
       ipcRenderer.invoke('transactions:stats', businessId, query),
     addReceipt: (invoiceNumber: string, businessId: number) =>
@@ -248,8 +256,8 @@ const api = {
     renderPayslipObj: (payslip: Payslip, templateName?: string) =>
       ipcRenderer.invoke('documents:renderPayslipObj', payslip, templateName),
     print: (html: string) => ipcRenderer.invoke('documents:print', html),
-    savePdf: (html: string, suggestedName: string) =>
-      ipcRenderer.invoke('documents:savePdf', html, suggestedName),
+    savePdf: (html: string, suggestedName: string, options?: { landscape?: boolean }) =>
+      ipcRenderer.invoke('documents:savePdf', html, suggestedName, options),
   },
   templates: {
     list: (businessId: number) => ipcRenderer.invoke('templates:list', businessId),

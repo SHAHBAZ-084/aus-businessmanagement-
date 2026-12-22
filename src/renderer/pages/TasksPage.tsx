@@ -322,7 +322,7 @@ export function TasksPage() {
         <input
           className="in"
           style={{ width: 200 }}
-          placeholder="Filter..."
+          placeholder="Search tasks..."
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
