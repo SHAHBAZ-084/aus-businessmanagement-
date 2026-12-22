@@ -13,6 +13,7 @@ import {
   resolveTablePage,
 } from '../../shared/paging';
 import { nextCounter } from './settings';
+import { escapeCsvCell } from '../../shared/csv';
 
 function sha256Hex(s: string): string {
   return crypto.createHash('sha256').update(s, 'utf8').digest('hex');
@@ -208,12 +209,11 @@ export function exportAuditCsv(
   query: { q?: string; businessId?: number } = {},
   db: Database.Database = getDb()
 ): string {
-  const esc = (s: string) => `"${String(s).replace(/"/g, '""')}"`;
   const lines = ['audit_no,at,business_id,text'];
   for (const chunk of iterateAuditRows(query, 500, db)) {
     for (const r of chunk) {
       lines.push(
-        [r.audit_no, esc(r.at), r.business_id ?? '', esc(r.text)].join(',')
+        [r.audit_no, escapeCsvCell(r.at), r.business_id ?? '', escapeCsvCell(r.text)].join(',')
       );
     }
   }

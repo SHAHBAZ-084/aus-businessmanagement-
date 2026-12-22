@@ -1073,7 +1073,7 @@ function AddInvoiceForm({
     <>
       <h1 className="ti">{editInvoiceNumber ? 'Edit Invoice' : 'Add Invoice'}</h1>
       <p className="mu">Invoices</p>
-      <div className="form-wide">
+      <div className="form-wide inv-form">
         <FieldRow label="Date">
           <input className="in" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </FieldRow>
@@ -1151,30 +1151,31 @@ function AddInvoiceForm({
             Tax inc
           </label>
         </p>
-        <DataTable
-          fit
-          headers={[
-            'Description',
-            lines.every((l) => l.line_mode === 'hrs')
-              ? 'Hrs'
-              : lines.every((l) => l.line_mode !== 'hrs')
-                ? 'Qty'
-                : 'Qty / Hrs',
-            lines.every((l) => l.line_mode === 'hrs')
-              ? 'Hourly rate'
-              : lines.every((l) => l.line_mode !== 'hrs')
-                ? 'Unit price'
-                : 'Unit price / Rate',
-            'Tax',
-            '>Amount',
-            '',
-            '',
-          ]}
-          rows={lines.map((l, i) => ({
-            key: i,
-            cells: [
+        <div className="inv-lines">
+          <div className="inv-lines-head">
+            <span>Description</span>
+            <span>
+              {lines.every((l) => l.line_mode === 'hrs')
+                ? 'Hrs'
+                : lines.every((l) => l.line_mode !== 'hrs')
+                  ? 'Qty'
+                  : 'Qty / Hrs'}
+            </span>
+            <span>
+              {lines.every((l) => l.line_mode === 'hrs')
+                ? 'Hourly rate'
+                : lines.every((l) => l.line_mode !== 'hrs')
+                  ? 'Unit price'
+                  : 'Unit price / Rate'}
+            </span>
+            <span>Tax</span>
+            <span className="amt">Amount</span>
+            <span />
+            <span />
+          </div>
+          {lines.map((l, i) => (
+            <div className="inv-line" key={i}>
               <input
-                key="d"
                 className="in"
                 value={l.description}
                 onChange={(e) => {
@@ -1182,9 +1183,8 @@ function AddInvoiceForm({
                   next[i] = { ...l, description: e.target.value };
                   setLines(next);
                 }}
-              />,
+              />
               <input
-                key="q"
                 className="in"
                 type="number"
                 value={l.quantity}
@@ -1193,9 +1193,8 @@ function AddInvoiceForm({
                   next[i] = { ...l, quantity: Number(e.target.value) };
                   setLines(next);
                 }}
-              />,
+              />
               <input
-                key="u"
                 className="in"
                 type="number"
                 value={l.unit_price}
@@ -1204,9 +1203,8 @@ function AddInvoiceForm({
                   next[i] = { ...l, unit_price: e.target.value };
                   setLines(next);
                 }}
-              />,
+              />
               <select
-                key="t"
                 className="in"
                 value={l.tax_code_id}
                 onChange={(e) => {
@@ -1220,10 +1218,9 @@ function AddInvoiceForm({
                     {t.name}
                   </option>
                 ))}
-              </select>,
-              formatMoney(computed[i]?.total_cents || 0),
+              </select>
+              <span className="amt">{formatMoney(computed[i]?.total_cents || 0)}</span>
               <Segmented
-                key="m"
                 options={['Quantity', 'Hours']}
                 value={l.line_mode === 'hrs' ? 'Hours' : 'Quantity'}
                 onChange={(v) => {
@@ -1231,18 +1228,17 @@ function AddInvoiceForm({
                   next[i] = { ...l, line_mode: v === 'Hours' ? 'hrs' : 'qty' };
                   setLines(next);
                 }}
-              />,
+              />
               <button
-                key="r"
                 type="button"
-                className="b ol"
+                className="b ol inv-line-rm"
                 onClick={() => setLines(lines.filter((_, j) => j !== i))}
               >
                 ✕
-              </button>,
-            ],
-          }))}
-        />
+              </button>
+            </div>
+          ))}
+        </div>
         <button
           type="button"
           className="b ol"

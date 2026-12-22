@@ -15,7 +15,7 @@ import {
 import { BackupRow, BackupStatus } from '../../shared/types';
 import { addAudit } from './audit';
 import { getAllSettings, saveSettings } from './settings';
-import { formatDateAU } from '../../shared/calc';
+import { addDaysISO, formatDateAU, getTodayISO } from '../../shared/calc';
 import { clampLimit, decodeCursor, encodeCursor, PageQuery, PageResult } from '../../shared/paging';
 
 const INTERVAL_HOURS: Record<string, number> = {
@@ -23,6 +23,22 @@ const INTERVAL_HOURS: Record<string, number> = {
   Weekly: 168,
   'Every 6 hours': 6,
 };
+
+const FAILED_RETRY_HOURS = 1;
+
+function parseBackupAt(at: string): number {
+  return new Date(at.replace(' ', 'T')).getTime();
+}
+
+function getLastBackup(db: Database.Database): BackupRow | undefined {
+  return db.prepare('SELECT * FROM backups ORDER BY id DESC LIMIT 1').get() as BackupRow | undefined;
+}
+
+function getLastSuccessfulBackup(db: Database.Database): BackupRow | undefined {
+  return db
+    .prepare(`SELECT * FROM backups WHERE result = 'Success' ORDER BY id DESC LIMIT 1`)
+    .get() as BackupRow | undefined;
+}
 
 function formatNowLocal(): string {
   const d = new Date();
@@ -149,10 +165,10 @@ export function listBackupHistoryPage(
 
 export function getBackupStatus(db: Database.Database = getDb()): BackupStatus {
   const settings = getAllSettings(db);
-  const last = db.prepare('SELECT * FROM backups ORDER BY id DESC LIMIT 1').get() as
-    | BackupRow
-    | undefined;
+  const last = getLastBackup(db);
+  const lastSuccess = getLastSuccessfulBackup(db);
   const driveLinked = Boolean((settings.backup_drive_link || '').trim());
+  const scheduleAt = lastSuccess?.at || null;
 
   if (last && last.result === 'Failed') {
     return {
@@ -160,7 +176,9 @@ export function getBackupStatus(db: Database.Database = getDb()): BackupStatus {
       colour: 'r',
       text: 'The last backup did not finish',
       lastAt: last.at,
-      nextText: settings.backup_auto ? computeNextText(settings, last.at) : 'automatic backup is off',
+      nextText: settings.backup_auto
+        ? computeNextText(settings, scheduleAt)
+        : 'automatic backup is off',
       driveLinked,
     };
   }
@@ -170,14 +188,14 @@ export function getBackupStatus(db: Database.Database = getDb()): BackupStatus {
       status: 'Off',
       colour: 'n',
       text: 'Automatic backup is off',
-      lastAt: last?.at || null,
+      lastAt: lastSuccess?.at || last?.at || null,
       nextText: 'automatic backup is off',
       driveLinked,
     };
   }
 
   const interval = INTERVAL_HOURS[settings.backup_freq] || 24;
-  if (!last) {
+  if (!lastSuccess) {
     return {
       status: 'Due',
       colour: 'o',
@@ -188,7 +206,7 @@ export function getBackupStatus(db: Database.Database = getDb()): BackupStatus {
     };
   }
 
-  const lastTimeMs = new Date(last.at.replace(' ', 'T')).getTime();
+  const lastTimeMs = parseBackupAt(lastSuccess.at);
   const nowMs = Date.now();
   const hoursSince = Math.max(0, (nowMs - lastTimeMs) / 3600000);
 
@@ -197,8 +215,8 @@ export function getBackupStatus(db: Database.Database = getDb()): BackupStatus {
       status: 'Overdue',
       colour: 'r',
       text: 'Backup is overdue',
-      lastAt: last.at,
-      nextText: computeNextText(settings, last.at),
+      lastAt: lastSuccess.at,
+      nextText: computeNextText(settings, lastSuccess.at),
       driveLinked,
     };
   }
@@ -207,8 +225,8 @@ export function getBackupStatus(db: Database.Database = getDb()): BackupStatus {
       status: 'Due',
       colour: 'o',
       text: 'Backup is due',
-      lastAt: last.at,
-      nextText: computeNextText(settings, last.at),
+      lastAt: lastSuccess.at,
+      nextText: computeNextText(settings, lastSuccess.at),
       driveLinked,
     };
   }
@@ -217,10 +235,23 @@ export function getBackupStatus(db: Database.Database = getDb()): BackupStatus {
     status: 'Backed up',
     colour: 'g',
     text: 'All up to date',
-    lastAt: last.at,
-    nextText: computeNextText(settings, last.at),
+    lastAt: lastSuccess.at,
+    nextText: computeNextText(settings, lastSuccess.at),
     driveLinked,
   };
+}
+
+export function shouldRunScheduledBackup(db: Database.Database = getDb()): boolean {
+  const settings = getAllSettings(db);
+  if (!settings.backup_auto || !(settings.backup_folder || '').trim()) return false;
+
+  const status = getBackupStatus(db);
+  if (status.status === 'Due' || status.status === 'Overdue') return true;
+  if (status.status !== 'Failed' || !status.lastAt) return false;
+
+  const failedAt = parseBackupAt(status.lastAt);
+  if (!Number.isFinite(failedAt)) return true;
+  return Date.now() - failedAt >= FAILED_RETRY_HOURS * 3600000;
 }
 
 function computeNextText(
@@ -234,14 +265,11 @@ function computeNextText(
   }
   if (settings.backup_freq === 'Weekly') {
     if (!lastAt) return `today ${t}`;
-    const d = new Date(lastAt.replace(' ', 'T'));
-    d.setDate(d.getDate() + 7);
-    const iso = d.toISOString().slice(0, 10);
-    return `${formatDateAU(iso)} ${t}`;
+    return `${formatDateAU(addDaysISO(lastAt.slice(0, 10), 7))} ${t}`;
   }
   const now = new Date();
   const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-  const todayStr = now.toISOString().slice(0, 10);
+  const todayStr = getTodayISO();
   const lastDay = lastAt ? lastAt.slice(0, 10) : '';
   return lastDay < todayStr || t > hhmm ? `today ${t}` : `tomorrow ${t}`;
 }
@@ -409,10 +437,7 @@ export function startBackupScheduler(): void {
   const checkAndRun = () => {
     try {
       const db = getDb();
-      const settings = getAllSettings(db);
-      if (!settings.backup_auto || !settings.backup_folder) return;
-      const st = getBackupStatus(db);
-      if (st.status === 'Due' || st.status === 'Overdue') {
+      if (shouldRunScheduledBackup(db)) {
         void runBackupNow(false, db);
       }
     } catch {

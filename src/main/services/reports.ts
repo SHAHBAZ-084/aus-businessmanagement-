@@ -15,6 +15,7 @@ import type { Contact } from '../../shared/types';
 import { listBusinesses } from './businesses';
 import { calculatePayRun } from './payroll';
 import { getBackupStatus } from './backup';
+import { escapeCsvCell } from '../../shared/csv';
 import { listLeaveEntries } from './leave';
 
 /** Page size for report row streams (never silently hide rows — use Load more). */
@@ -1200,7 +1201,7 @@ export function exportReportCsv(
   filters: ReportFilters = {},
   db: Database.Database = getDb()
 ): string {
-  const esc = (s: string | number) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+  const esc = (s: string | number) => escapeCsvCell(s);
   let header: string[] | null = null;
   const lines: string[] = [];
   for (const page of iterateReportPages(reportKey, businessId, filters, db)) {

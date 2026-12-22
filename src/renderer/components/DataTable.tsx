@@ -24,8 +24,8 @@ export function DataTable({
       <table className={fit ? 'tb tb-fit' : 'tb'}>
         <thead>
           <tr>
-            {headers.map((h) => (
-              <th key={h} className={isRight(h) ? 'r' : undefined}>
+            {headers.map((h, i) => (
+              <th key={i} className={isRight(h) ? 'r' : undefined}>
                 {label(h)}
               </th>
             ))}

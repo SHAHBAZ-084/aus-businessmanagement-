@@ -575,24 +575,32 @@ export function updateDraftInvoice(
   }
 }
 
+function issueInvoiceWithSnapshot(
+  invoiceNumber: string,
+  businessId: number,
+  db: Database.Database
+): void {
+  const inv = db
+    .prepare('SELECT id, doc_snapshot_json FROM invoices WHERE number = ? AND business_id = ?')
+    .get(invoiceNumber, businessId) as
+    | { id: number; doc_snapshot_json: string | null }
+    | undefined;
+  db.prepare('UPDATE invoices SET is_draft = 0 WHERE number = ? AND business_id = ?').run(
+    invoiceNumber,
+    businessId
+  );
+  if (inv && !inv.doc_snapshot_json) {
+    writeDocSnapshot('invoices', 'id', inv.id, buildInvoiceSnapshot(inv.id, businessId, db), db);
+  }
+}
+
 export function markInvoiceIssued(
   invoiceNumber: string,
   businessId: number,
   db: Database.Database = getDb()
 ): { ok: boolean } {
   db.transaction(() => {
-    const inv = db
-      .prepare('SELECT id, doc_snapshot_json FROM invoices WHERE number = ? AND business_id = ?')
-      .get(invoiceNumber, businessId) as
-      | { id: number; doc_snapshot_json: string | null }
-      | undefined;
-    db.prepare('UPDATE invoices SET is_draft = 0 WHERE number = ? AND business_id = ?').run(
-      invoiceNumber,
-      businessId
-    );
-    if (inv && !inv.doc_snapshot_json) {
-      writeDocSnapshot('invoices', 'id', inv.id, buildInvoiceSnapshot(inv.id, businessId, db), db);
-    }
+    issueInvoiceWithSnapshot(invoiceNumber, businessId, db);
     addAudit(`Admin marked invoice ${invoiceNumber} sent`, businessId, db);
   })();
   return { ok: true };
@@ -610,7 +618,10 @@ export function receiveInvoicePayment(
 
   const date = paidDate || getTodayISO();
   const tx = db.transaction(() => {
-    db.prepare('UPDATE invoices SET paid_date = ?, is_draft = 0 WHERE id = ?').run(date, inv.id);
+    if (inv.is_draft) {
+      issueInvoiceWithSnapshot(invoiceNumber, businessId, db);
+    }
+    db.prepare('UPDATE invoices SET paid_date = ? WHERE id = ?').run(date, inv.id);
     const auditNo = nextCounter('next_audit_no', db);
     db.prepare(
       `INSERT INTO transactions
@@ -965,9 +976,14 @@ export function payBills(
 
   const tx = db.transaction(() => {
     for (const no of billNos) {
-      const b = getBill(no, db);
-      if (!b || b.paid_date) continue;
-      db.prepare('UPDATE bills SET paid_date = ? WHERE bill_no = ?').run(date, no);
+      const b = getBill(no, db) as (Bill & { voided_at?: string | null }) | null;
+      if (!b || b.paid_date || b.voided_at) continue;
+      const updated = db
+        .prepare(
+          `UPDATE bills SET paid_date = ? WHERE bill_no = ? AND paid_date IS NULL AND voided_at IS NULL`
+        )
+        .run(date, no);
+      if (updated.changes === 0) continue;
       const auditNo = nextCounter('next_audit_no', db);
       db.prepare(
         `INSERT INTO transactions
