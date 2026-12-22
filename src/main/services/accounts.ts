@@ -742,7 +742,7 @@ export function listInvoicesReport(
 export function listBillsPage(
   businessId: number,
   query: PageQuery & {
-    status?: 'Due' | 'Overdue' | 'Future' | 'Paid' | 'All';
+    status?: 'Due' | 'Overdue' | 'Paid' | 'All';
     includeLines?: boolean;
     windowDays?: number;
     dateFrom?: string;
@@ -756,8 +756,6 @@ export function listBillsPage(
   const limit = paging.limit;
   const cursor = paging.useOffset ? null : decodeCursor(query.cursor);
   const today = getTodayISO();
-  const windowDays = Math.max(0, Number(query.windowDays ?? 14));
-  const windowEnd = addDaysISO(today, windowDays);
   const whereParams: unknown[] = [businessId];
   let where = `WHERE b.business_id = ? AND b.voided_at IS NULL`;
   const status = query.status || 'All';
@@ -766,13 +764,8 @@ export function listBillsPage(
   } else if (status === 'Overdue') {
     where += ' AND b.paid_date IS NULL AND b.due_date < ?';
     whereParams.push(today);
-  } else if (status === 'Future') {
-    where += ' AND b.paid_date IS NULL AND b.due_date > ?';
-    whereParams.push(windowEnd);
   } else if (status === 'Due') {
-    // Unpaid and due within window (includes overdue)
-    where += ' AND b.paid_date IS NULL AND b.due_date <= ?';
-    whereParams.push(windowEnd);
+    where += ' AND b.paid_date IS NULL';
   }
   const billDateCol = query.dateField === 'due' ? 'b.due_date' : 'b.created_date';
   if (query.dateFrom) {
@@ -1156,7 +1149,7 @@ export function deleteBill(
 export function locateBill(
   billNo: number,
   db: Database.Database = getDb()
-): { ok: boolean; error?: string; bill_no?: number; tab?: 'Due' | 'Future' | 'Paid'; page?: number } {
+): { ok: boolean; error?: string; bill_no?: number; tab?: 'Due' | 'Paid'; page?: number } {
   const bill = db
     .prepare(
       `SELECT bill_no, business_id, due_date, paid_date, voided_at FROM bills WHERE bill_no = ?`
@@ -1172,26 +1165,14 @@ export function locateBill(
     | undefined;
   if (!bill || bill.voided_at) return { ok: false, error: 'Bill not found' };
 
-  const settings = getAllSettings(db);
-  const windowDays = Math.max(0, Number(settings.bill_due_window_days || 14));
-  const today = getTodayISO();
-  const windowEnd = addDaysISO(today, windowDays);
-  const tab: 'Due' | 'Future' | 'Paid' = bill.paid_date
-    ? 'Paid'
-    : bill.due_date > windowEnd
-      ? 'Future'
-      : 'Due';
+  const tab: 'Due' | 'Paid' = bill.paid_date ? 'Paid' : 'Due';
 
   const params: unknown[] = [bill.business_id];
   let where = `WHERE b.business_id = ? AND b.voided_at IS NULL`;
   if (tab === 'Paid') {
     where += ' AND b.paid_date IS NOT NULL';
-  } else if (tab === 'Future') {
-    where += ' AND b.paid_date IS NULL AND b.due_date > ?';
-    params.push(windowEnd);
   } else {
-    where += ' AND b.paid_date IS NULL AND b.due_date <= ?';
-    params.push(windowEnd);
+    where += ' AND b.paid_date IS NULL';
   }
   where += ` AND (b.due_date > ? OR (b.due_date = ? AND b.bill_no > ?))`;
   params.push(bill.due_date, bill.due_date, bill.bill_no);

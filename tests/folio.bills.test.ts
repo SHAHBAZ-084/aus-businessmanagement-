@@ -164,7 +164,7 @@ describe('contractor folio bill status', () => {
     const bill = addBill(150, 'Visible new bill');
     const due = listBillsPage(
       1,
-      { status: 'Due', windowDays: 14, page: 1, limit: 25, dateField: 'due' },
+      { status: 'Due', page: 1, limit: 25, dateField: 'due' },
       ctx.db
     );
     expect(due.rows.some((r) => r.bill_no === bill.bill_no)).toBe(true);
@@ -173,7 +173,6 @@ describe('contractor folio bill status', () => {
       1,
       {
         status: 'Due',
-        windowDays: 14,
         page: 1,
         limit: 25,
         dateField: 'due',

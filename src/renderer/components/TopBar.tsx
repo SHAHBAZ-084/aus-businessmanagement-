@@ -10,26 +10,15 @@ export function TopBar() {
   const setBusiness = useAppStore((s) => s.setBusiness);
   const navigate = useAppStore((s) => s.navigate);
   const lockScreen = useAppStore((s) => s.lockScreen);
-  const showToast = useAppStore((s) => s.showToast);
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifFilter, setNotifFilter] = useState('All');
   const [notes, setNotes] = useState<NotificationItem[]>([]);
   const [otherCount, setOtherCount] = useState(0);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQ, setSearchQ] = useState('');
-  const [searchHits, setSearchHits] = useState<Array<{ label: string; go: () => void }>>([]);
-  const [username, setUsername] = useState('AD');
 
   const biz = businesses.find((b) => b.id === activeBusinessId) || businesses[0];
-
-  useEffect(() => {
-    void window.api.auth.getUsername().then((u) => {
-      const name = String(u || 'admin');
-      setUsername(name.slice(0, 2).toUpperCase());
-    });
-  }, []);
 
   useEffect(() => {
     if (!activeBusinessId) return;
@@ -62,9 +51,19 @@ export function TopBar() {
   }, [activeBusinessId, businesses, refreshTick, notifOpen]);
 
   useEffect(() => {
-    const close = () => setMenuOpen(false);
+    const close = () => {
+      setMenuOpen(false);
+      setProfileOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
     document.addEventListener('click', close);
-    return () => document.removeEventListener('click', close);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('click', close);
+      document.removeEventListener('keydown', onKey);
+    };
   }, []);
 
   const openTarget = (target: string) => {
@@ -97,52 +96,6 @@ export function TopBar() {
     if (target === 'job') navigate('job');
   };
 
-  const runSearch = async (q: string) => {
-    const query = q.trim();
-    if (!query || !activeBusinessId) return;
-    const result = await window.api.search.query(activeBusinessId, query, 40);
-    const hits: Array<{ label: string; go: () => void }> = result.rows.map((r) => {
-      if (r.entity_type === 'contact') {
-        return {
-          label: `Contact: ${r.label}`,
-          go: () => {
-            setSearchOpen(false);
-            useAppStore.getState().setContactView({ kind: 'card', id: r.entity_id });
-            navigate('con');
-          },
-        };
-      }
-      if (r.entity_type === 'job') {
-        return {
-          label: `Job: ${r.label}`,
-          go: () => {
-            setSearchOpen(false);
-            navigate('job');
-            showToast(`Open job #${r.entity_id} from the Jobs list`);
-          },
-        };
-      }
-      if (r.entity_type === 'invoice') {
-        return {
-          label: `Invoice: ${r.label}`,
-          go: () => {
-            setSearchOpen(false);
-            useAppStore.getState().setAccSub('inv');
-          },
-        };
-      }
-      return {
-        label: `Bill: ${r.label}`,
-        go: () => {
-          setSearchOpen(false);
-          useAppStore.getState().setAccSub('bl');
-        },
-      };
-    });
-    setSearchHits(hits);
-    setSearchOpen(true);
-  };
-
   const filtered =
     notifFilter === 'All' ? notes : notes.filter((n) => n.group === notifFilter);
   const levelColour = (level: string) =>
@@ -154,8 +107,8 @@ export function TopBar() {
         <button
           type="button"
           className="lg"
-          title="Click to lock the screen"
-          aria-label="Lock screen"
+          title="Logout"
+          aria-label="Logout"
           onClick={lockScreen}
         >
           <BusinessLogo business={biz} height={36} />
@@ -166,6 +119,7 @@ export function TopBar() {
             className="ddb"
             onClick={(e) => {
               e.stopPropagation();
+              setProfileOpen(false);
               setMenuOpen((o) => !o);
             }}
           >
@@ -199,27 +153,48 @@ export function TopBar() {
             </div>
           ) : null}
         </div>
-        <div className="srch">
-          <input
-            placeholder={`Search ${biz?.name || ''}`}
-            aria-label="Search"
-            value={searchQ}
-            onChange={(e) => setSearchQ(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void runSearch(searchQ);
-            }}
-          />
-        </div>
         <button
           type="button"
           className="bell"
           aria-label={`Notifications: ${notes.length}`}
+          style={{ marginLeft: 'auto' }}
           onClick={() => setNotifOpen(true)}
         >
           <NavIcon name="bell" />
           {notes.length ? <span className="bdg">{notes.length}</span> : null}
         </button>
-        <span className="av">{username}</span>
+        <div className="dd">
+          <button
+            type="button"
+            className="av"
+            aria-label="Profile"
+            style={{ border: 0, cursor: 'pointer', padding: 0 }}
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenuOpen(false);
+              setProfileOpen((o) => !o);
+            }}
+          >
+            <NavIcon name="person" />
+          </button>
+          {profileOpen ? (
+            <div
+              className="menu"
+              style={{ display: 'block', left: 'auto', right: 0, minWidth: 140 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setProfileOpen(false);
+                  lockScreen();
+                }}
+              >
+                Logout
+              </button>
+            </div>
+          ) : null}
+        </div>
       </header>
 
       {notifOpen ? (
@@ -288,22 +263,6 @@ export function TopBar() {
               to see them.
             </p>
           ) : null}
-        </Modal>
-      ) : null}
-
-      {searchOpen ? (
-        <Modal title="Search results" onClose={() => setSearchOpen(false)} width={520}>
-          {searchHits.length === 0 ? (
-            <p className="mu">No matches.</p>
-          ) : (
-            searchHits.map((h, i) => (
-              <p key={i}>
-                <a className="lk" onClick={h.go}>
-                  {h.label}
-                </a>
-              </p>
-            ))
-          )}
         </Modal>
       ) : null}
     </>

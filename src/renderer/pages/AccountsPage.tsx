@@ -95,22 +95,33 @@ function ListSearch({
   );
 }
 
+function orderedBillDates(from: string, to: string): { from: string; to: string } {
+  if (from && to && from > to) return { from: to, to: from };
+  return { from, to };
+}
+
+function billHiddenByDates(dueDate: string, from: string, to: string): boolean {
+  if (from && dueDate < from) return true;
+  if (to && dueDate > to) return true;
+  return false;
+}
+
 function BillsDateFilter({
   period,
-  from,
-  to,
+  fromDate,
+  toDate,
   onPeriod,
   onFrom,
   onTo,
-  onFilter,
+  onClear,
 }: {
   period: string;
-  from: string;
-  to: string;
+  fromDate: string;
+  toDate: string;
   onPeriod: (v: string) => void;
   onFrom: (v: string) => void;
   onTo: (v: string) => void;
-  onFilter: () => void;
+  onClear: () => void;
 }) {
   return (
     <div className="flt">
@@ -124,29 +135,39 @@ function BillsDateFilter({
         <option>This Month</option>
         <option>Last Month</option>
         <option>This Year</option>
-        <option>Custom</option>
       </select>
-      <span className="mu">from</span>
       <input
         className="in"
         type="date"
-        aria-label="Bills from date"
-        value={from}
+        aria-label="From date"
+        value={fromDate}
         onChange={(e) => onFrom(e.target.value)}
       />
-      <span className="mu">to</span>
       <input
         className="in"
         type="date"
-        aria-label="Bills to date"
-        value={to}
+        aria-label="To date"
+        value={toDate}
         onChange={(e) => onTo(e.target.value)}
       />
-      <button type="button" className="b st" onClick={onFilter}>
-        Filter
-      </button>
+      {fromDate || toDate ? (
+        <button type="button" className="b ol" onClick={onClear}>
+          Clear
+        </button>
+      ) : null}
     </div>
   );
+}
+
+function billPeriodBounds(period: string, today: string): { from: string; to: string } {
+  if (period === 'This Month' || period === 'Last Month') {
+    return monthBounds(today, period === 'Last Month' ? -1 : 0);
+  }
+  if (period === 'This Year') {
+    const year = today.slice(0, 4);
+    return { from: `${year}-01-01`, to: `${year}-12-31` };
+  }
+  return { from: '', to: '' };
 }
 
 function DateFilterBar({
@@ -1386,7 +1407,6 @@ function AddInvoiceForm({
 function BillsView() {
   const activeBusinessId = useAppStore((s) => s.activeBusinessId);
   const refreshTick = useAppStore((s) => s.refreshTick);
-  const settings = useAppStore((s) => s.settings);
   const accView = useAppStore((s) => s.accView);
   const setAccView = useAppStore((s) => s.setAccView);
   const tabs = useAppStore((s) => s.tabs);
@@ -1405,75 +1425,54 @@ function BillsView() {
   });
   const [checked, setChecked] = useState<number[]>([]);
   const [detailBill, setDetailBill] = useState<Bill | null>(null);
-  const [billUploadQueue, setBillUploadQueue] = useState<
-    Array<{ fileName: string; fileBytes: Uint8Array }>
-  >([]);
   const [search, setSearch] = useState('');
   const [period, setPeriod] = useState('All');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
-  const [appliedFilter, setAppliedFilter] = useState({
-    from: '',
-    to: '',
-  });
   const revealBillRef = useRef<number | null>(null);
   const revealPageRef = useRef<number | null>(null);
-  const billsFileRef = useRef<HTMLInputElement>(null);
 
-  const tab = tabs.bl || 'Due';
-  const windowDays = Number(settings?.bill_due_window_days || 14);
+  const tab = tabs.bl === 'Paid' ? 'Paid' : 'Due';
   const today = getTodayISO();
+
+  const applyPeriod = (next: string) => {
+    setPeriod(next);
+    const bounds = billPeriodBounds(next, today);
+    setFromDate(bounds.from);
+    setToDate(bounds.to);
+  };
+
+  const applyFromDate = (value: string) => {
+    const next = orderedBillDates(value, toDate);
+    setFromDate(next.from);
+    setToDate(next.to);
+    setPeriod('All');
+  };
+
+  const applyToDate = (value: string) => {
+    const next = orderedBillDates(fromDate, value);
+    setFromDate(next.from);
+    setToDate(next.to);
+    setPeriod('All');
+  };
+
+  const clearDates = () => {
+    setFromDate('');
+    setToDate('');
+    setPeriod('All');
+  };
 
   const billQuery = (pageNo: number) => {
     const q: Record<string, unknown> = {
       limit: TABLE_PAGE_SIZE,
       page: pageNo,
       status: tab,
-      windowDays,
       dateField: 'due',
       q: search.trim(),
     };
-    if (appliedFilter.from) q.dateFrom = appliedFilter.from;
-    if (appliedFilter.to) q.dateTo = appliedFilter.to;
+    if (fromDate) q.dateFrom = fromDate;
+    if (toDate) q.dateTo = toDate;
     return q;
-  };
-
-  const applyBillFilter = (next?: { from?: string; to?: string }) => {
-    let from = next?.from ?? fromDate;
-    let to = next?.to ?? toDate;
-    if (from && to && from > to) {
-      const swap = from;
-      from = to;
-      to = swap;
-      setFromDate(from);
-      setToDate(to);
-    }
-    setAppliedFilter({ from, to });
-  };
-
-  const changeBillPeriod = (next: string) => {
-    setPeriod(next);
-    if (next === 'All') {
-      setFromDate('');
-      setToDate('');
-      applyBillFilter({ from: '', to: '' });
-      return;
-    }
-    if (next === 'This Month' || next === 'Last Month') {
-      const bounds = monthBounds(today, next === 'Last Month' ? -1 : 0);
-      setFromDate(bounds.from);
-      setToDate(bounds.to);
-      applyBillFilter({ from: bounds.from, to: bounds.to });
-      return;
-    }
-    if (next === 'This Year') {
-      const year = today.slice(0, 4);
-      const from = `${year}-01-01`;
-      const to = `${year}-12-31`;
-      setFromDate(from);
-      setToDate(to);
-      applyBillFilter({ from, to });
-    }
   };
 
   useEffect(() => {
@@ -1483,22 +1482,45 @@ function BillsView() {
       return;
     }
     setPage(1);
-  }, [activeBusinessId, tab, windowDays, search, appliedFilter]);
+  }, [activeBusinessId, tab, search, period, fromDate, toDate]);
 
   const revealSavedBill = async (billNo: number) => {
-    const loc = await window.api.bills.locate(billNo);
-    if (!loc.ok || !loc.tab || !loc.page) return;
-    const filtersClear = !search && !appliedFilter.from && !appliedFilter.to;
-    if (tab === loc.tab && filtersClear) {
-      setPage(loc.page);
+    const [loc, bill] = await Promise.all([window.api.bills.locate(billNo), window.api.bills.get(billNo)]);
+    if (!loc.ok || !loc.tab || !loc.page || !bill) return;
+    const datesHide = billHiddenByDates(bill.due_date, fromDate, toDate);
+    const nextFrom = datesHide ? '' : fromDate;
+    const nextTo = datesHide ? '' : toDate;
+    let pageNo = loc.page;
+    if (nextFrom || nextTo) {
+      pageNo = 1;
+      for (let n = 1; n < 10000; n += 1) {
+        const pg = await window.api.bills.listPage(activeBusinessId, {
+          limit: TABLE_PAGE_SIZE,
+          page: n,
+          status: loc.tab,
+          dateField: 'due',
+          dateFrom: nextFrom || undefined,
+          dateTo: nextTo || undefined,
+        });
+        if (pg.rows.some((row) => row.bill_no === billNo)) {
+          pageNo = n;
+          break;
+        }
+        if (n * TABLE_PAGE_SIZE >= (pg.total ?? 0)) break;
+      }
+    }
+    const pageResetComing = Boolean(search) || datesHide || tab !== loc.tab;
+    if (tab === loc.tab && !pageResetComing) {
+      setPage(pageNo);
       return;
     }
-    revealPageRef.current = loc.page;
+    revealPageRef.current = pageNo;
     setSearch('');
-    setPeriod('All');
-    setFromDate('');
-    setToDate('');
-    setAppliedFilter({ from: '', to: '' });
+    if (datesHide) {
+      setFromDate('');
+      setToDate('');
+      setPeriod('All');
+    }
     setTab('bl', loc.tab);
   };
 
@@ -1519,21 +1541,18 @@ function BillsView() {
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeBusinessId, refreshTick, tab, windowDays, search, appliedFilter, page]);
+  }, [activeBusinessId, refreshTick, tab, search, period, fromDate, toDate, page]);
 
   if (accView.kind === 'addBill') {
     return (
       <AddBillForm
         onBack={() => {
           setAccView({ kind: 'list' });
-          setBillUploadQueue([]);
           if (revealBillRef.current) void revealSavedBill(revealBillRef.current);
         }}
         onSaved={(billNo) => {
           revealBillRef.current = billNo;
         }}
-        uploadQueue={billUploadQueue}
-        setUploadQueue={setBillUploadQueue}
       />
     );
   }
@@ -1572,32 +1591,9 @@ function BillsView() {
           ]}
         />
       </div>
-      <input
-        ref={billsFileRef}
-        type="file"
-        accept=".pdf,.jpg,.jpeg,.png,image/*,application/pdf"
-        multiple
-        style={{ display: 'none' }}
-        onChange={async (e) => {
-          const files = [...(e.target.files || [])];
-          e.target.value = '';
-          if (!files.length) return;
-          const packed = await Promise.all(
-            files.map(async (f) => ({
-              fileName: f.name,
-              fileBytes: new Uint8Array(await f.arrayBuffer()),
-            }))
-          );
-          setBillUploadQueue(packed.slice(1));
-          setAccView({ kind: 'addBill', prefillAttachment: packed[0] });
-        }}
-      />
       <div className="row">
         <button type="button" className="b st" onClick={() => setAccView({ kind: 'addBill' })}>
           Add Bills
-        </button>
-        <button type="button" className="b st" onClick={() => billsFileRef.current?.click()}>
-          Upload Bills
         </button>
         <button
           type="button"
@@ -1607,30 +1603,28 @@ function BillsView() {
               showToast('Tick the bills to pay first');
               return;
             }
-            await window.api.bills.pay(checked);
+            const res = await window.api.bills.pay(checked);
+            if (!res.ok) {
+              showToast(res.error || 'Could not pay bills');
+              return;
+            }
             setChecked([]);
             bumpRefresh();
-            showToast(`${checked.length} bill(s) paid`);
+            showToast(`${res.count ?? 0} bill(s) paid`);
           }}
         >
           Pay Bills
         </button>
       </div>
-      <Tabs items={['Due', 'Future', 'Paid']} active={tab} onChange={(v) => setTab('bl', v)} />
+      <Tabs items={['Due', 'Paid']} active={tab} onChange={(v) => setTab('bl', v)} />
       <BillsDateFilter
         period={period}
-        from={fromDate}
-        to={toDate}
-        onPeriod={changeBillPeriod}
-        onFrom={(v) => {
-          setFromDate(v);
-          setPeriod('Custom');
-        }}
-        onTo={(v) => {
-          setToDate(v);
-          setPeriod('Custom');
-        }}
-        onFilter={() => applyBillFilter()}
+        fromDate={fromDate}
+        toDate={toDate}
+        onPeriod={applyPeriod}
+        onFrom={applyFromDate}
+        onTo={applyToDate}
+        onClear={clearDates}
       />
       <div className="row">
         <span className="sp" />
@@ -1881,13 +1875,9 @@ function BillsView() {
 function AddBillForm({
   onBack,
   onSaved,
-  uploadQueue,
-  setUploadQueue,
 }: {
   onBack: () => void;
   onSaved: (billNo: number) => void;
-  uploadQueue: Array<{ fileName: string; fileBytes: Uint8Array }>;
-  setUploadQueue: (q: Array<{ fileName: string; fileBytes: Uint8Array }>) => void;
 }) {
   const activeBusinessId = useAppStore((s) => s.activeBusinessId);
   const settings = useAppStore((s) => s.settings);
@@ -1916,12 +1906,6 @@ function AddBillForm({
     fileName: string;
     fileBytes: Uint8Array;
   } | null>(null);
-
-  useEffect(() => {
-    if (accView.prefillAttachment) {
-      setAttachment(accView.prefillAttachment);
-    }
-  }, [accView.prefillAttachment]);
 
   useEffect(() => {
     const prefillNo = accView.replaceBillNo ?? accView.copyBillNo;
@@ -1981,15 +1965,8 @@ function AddBillForm({
   }, [activeBusinessId]);
 
   const advanceAfterSave = () => {
-    if (uploadQueue.length > 0) {
-      const [next, ...rest] = uploadQueue;
-      setUploadQueue(rest);
-      setAttachment(next);
-      setAccView({ kind: 'addBill', prefillAttachment: next });
-    } else {
-      setAttachment(null);
-      setAccView({ kind: 'addBill' });
-    }
+    setAttachment(null);
+    setAccView({ kind: 'addBill' });
     setDetails('');
     setAmount('');
     setRef('');

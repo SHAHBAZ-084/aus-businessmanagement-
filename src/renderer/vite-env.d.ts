@@ -281,10 +281,10 @@ interface WindowApi {
     }>;
     get: (no: number) => Promise<Bill | null>;
     create: (bill: Record<string, unknown>) => Promise<OkResult<{ bill?: Bill }>>;
-    pay: (nos: number[]) => Promise<OkResult>;
+    pay: (nos: number[]) => Promise<OkResult<{ count?: number }>>;
     delete: (no: number) => Promise<OkResult>;
     locate: (no: number) => Promise<
-      OkResult<{ bill_no?: number; tab?: 'Due' | 'Future' | 'Paid'; page?: number }>
+      OkResult<{ bill_no?: number; tab?: 'Due' | 'Paid'; page?: number }>
     >;
   };
   transactions: {
