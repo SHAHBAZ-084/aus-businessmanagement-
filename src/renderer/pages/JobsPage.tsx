@@ -24,7 +24,7 @@ export function JobsPage() {
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [loadingPage, setLoadingPage] = useState(false);
-  const [statusCounts, setStatusCounts] = useState<number[]>([0, 0, 0, 0, 0, 0]);
+  const [statusCounts, setStatusCounts] = useState<number[]>([0, 0, 0, 0, 0, 0, 0, 0]);
   const [filter, setFilter] = useState('');
   const [newOpen, setNewOpen] = useState(false);
   const [activeJob, setActiveJob] = useState<Job | null>(null);
@@ -94,6 +94,8 @@ export function JobsPage() {
           breakdown[3] || 0,
           dash.jobs_finished ?? dash.jobs_to_move?.to_invoice ?? 0,
           dash.jobs_closed ?? 0,
+          dash.jobs_on_hold ?? 0,
+          dash.jobs_cancelled ?? 0,
         ]);
         setPresets(await window.api.jobs.listPresets(activeBusinessId) as Array<{
           id: number;
@@ -292,7 +294,7 @@ export function JobsPage() {
         </button>
       </div>
       <Tabs
-        items={['Active', 'Reported', 'Quoted', 'Approved', 'Assigned', 'Finished', 'Closed']}
+        items={['Active', 'Reported', 'Quoted', 'Approved', 'Assigned', 'Finished', 'Closed', 'On hold', 'Cancelled']}
         active={tab}
         onChange={(v) => setTab('jb', v)}
       />
@@ -331,7 +333,7 @@ export function JobsPage() {
                 j.assigned_name || <span className="mu">Unassigned</span>,
                 formatDateAU(j.due_date),
                 <Pill key="p" label={j.priority} />,
-                <Pill key="s" label={JOB_STATUSES[j.status]} />,
+                <Pill key="s" label={JOB_STATUSES[j.status] || 'Unknown'} />,
                 j.quote_total_cents ? formatMoney(j.quote_total_cents) : '–',
               ],
             }))}
@@ -569,10 +571,10 @@ export function JobsPage() {
           }
         >
           <p>
-            {JOB_STATUSES.map((x, i) => (
+            {JOB_STATUSES.slice(0, 6).map((x, i) => (
               <span
                 key={x}
-                className={`b ${i <= activeJob.status ? 'bl' : 'ol'}`}
+                className={`b ${activeJob.status <= 5 && i <= activeJob.status ? 'bl' : 'ol'}`}
                 style={{ cursor: 'default', marginRight: 4 }}
               >
                 {x}
@@ -719,7 +721,14 @@ export function JobsPage() {
               </button>
             </>
           ) : null}
-          {activeJob.status >= 5 ? <p className="mu">This job is closed.</p> : null}
+          {activeJob.status === 5 ? <p className="mu">This job is closed.</p> : null}
+          {activeJob.status === 6 ? <p className="mu">This job is on hold.</p> : null}
+          {activeJob.status === 7 ? (
+            <p className="mu">
+              This job is cancelled
+              {activeJob.cancel_reason ? `: ${activeJob.cancel_reason}` : '.'}
+            </p>
+          ) : null}
         </Modal>
       ) : null}
     </>

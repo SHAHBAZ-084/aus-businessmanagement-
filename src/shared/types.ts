@@ -256,6 +256,12 @@ export interface Job {
   completion_report: string;
   template_name: string;
   created_at?: string;
+  start_date?: string | null;
+  estimated_hours?: number;
+  quote_needed?: number;
+  template_snapshot_json?: string;
+  hold_from_status?: number | null;
+  cancel_reason?: string;
 }
 
 export interface Task {
@@ -274,6 +280,7 @@ export interface Task {
   status: number;
   priority: string;
   job_no: number | null;
+  job_status?: number | null;
   created_at?: string;
 }
 

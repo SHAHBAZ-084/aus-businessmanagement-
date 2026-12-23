@@ -87,11 +87,15 @@ export function makeChartAccountLoadPage(
   };
 }
 
-export function makeJobLoadPage(businessId: number, opts?: { statusLt?: number }) {
+export function makeJobLoadPage(
+  businessId: number,
+  opts?: { statusLt?: number; openOnly?: boolean }
+) {
   return async ({ q, cursor }: { q: string; cursor: string | null }) => {
     const query: Record<string, unknown> = { limit: 50, cursor };
     if (q.trim()) query.q = q.trim();
     if (opts?.statusLt != null) query.statusLt = opts.statusLt;
+    if (opts?.openOnly) query.openOnly = true;
     const page = await window.api.jobs.listPage(businessId, query);
     return {
       rows: page.rows.map((j) => ({

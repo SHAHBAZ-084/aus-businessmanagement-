@@ -158,6 +158,20 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
     jobSvc.savePresetTemplate(businessId, 'job', name, payload)
   );
   handle('jobs:deletePreset', (_e, id: number) => jobSvc.deletePresetTemplate(id));
+  handle('jobs:update', (_e, no: number, input) => jobSvc.updateJob(no, input));
+  handle('jobs:hold', (_e, no: number) => jobSvc.holdJob(no));
+  handle('jobs:resume', (_e, no: number) => jobSvc.resumeJob(no));
+  handle('jobs:cancel', (_e, no: number, reason: string) => jobSvc.cancelJob(no, reason));
+  handle('jobs:saveTemplate', (_e, input) => jobSvc.saveJobTemplate(input));
+  handle('jobs:copyTemplate', (_e, id: number) => jobSvc.copyJobTemplate(id));
+  handle('jobs:archiveTemplate', (_e, id: number) => jobSvc.archiveJobTemplate(id));
+  handle('jobs:openPhoto', async (_e, id: number) => {
+    const checked = jobSvc.openJobPhoto(id);
+    if (!checked.ok || !checked.path) return checked;
+    const err = await shell.openPath(checked.path);
+    if (err) return { ok: false, error: 'Could not open file' };
+    return { ok: true, path: checked.path };
+  });
 
   handle('tasks:listPage', (_e, businessId: number, query?) =>
     jobSvc.listTasksPage(businessId, query || {})

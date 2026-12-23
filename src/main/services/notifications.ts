@@ -128,6 +128,9 @@ export function buildNotificationsForBusiness(
     .prepare(
       `SELECT task_no, summary FROM tasks
        WHERE business_id = ? AND status < 3 AND due_date IS NOT NULL AND due_date < ?
+         AND (job_no IS NULL OR NOT EXISTS (
+           SELECT 1 FROM jobs hj WHERE hj.job_no = tasks.job_no AND hj.status IN (6, 7)
+         ))
        ORDER BY due_date ASC LIMIT ?`
     )
     .all(businessId, today, MAX_PER_GROUP) as Array<{ task_no: number; summary: string }>;
@@ -138,6 +141,9 @@ export function buildNotificationsForBusiness(
     .prepare(
       `SELECT task_no, summary FROM tasks
        WHERE business_id = ? AND status < 3 AND due_date = ?
+         AND (job_no IS NULL OR NOT EXISTS (
+           SELECT 1 FROM jobs hj WHERE hj.job_no = tasks.job_no AND hj.status IN (6, 7)
+         ))
        ORDER BY task_no ASC LIMIT ?`
     )
     .all(businessId, today, MAX_PER_GROUP) as Array<{ task_no: number; summary: string }>;

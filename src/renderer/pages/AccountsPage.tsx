@@ -2354,7 +2354,7 @@ function AddBillForm({
     [activeBusinessId]
   );
   const loadBillJobs = useMemo(
-    () => makeJobLoadPage(activeBusinessId, { statusLt: 5 }),
+    () => makeJobLoadPage(activeBusinessId, { openOnly: true }),
     [activeBusinessId]
   );
 

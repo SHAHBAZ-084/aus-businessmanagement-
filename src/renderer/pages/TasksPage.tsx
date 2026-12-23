@@ -159,7 +159,9 @@ export function TasksPage() {
   }, [leaveEntries, workingDaysList, leaveExcludesHolidays, holidayDates]);
 
 
-  const active = tasks.filter((t) => t.status < 3);
+  const active = tasks.filter(
+    (t) => t.status < 3 && t.job_status !== 6 && t.job_status !== 7
+  );
 
   const filtered = tasks;
 
@@ -478,7 +480,11 @@ export function TasksPage() {
               <>
                 {formatDateAU(t.due_date)}
                 {t.due_hour ? ` ${t.due_hour}:00` : ''}
-                {t.due_date && t.due_date < today && t.status < 3 ? (
+                {t.due_date &&
+                t.due_date < today &&
+                t.status < 3 &&
+                t.job_status !== 6 &&
+                t.job_status !== 7 ? (
                   <>
                     {' '}
                     <Pill label="Overdue" />

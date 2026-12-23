@@ -152,6 +152,14 @@ interface WindowApi {
       payload: Record<string, unknown>
     ) => Promise<OkResult>;
     deletePreset: (id: number) => Promise<OkResult>;
+    update: (no: number, input: Record<string, unknown>) => Promise<OkResult<{ job?: Job }>>;
+    hold: (no: number) => Promise<OkResult<{ job?: Job }>>;
+    resume: (no: number) => Promise<OkResult<{ job?: Job }>>;
+    cancel: (no: number, reason: string) => Promise<OkResult<{ job?: Job; warning?: string }>>;
+    saveTemplate: (input: Record<string, unknown>) => Promise<OkResult<{ id?: number }>>;
+    copyTemplate: (id: number) => Promise<OkResult<{ id?: number }>>;
+    archiveTemplate: (id: number) => Promise<OkResult>;
+    openPhoto: (id: number) => Promise<OkResult<{ path?: string }>>;
   };
   tasks: {
     listPage: (

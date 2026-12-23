@@ -20,6 +20,8 @@ interface DashData {
   active_jobs_breakdown: number[];
   jobs_finished?: number;
   jobs_closed?: number;
+  jobs_on_hold?: number;
+  jobs_cancelled?: number;
   revenue_bars: Array<{ label: string; amount_cents: number }>;
   tasks_breakdown: { overdue: number; due_today: number };
 }

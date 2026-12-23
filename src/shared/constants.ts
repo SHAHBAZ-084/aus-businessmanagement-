@@ -17,7 +17,18 @@ export const JOB_STATUSES = [
   'Assigned',
   'Finished',
   'Closed',
+  'On hold',
+  'Cancelled',
 ] as const;
+
+/** Statuses 0–3 are active. Finished, closed, on hold and cancelled are not. */
+export function isActiveJobStatus(status: number): boolean {
+  return status >= 0 && status <= 3;
+}
+
+export function isOpenJobStatus(status: number): boolean {
+  return status !== 5 && status !== 7;
+}
 
 export const TASK_STATUSES = [
   'To Do',
@@ -70,6 +81,8 @@ export const PILL_COLOURS: Record<string, PillColour> = {
 
   Approved: 't',
   Assigned: 'p',
+  'On hold': 'o',
+  Cancelled: 'n',
 
   Draft: 'n',
   Normal: 'n',

@@ -99,6 +99,14 @@ const api = {
     savePreset: (businessId: number, name: string, payload: Record<string, unknown>) =>
       ipcRenderer.invoke('jobs:savePreset', businessId, name, payload),
     deletePreset: (id: number) => ipcRenderer.invoke('jobs:deletePreset', id),
+    update: (no: number, input: Record<string, unknown>) => ipcRenderer.invoke('jobs:update', no, input),
+    hold: (no: number) => ipcRenderer.invoke('jobs:hold', no),
+    resume: (no: number) => ipcRenderer.invoke('jobs:resume', no),
+    cancel: (no: number, reason: string) => ipcRenderer.invoke('jobs:cancel', no, reason),
+    saveTemplate: (input: Record<string, unknown>) => ipcRenderer.invoke('jobs:saveTemplate', input),
+    copyTemplate: (id: number) => ipcRenderer.invoke('jobs:copyTemplate', id),
+    archiveTemplate: (id: number) => ipcRenderer.invoke('jobs:archiveTemplate', id),
+    openPhoto: (id: number) => ipcRenderer.invoke('jobs:openPhoto', id),
   },
   tasks: {
     listPage: (businessId: number, query?: Record<string, unknown>) =>

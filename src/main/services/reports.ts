@@ -56,7 +56,7 @@ export function getDashboardData(
   const jobCounts = db
     .prepare(
       `SELECT
-         COALESCE(SUM(CASE WHEN status < 4 THEN 1 ELSE 0 END), 0) AS active_jobs,
+         COALESCE(SUM(CASE WHEN status IN (0, 1, 2, 3) THEN 1 ELSE 0 END), 0) AS active_jobs,
          COALESCE(SUM(CASE WHEN status = 0 THEN 1 ELSE 0 END), 0) AS st0,
          COALESCE(SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END), 0) AS st1,
          COALESCE(SUM(CASE WHEN status = 2 THEN 1 ELSE 0 END), 0) AS st2,
@@ -64,7 +64,9 @@ export function getDashboardData(
          COALESCE(SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END), 0) AS to_approve,
          COALESCE(SUM(CASE WHEN status = 2 AND assigned_contact_id IS NULL THEN 1 ELSE 0 END), 0) AS to_assign,
          COALESCE(SUM(CASE WHEN status = 4 THEN 1 ELSE 0 END), 0) AS to_invoice,
-         COALESCE(SUM(CASE WHEN status = 5 THEN 1 ELSE 0 END), 0) AS st5
+         COALESCE(SUM(CASE WHEN status = 5 THEN 1 ELSE 0 END), 0) AS st5,
+         COALESCE(SUM(CASE WHEN status = 6 THEN 1 ELSE 0 END), 0) AS st6,
+         COALESCE(SUM(CASE WHEN status = 7 THEN 1 ELSE 0 END), 0) AS st7
        FROM jobs WHERE business_id = ?`
     )
     .get(businessId) as Record<string, number>;
@@ -95,8 +97,12 @@ export function getDashboardData(
   const taskAgg = db
     .prepare(
       `SELECT
-         COALESCE(SUM(CASE WHEN status < 3 AND due_date IS NOT NULL AND due_date < ? THEN 1 ELSE 0 END), 0) AS overdue,
-         COALESCE(SUM(CASE WHEN status < 3 AND due_date = ? THEN 1 ELSE 0 END), 0) AS due_today,
+         COALESCE(SUM(CASE WHEN status < 3 AND due_date IS NOT NULL AND due_date < ?
+           AND (job_no IS NULL OR NOT EXISTS (SELECT 1 FROM jobs hj WHERE hj.job_no = tasks.job_no AND hj.status IN (6, 7)))
+           THEN 1 ELSE 0 END), 0) AS overdue,
+         COALESCE(SUM(CASE WHEN status < 3 AND due_date = ?
+           AND (job_no IS NULL OR NOT EXISTS (SELECT 1 FROM jobs hj WHERE hj.job_no = tasks.job_no AND hj.status IN (6, 7)))
+           THEN 1 ELSE 0 END), 0) AS due_today,
          COALESCE(SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END), 0) AS in_progress,
          COALESCE(SUM(CASE WHEN status = 3 THEN 1 ELSE 0 END), 0) AS completed
        FROM tasks WHERE business_id = ?`
@@ -228,6 +234,8 @@ export function getDashboardData(
     ],
     jobs_finished: Number(jobCounts.to_invoice) || 0,
     jobs_closed: Number(jobCounts.st5) || 0,
+    jobs_on_hold: Number(jobCounts.st6) || 0,
+    jobs_cancelled: Number(jobCounts.st7) || 0,
     revenue_bars: revenueBars,
     tasks_breakdown: {
       overdue: Number(taskAgg.overdue) || 0,
@@ -944,7 +952,7 @@ export function runReport(
       .prepare(
         `SELECT job_no, summary, quote_total_cents, cost_cents
          FROM jobs
-         WHERE business_id = ? AND status >= 4${range.clause}
+         WHERE business_id = ? AND status IN (4, 5)${range.clause}
          ORDER BY job_no DESC`
       )
       .all(...params) as Array<Record<string, unknown>>;
@@ -977,7 +985,7 @@ export function runReport(
       rows: businesses.map((b) => {
         const aj = (
           db
-            .prepare('SELECT COUNT(*) as c FROM jobs WHERE business_id = ? AND status < 4')
+            .prepare('SELECT COUNT(*) as c FROM jobs WHERE business_id = ? AND status IN (0, 1, 2, 3)')
             .get(b.id) as { c: number }
         ).c;
         const ui = (
