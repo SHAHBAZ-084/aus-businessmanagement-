@@ -4,7 +4,7 @@ import Database from 'better-sqlite3';
 import { getDb, getSubFilesDir } from '../db';
 import { Job, PriceMode, Task } from '../../shared/types';
 import { JOB_STATUSES } from '../../shared/constants';
-import { calcDocumentLine, getTodayISO } from '../../shared/calc';
+import { calcDocumentLine, formatMoney, getTodayISO } from '../../shared/calc';
 import {
   decodeCursor,
   encodeCursor,
@@ -1208,6 +1208,40 @@ export function updateJob(
   })();
   const updated = getJob(jobNo, db)!;
   return { ok: true, job: updated, warnings: updated.warnings };
+}
+
+export function updateJobQuote(
+  jobNo: number,
+  payload: {
+    quote_amount_cents?: number;
+    quote_price_mode?: PriceMode;
+  },
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string; job?: Job } {
+  const job = getJob(jobNo, db);
+  if (!job) return { ok: false, error: 'Job not found' };
+  if (job.status !== 1 && job.status !== 2 && job.status !== 3 && job.status !== 4) {
+    return { ok: false, error: 'This quote cannot be changed' };
+  }
+  if (!(Number(job.quote_total_cents) > 0)) return { ok: false, error: 'This job has no quote' };
+  const entered = Math.round(Number(payload.quote_amount_cents || 0));
+  if (!(entered > 0)) return { ok: false, error: 'Type the quote amount' };
+  const settings = getAllSettings(db);
+  const mode: PriceMode = payload.quote_price_mode || job.quote_price_mode || 'inclusive';
+  const gstPct = Number(settings.gst_pct ?? 10);
+  const calc = calcDocumentLine(1, entered, gstPct, mode);
+  const oldTotal = Number(job.quote_total_cents) || 0;
+  db.prepare(
+    `UPDATE jobs
+     SET quote_price_mode = ?, quote_net_cents = ?, quote_gst_cents = ?, quote_total_cents = ?
+     WHERE job_no = ?`
+  ).run(mode, calc.net_cents, calc.gst_cents, calc.total_cents, jobNo);
+  addAudit(
+    `Job #${jobNo} quote changed from ${formatMoney(oldTotal)} to ${formatMoney(calc.total_cents)}`,
+    job.business_id,
+    db
+  );
+  return { ok: true, job: getJob(jobNo, db)! };
 }
 
 export function holdJob(jobNo: number, db: Database.Database = getDb()): { ok: boolean; error?: string; job?: Job } {

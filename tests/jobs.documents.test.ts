@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb } from './helpers/testDb';
 import { advanceJob, createJob, getJob } from '../src/main/services/jobs';
-import { renderJobQuoteHtml, renderJobWorkOrderHtml } from '../src/main/services/documents';
 
 describe('job documents, warnings, and close links', () => {
   const ctx = createTestDb('job-docs');
@@ -85,27 +84,6 @@ describe('job documents, warnings, and close links', () => {
     );
     expect(coverJob.ok).toBe(true);
     expect(coverJob.warnings?.join(' ')).toMatch(/Insurance certificate expired/i);
-  });
-
-  it('prints a quote with prices and a work order with no prices', () => {
-    const created = createJob(
-      { property_id: 1, summary: 'Quote the roof', quote_needed: 1 },
-      ctx.db
-    );
-    const jobNo = created.job!.job_no;
-    expect(
-      advanceJob(
-        jobNo,
-        { quote_amount_cents: 11000, quote_price_mode: 'inclusive' },
-        ctx.db
-      ).ok
-    ).toBe(true);
-    const quote = renderJobQuoteHtml(jobNo, ctx.db);
-    expect(quote).toContain('QUOTE');
-    expect(quote).toContain('$110.00');
-    const work = renderJobWorkOrderHtml(jobNo, ctx.db);
-    expect(work).toContain('WORK ORDER');
-    expect(work).not.toMatch(/\$|110\.00|Quote:|GST/);
   });
 
   it('links a closed job to its invoice and keeps contractor bills', () => {

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { formatDateAU, formatMoney, getTodayISO } from '../../shared/calc';
+import { calcDocumentLine, formatDateAU, formatMoney, getTodayISO } from '../../shared/calc';
 import { JOB_STATUSES } from '../../shared/constants';
 import { TABLE_PAGE_SIZE } from '../../shared/paging';
 import { Job, Property } from '../../shared/types';
@@ -47,6 +47,9 @@ export function JobsPage() {
   const [filter, setFilter] = useState('');
   const [newOpen, setNewOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [quoteEditOpen, setQuoteEditOpen] = useState(false);
+  const [quoteEditAmount, setQuoteEditAmount] = useState('');
+  const [quoteEditInc, setQuoteEditInc] = useState(true);
   const [activeJob, setActiveJob] = useState<Job | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [properties, setProperties] = useState<Property[]>([]);
@@ -171,6 +174,7 @@ export function JobsPage() {
     if (!activeJob) return;
     const j = await window.api.jobs.get(activeJob.job_no);
     if (!j) return;
+    setActiveJob(j);
     setForm({
       property_id: j.property_id,
       assigned_contact_id: j.assigned_contact_id,
@@ -191,7 +195,53 @@ export function JobsPage() {
     setFieldValues(snap.values);
     setChecklist(snap.checklist);
     setPendingPhotos([]);
+    setQuoteEditOpen(false);
     setEditOpen(true);
+  };
+
+  const closeEdit = () => {
+    setEditOpen(false);
+    setPendingPhotos([]);
+    if (activeJob) {
+      const snap = parseJobSnapshot(activeJob.template_snapshot_json);
+      setCustomFields(snap.custom_fields);
+      setFieldValues(snap.values);
+      setChecklist(snap.checklist);
+    }
+  };
+
+  const openQuoteEdit = () => {
+    if (!activeJob) return;
+    const exclusive = activeJob.quote_price_mode === 'exclusive';
+    const cents = exclusive ? activeJob.quote_net_cents : activeJob.quote_total_cents;
+    setQuoteEditAmount(cents ? String(cents / 100) : '');
+    setQuoteEditInc(!exclusive);
+    setQuoteEditOpen(true);
+  };
+
+  const saveQuoteEdit = async () => {
+    if (!activeJob) return;
+    const cents = Math.round(Number(quoteEditAmount || 0) * 100);
+    if (!(cents > 0)) {
+      showToast('Type the quote amount');
+      return;
+    }
+    if (activeJob.status >= 2) {
+      const ok = window.confirm('The client approved the old amount. Change it?');
+      if (!ok) return;
+    }
+    const res = await window.api.jobs.updateQuote(activeJob.job_no, {
+      quote_amount_cents: cents,
+      quote_price_mode: quoteEditInc ? 'inclusive' : 'exclusive',
+    });
+    if (!res.ok) {
+      showToast(res.error || 'Could not save quote');
+      return;
+    }
+    setQuoteEditOpen(false);
+    bumpRefresh();
+    await openJob(activeJob.job_no);
+    showToast('Quote saved');
   };
 
   const saveEdit = async () => {
@@ -661,11 +711,11 @@ export function JobsPage() {
       {editOpen && activeJob ? (
         <Modal
           title={`Edit job #${activeJob.job_no}`}
-          onClose={() => setEditOpen(false)}
+          onClose={closeEdit}
           width={860}
           footer={
             <>
-              <button type="button" className="b ol" onClick={() => setEditOpen(false)}>
+              <button type="button" className="b ol" onClick={closeEdit}>
                 Don’t Save
               </button>
               <button type="button" className="b bl" onClick={() => void saveEdit()}>
@@ -705,7 +755,7 @@ export function JobsPage() {
         />
       ) : null}
 
-      {activeJob ? (
+      {activeJob && !editOpen ? (
         <Modal
           title={`Job #${activeJob.job_no} – ${activeJob.summary}`}
           onClose={() => setActiveJob(null)}
@@ -751,6 +801,20 @@ export function JobsPage() {
                   {activeJob.quote_total_cents
                     ? formatMoney(activeJob.quote_total_cents)
                     : '–'}
+                  {activeJob.quote_total_cents > 0 &&
+                  (activeJob.status === 1 ||
+                    activeJob.status === 2 ||
+                    activeJob.status === 3 ||
+                    activeJob.status === 4) ? (
+                    <button
+                      type="button"
+                      className="b ol"
+                      style={{ marginLeft: 8 }}
+                      onClick={openQuoteEdit}
+                    >
+                      Edit quote
+                    </button>
+                  ) : null}
                 </td>
               </tr>
             </tbody>
@@ -1054,33 +1118,6 @@ export function JobsPage() {
               </>
             )
           ) : null}
-          <div className="row" style={{ marginBottom: 8 }}>
-            <button
-              type="button"
-              className="b ol"
-              onClick={async () => {
-                const html = await window.api.jobs.quoteHtml(activeJob.job_no);
-                const res = await window.api.documents.savePdf(html, `job-${activeJob.job_no}-quote.pdf`);
-                if (!res.ok && !res.canceled) showToast(res.error || 'Could not save quote PDF');
-              }}
-            >
-              Quote PDF
-            </button>
-            <button
-              type="button"
-              className="b ol"
-              onClick={async () => {
-                const html = await window.api.jobs.workOrderHtml(activeJob.job_no);
-                const res = await window.api.documents.savePdf(
-                  html,
-                  `job-${activeJob.job_no}-work-order.pdf`
-                );
-                if (!res.ok && !res.canceled) showToast(res.error || 'Could not save work order PDF');
-              }}
-            >
-              Work order PDF
-            </button>
-          </div>
           {(activeJob as Job & { warnings?: string[] }).warnings?.length ? (
             <p className="mu">{(activeJob as Job & { warnings: string[] }).warnings.join(' ')}</p>
           ) : null}
@@ -1135,6 +1172,70 @@ export function JobsPage() {
               {activeJob.cancel_reason ? `: ${activeJob.cancel_reason}` : '.'}
             </p>
           ) : null}
+        </Modal>
+      ) : null}
+
+      {quoteEditOpen && activeJob ? (
+        <Modal
+          title={`Edit quote #${activeJob.job_no}`}
+          onClose={() => setQuoteEditOpen(false)}
+          width={420}
+          footer={
+            <>
+              <button type="button" className="b ol" onClick={() => setQuoteEditOpen(false)}>
+                Cancel
+              </button>
+              <button type="button" className="b bl" onClick={() => void saveQuoteEdit()}>
+                Save
+              </button>
+            </>
+          }
+        >
+          <FieldRow label="Quote amount">
+            <input
+              className="in"
+              type="number"
+              value={quoteEditAmount}
+              onChange={(e) => setQuoteEditAmount(e.target.value)}
+            />
+          </FieldRow>
+          <p>
+            <label>
+              <input
+                type="checkbox"
+                checked={quoteEditInc}
+                onChange={(e) => setQuoteEditInc(e.target.checked)}
+              />{' '}
+              GST inclusive
+            </label>
+          </p>
+          {(() => {
+            const cents = Math.round(Number(quoteEditAmount || 0) * 100);
+            const calc = calcDocumentLine(
+              1,
+              cents > 0 ? cents : 0,
+              Number(settings?.gst_pct ?? 10),
+              quoteEditInc ? 'inclusive' : 'exclusive'
+            );
+            return (
+              <table className="kv">
+                <tbody>
+                  <tr>
+                    <td>Net</td>
+                    <td>{formatMoney(calc.net_cents)}</td>
+                  </tr>
+                  <tr>
+                    <td>GST</td>
+                    <td>{formatMoney(calc.gst_cents)}</td>
+                  </tr>
+                  <tr>
+                    <td>Total</td>
+                    <td>{formatMoney(calc.total_cents)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            );
+          })()}
         </Modal>
       ) : null}
     </>

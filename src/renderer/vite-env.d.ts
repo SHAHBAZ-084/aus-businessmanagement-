@@ -159,6 +159,10 @@ interface WindowApi {
       no: number,
       input: Record<string, unknown>
     ) => Promise<OkResult<{ job?: Job; warnings?: string[] }>>;
+    updateQuote: (
+      no: number,
+      payload: Record<string, unknown>
+    ) => Promise<OkResult<{ job?: Job }>>;
     hold: (no: number) => Promise<OkResult<{ job?: Job }>>;
     resume: (no: number) => Promise<OkResult<{ job?: Job }>>;
     cancel: (no: number, reason: string) => Promise<OkResult<{ job?: Job; warning?: string }>>;
@@ -170,8 +174,6 @@ interface WindowApi {
       photos: Array<{ fileName: string; fileBytes: Uint8Array; kind?: string }>
     ) => Promise<OkResult<{ job?: Job }>>;
     openPhoto: (id: number) => Promise<OkResult<{ path?: string }>>;
-    quoteHtml: (no: number) => Promise<string>;
-    workOrderHtml: (no: number) => Promise<string>;
   };
   tasks: {
     listPage: (

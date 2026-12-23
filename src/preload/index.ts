@@ -100,6 +100,8 @@ const api = {
       ipcRenderer.invoke('jobs:savePreset', businessId, name, payload),
     deletePreset: (id: number) => ipcRenderer.invoke('jobs:deletePreset', id),
     update: (no: number, input: Record<string, unknown>) => ipcRenderer.invoke('jobs:update', no, input),
+    updateQuote: (no: number, payload: Record<string, unknown>) =>
+      ipcRenderer.invoke('jobs:updateQuote', no, payload),
     hold: (no: number) => ipcRenderer.invoke('jobs:hold', no),
     resume: (no: number) => ipcRenderer.invoke('jobs:resume', no),
     cancel: (no: number, reason: string) => ipcRenderer.invoke('jobs:cancel', no, reason),
@@ -109,8 +111,6 @@ const api = {
     addPhotos: (no: number, photos: Array<{ fileName: string; fileBytes: Uint8Array; kind?: string }>) =>
       ipcRenderer.invoke('jobs:addPhotos', no, photos),
     openPhoto: (id: number) => ipcRenderer.invoke('jobs:openPhoto', id),
-    quoteHtml: (no: number) => ipcRenderer.invoke('jobs:quoteHtml', no),
-    workOrderHtml: (no: number) => ipcRenderer.invoke('jobs:workOrderHtml', no),
   },
   tasks: {
     listPage: (businessId: number, query?: Record<string, unknown>) =>

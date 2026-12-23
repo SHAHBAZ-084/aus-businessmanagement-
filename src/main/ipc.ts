@@ -161,6 +161,7 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   );
   handle('jobs:deletePreset', (_e, id: number) => jobSvc.deletePresetTemplate(id));
   handle('jobs:update', (_e, no: number, input) => jobSvc.updateJob(no, input));
+  handle('jobs:updateQuote', (_e, no: number, payload) => jobSvc.updateJobQuote(no, payload));
   handle('jobs:hold', (_e, no: number) => jobSvc.holdJob(no));
   handle('jobs:resume', (_e, no: number) => jobSvc.resumeJob(no));
   handle('jobs:cancel', (_e, no: number, reason: string) => jobSvc.cancelJob(no, reason));
@@ -168,8 +169,6 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   handle('jobs:copyTemplate', (_e, id: number) => jobSvc.copyJobTemplate(id));
   handle('jobs:archiveTemplate', (_e, id: number) => jobSvc.archiveJobTemplate(id));
   handle('jobs:addPhotos', (_e, no: number, photos) => jobSvc.addJobPhotos(no, photos));
-  handle('jobs:quoteHtml', (_e, no: number) => docSvc.renderJobQuoteHtml(no));
-  handle('jobs:workOrderHtml', (_e, no: number) => docSvc.renderJobWorkOrderHtml(no));
   handle('jobs:openPhoto', async (_e, id: number) => {
     const checked = jobSvc.openJobPhoto(id);
     if (!checked.ok || !checked.path) return checked;

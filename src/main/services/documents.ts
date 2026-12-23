@@ -12,8 +12,6 @@ import { getInvoiceByNumber, getBill } from './accounts';
 import { invoiceBalanceCents, invoicePaidCents } from '../../shared/invoicePay';
 import { getPayslip } from './payroll';
 import { getContact } from './contacts';
-import { getJob } from './jobs';
-import { parseJobSnapshot } from '../../shared/jobTemplates';
 import { getInspection } from './inspections';
 import { INSPECTION_REPEAT_LABELS, isInspectionRepeat } from '../../shared/inspections';
 
@@ -639,69 +637,6 @@ function wrapPrintHtml(innerHtml: string, landscape = false): string {
 </head>
 <body>${innerHtml}</body>
 </html>`;
-}
-
-function jobDocHeader(title: string, bizName: string, jobNo: number): string {
-  return `<div class="pp">
-    <div class="tt">${escapeHtml(title)}</div>
-    <div class="sb">${escapeHtml(bizName)}</div>
-    <p><b>Job #${jobNo}</b></p>`;
-}
-
-export function renderJobQuoteHtml(
-  jobNo: number,
-  db: Database.Database = getDb()
-): string {
-  const job = getJob(jobNo, db);
-  if (!job) return '<div class="pp"><p>Job not found.</p></div>';
-  const biz = getBusiness(job.business_id, db)!;
-  const snap = parseJobSnapshot(job.template_snapshot_json);
-  const fields = snap.custom_fields
-    .map(
-      (field) =>
-        `<tr><td>${escapeHtml(field.label)}</td><td>${escapeHtml(snap.values[field.id] || '')}</td></tr>`
-    )
-    .join('');
-  return `${jobDocHeader('QUOTE', biz.name, job.job_no)}
-    <p><b>Summary:</b> ${escapeHtml(job.summary)}<br>
-    <b>Property:</b> ${escapeHtml(job.property_address || '')}<br>
-    <b>Client:</b> ${escapeHtml(job.client_name || '')}<br>
-    <b>Due:</b> ${formatDateAU(job.due_date)}</p>
-    <p>${escapeHtml(job.description || '')}</p>
-    ${fields ? `<table><tr><th>Field</th><th>Value</th></tr>${fields}</table>` : ''}
-    <p><b>Quote:</b> ${formatMoney(job.quote_total_cents)}<br>
-    <b>Net:</b> ${formatMoney(job.quote_net_cents)} &nbsp; <b>GST:</b> ${formatMoney(job.quote_gst_cents)}</p>
-  </div>`;
-}
-
-export function renderJobWorkOrderHtml(
-  jobNo: number,
-  db: Database.Database = getDb()
-): string {
-  const job = getJob(jobNo, db);
-  if (!job) return '<div class="pp"><p>Job not found.</p></div>';
-  const biz = getBusiness(job.business_id, db)!;
-  const snap = parseJobSnapshot(job.template_snapshot_json);
-  const checklist = snap.checklist
-    .map((item) => `<li>${item.done ? 'Done: ' : ''}${escapeHtml(item.text)}</li>`)
-    .join('');
-  const fields = snap.custom_fields
-    .map(
-      (field) =>
-        `<tr><td>${escapeHtml(field.label)}</td><td>${escapeHtml(snap.values[field.id] || '')}</td></tr>`
-    )
-    .join('');
-  return `${jobDocHeader('WORK ORDER', biz.name, job.job_no)}
-    <p><b>Summary:</b> ${escapeHtml(job.summary)}<br>
-    <b>Property:</b> ${escapeHtml(job.property_address || '')}<br>
-    <b>Assigned:</b> ${escapeHtml(job.assigned_name || 'Unassigned')}<br>
-    <b>Start:</b> ${formatDateAU(job.start_date || null)} &nbsp; <b>Due:</b> ${formatDateAU(job.due_date)}<br>
-    <b>Access:</b> ${escapeHtml(job.access)} &nbsp; <b>Reported by:</b> ${escapeHtml(job.reported_by)}</p>
-    <p>${escapeHtml(job.description || '')}</p>
-    <p><b>Work order notes:</b> ${escapeHtml(job.work_order_notes || '')}</p>
-    ${fields ? `<table><tr><th>Field</th><th>Value</th></tr>${fields}</table>` : ''}
-    ${checklist ? `<p><b>Checklist</b></p><ul>${checklist}</ul>` : ''}
-  </div>`;
 }
 
 export function renderInspectionReportHtml(
