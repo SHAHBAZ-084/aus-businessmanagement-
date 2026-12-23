@@ -35,10 +35,48 @@ export function WorkloadView({
     unassigned_rows: WorkloadRow[];
     overdue_rows: WorkloadRow[];
   } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
-    void window.api.reports.workload(businessId, weekStart).then(setData);
-  }, [businessId, weekStart, refreshTick]);
+    let live = true;
+    const load = async () => {
+      try {
+        const next = await window.api.reports.workload(businessId, weekStart);
+        if (!live) return;
+        setError(null);
+        setData(next);
+      } catch (err) {
+        if (!live) return;
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    };
+    void load();
+    return () => {
+      live = false;
+    };
+  }, [businessId, weekStart, refreshTick, retryTick]);
+
+  if (error) {
+    return (
+      <div className="em">
+        Could not load workload. Close and reopen the app.
+        <div style={{ marginTop: 12 }}>
+          <button
+            type="button"
+            className="b ol"
+            onClick={() => {
+              setError(null);
+              setRetryTick((n) => n + 1);
+            }}
+          >
+            Retry
+          </button>
+        </div>
+        <small>{error}</small>
+      </div>
+    );
+  }
 
   if (!data) return <div className="em">Loading…</div>;
 

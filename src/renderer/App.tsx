@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { BusinessPicker } from './components/BusinessPicker';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { LockScreen } from './components/LockScreen';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
@@ -43,6 +44,8 @@ export default function App() {
   const showBusinessPicker = useAppStore((s) => s.showBusinessPicker);
   const toastText = useAppStore((s) => s.toastText);
   const bootstrap = useAppStore((s) => s.bootstrap);
+  const module = useAppStore((s) => s.module);
+  const navigate = useAppStore((s) => s.navigate);
 
   useAutoLock();
 
@@ -84,7 +87,9 @@ export default function App() {
       <div className="wrap">
         <Sidebar />
         <main className="mn">
-          <ModuleView />
+          <ErrorBoundary resetKey={module} onBack={() => navigate('dash')}>
+            <ModuleView />
+          </ErrorBoundary>
         </main>
       </div>
       {toastText ? <div className="toast">{toastText}</div> : null}
