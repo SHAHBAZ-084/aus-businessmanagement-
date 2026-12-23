@@ -9,11 +9,7 @@ import { DataTable } from '../components/DataTable';
 import { TablePager } from '../components/TablePager';
 import { FieldRow, Modal, Pill, StatBoxes, Tabs } from '../components/UI';
 import { JobTemplateRow, JobTemplatesModal } from '../components/JobTemplatesModal';
-import {
-  JobFormFields,
-  type JobFormState,
-  type PendingJobPhoto,
-} from '../components/JobFormFields';
+import { JobFormFields, type JobFormState } from '../components/JobFormFields';
 import {
   buildJobSnapshot,
   emptyFieldValues,
@@ -70,7 +66,6 @@ export function JobsPage() {
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState(0);
   const [templateFilled, setTemplateFilled] = useState<Partial<JobFormState>>({});
-  const [pendingPhotos, setPendingPhotos] = useState<PendingJobPhoto[]>([]);
   const emptyForm = (): JobFormState => ({
     property_id: 0,
     assigned_contact_id: null,
@@ -194,14 +189,12 @@ export function JobsPage() {
     setCustomFields(snap.custom_fields);
     setFieldValues(snap.values);
     setChecklist(snap.checklist);
-    setPendingPhotos([]);
     setQuoteEditOpen(false);
     setEditOpen(true);
   };
 
   const closeEdit = () => {
     setEditOpen(false);
-    setPendingPhotos([]);
     if (activeJob) {
       const snap = parseJobSnapshot(activeJob.template_snapshot_json);
       setCustomFields(snap.custom_fields);
@@ -282,15 +275,7 @@ export function JobsPage() {
       return;
     }
     if (res.warnings?.length) showToast(res.warnings.join(' '));
-    if (pendingPhotos.length) {
-      const photos = await window.api.jobs.addPhotos(activeJob.job_no, pendingPhotos);
-      if (!photos.ok) {
-        showToast(photos.error || 'Could not add photos');
-        return;
-      }
-    }
     setEditOpen(false);
-    setPendingPhotos([]);
     bumpRefresh();
     await openJob(activeJob.job_no);
     showToast('Job saved');
@@ -411,7 +396,6 @@ export function JobsPage() {
             )
           )
         : '',
-      photos: pendingPhotos.length ? pendingPhotos : undefined,
     });
     if (!res.ok) {
       showToast(res.error || 'Could not create');
@@ -419,7 +403,6 @@ export function JobsPage() {
     }
     if (res.warnings?.length) showToast(res.warnings.join(' '));
     setNewOpen(false);
-    setPendingPhotos([]);
     setSelectedPreset(0);
     setCustomFields([]);
     setFieldValues({});
@@ -583,7 +566,6 @@ export function JobsPage() {
             setCustomFields([]);
             setFieldValues({});
             setChecklist([]);
-            setPendingPhotos([]);
             setNewOpen(true);
           }}
         >
@@ -685,9 +667,6 @@ export function JobsPage() {
             setFieldValues={setFieldValues}
             checklist={checklist}
             setChecklist={setChecklist}
-            pendingPhotos={pendingPhotos}
-            setPendingPhotos={setPendingPhotos}
-            showToast={showToast}
             templateSelect={
               <FieldRow label="Template">
                 <select
@@ -736,9 +715,6 @@ export function JobsPage() {
             setFieldValues={setFieldValues}
             checklist={checklist}
             setChecklist={setChecklist}
-            pendingPhotos={pendingPhotos}
-            setPendingPhotos={setPendingPhotos}
-            showToast={showToast}
           />
         </Modal>
       ) : null}

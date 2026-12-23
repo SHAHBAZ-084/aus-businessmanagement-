@@ -22,12 +22,6 @@ export type JobFormState = {
   quote_needed: boolean;
 };
 
-export type PendingJobPhoto = {
-  fileName: string;
-  fileBytes: Uint8Array;
-  kind: 'before' | 'after';
-};
-
 export function isSafeJobPhotoFile(name: string): boolean {
   return /\.(png|jpe?g|gif|webp|bmp)$/i.test(name);
 }
@@ -44,9 +38,6 @@ export function JobFormFields({
   setFieldValues,
   checklist,
   setChecklist,
-  pendingPhotos,
-  setPendingPhotos,
-  showToast,
   templateSelect,
 }: {
   form: JobFormState;
@@ -60,28 +51,8 @@ export function JobFormFields({
   setFieldValues: (next: Record<string, string>) => void;
   checklist: JobChecklistItem[];
   setChecklist: (next: JobChecklistItem[]) => void;
-  pendingPhotos: PendingJobPhoto[];
-  setPendingPhotos: (next: PendingJobPhoto[] | ((prev: PendingJobPhoto[]) => PendingJobPhoto[])) => void;
-  showToast: (msg: string) => void;
   templateSelect?: React.ReactNode;
 }) {
-  const addPhotos = async (files: FileList | null, kind: 'before' | 'after') => {
-    if (!files?.length) return;
-    const next: PendingJobPhoto[] = [];
-    for (const file of Array.from(files)) {
-      if (!isSafeJobPhotoFile(file.name)) {
-        showToast('Only photo files can be attached');
-        continue;
-      }
-      next.push({
-        fileName: file.name,
-        fileBytes: new Uint8Array(await file.arrayBuffer()),
-        kind,
-      });
-    }
-    if (next.length) setPendingPhotos((prev) => [...prev, ...next]);
-  };
-
   return (
     <>
       <h2 className="sc">What</h2>
@@ -281,36 +252,6 @@ export function JobFormFields({
             </p>
           ))}
         </>
-      ) : null}
-
-      <h2 className="sc">Proof</h2>
-      <FieldRow label="Before photos">
-        <input
-          type="file"
-          accept={SAFE_JOB_PHOTO_ACCEPT}
-          multiple
-          onChange={(e) => {
-            void addPhotos(e.target.files, 'before');
-            e.target.value = '';
-          }}
-        />
-      </FieldRow>
-      <FieldRow label="After photos">
-        <input
-          type="file"
-          accept={SAFE_JOB_PHOTO_ACCEPT}
-          multiple
-          onChange={(e) => {
-            void addPhotos(e.target.files, 'after');
-            e.target.value = '';
-          }}
-        />
-      </FieldRow>
-      {pendingPhotos.length ? (
-        <p className="mu">
-          {pendingPhotos.filter((p) => p.kind === 'before').length} before photo(s),{' '}
-          {pendingPhotos.filter((p) => p.kind === 'after').length} after photo(s)
-        </p>
       ) : null}
     </>
   );
