@@ -8,6 +8,17 @@ import { contactPickerLabel, makeContactLoadPage } from '../utils/asyncPickers';
 import { DataTable } from '../components/DataTable';
 import { TablePager } from '../components/TablePager';
 import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components/UI';
+import { JobTemplateRow, JobTemplatesModal } from '../components/JobTemplatesModal';
+import {
+  buildJobSnapshot,
+  emptyFieldValues,
+  missingRequiredFields,
+  normalizeChecklist,
+  normalizeCustomFields,
+  templateFieldsWereTyped,
+  type JobChecklistItem,
+  type JobCustomField,
+} from '../../shared/jobTemplates';
 import { useAppStore } from '../store/useAppStore';
 
 export function JobsPage() {
@@ -37,9 +48,10 @@ export function JobsPage() {
   const [jobDate, setJobDate] = useState(getTodayISO());
   const [report, setReport] = useState('');
   const [cost, setCost] = useState('');
-  const [presets, setPresets] = useState<
-    Array<{ id: number; name: string; payload: Record<string, unknown> }>
-  >([]);
+  const [presets, setPresets] = useState<JobTemplateRow[]>([]);
+  const [customFields, setCustomFields] = useState<JobCustomField[]>([]);
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
+  const [checklist, setChecklist] = useState<JobChecklistItem[]>([]);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [templateName, setTemplateName] = useState('');
   const [selectedPreset, setSelectedPreset] = useState(0);
@@ -56,6 +68,8 @@ export function JobsPage() {
     reported_by: 'Client',
     access: 'Client',
     work_order_notes: '',
+    quote_needed: true,
+    estimated_hours: '',
   });
 
   const tab = tabs.jb || 'Active';
@@ -97,11 +111,7 @@ export function JobsPage() {
           dash.jobs_on_hold ?? 0,
           dash.jobs_cancelled ?? 0,
         ]);
-        setPresets(await window.api.jobs.listPresets(activeBusinessId) as Array<{
-          id: number;
-          name: string;
-          payload: Record<string, unknown>;
-        }>);
+        setPresets((await window.api.jobs.listPresets(activeBusinessId)) as JobTemplateRow[]);
       } finally {
         setLoadingPage(false);
       }
@@ -181,10 +191,32 @@ export function JobsPage() {
       showToast('Choose a property and type a summary');
       return;
     }
+    const requiredError = missingRequiredFields(customFields, fieldValues);
+    if (requiredError) {
+      showToast(requiredError);
+      return;
+    }
+    const selected = presets.find((p) => p.id === selectedPreset);
     const res = await window.api.jobs.create({
       ...form,
-      template_name: selectedPreset
-        ? presets.find((p) => p.id === selectedPreset)?.name || ''
+      estimated_hours: Number(form.estimated_hours || 0),
+      quote_needed: form.quote_needed ? 1 : 0,
+      template_id: selectedPreset || null,
+      template_name: selected?.name || '',
+      template_snapshot_json: selected
+        ? JSON.stringify(
+            buildJobSnapshot(
+              {
+                id: selected.id,
+                name: selected.name,
+                job_type: selected.job_type,
+                custom_fields: customFields,
+                checklist,
+              },
+              fieldValues,
+              checklist
+            )
+          )
         : '',
       photos: pendingPhotos.length ? pendingPhotos : undefined,
     });
@@ -195,31 +227,58 @@ export function JobsPage() {
     setNewOpen(false);
     setPendingPhotos([]);
     setSelectedPreset(0);
+    setCustomFields([]);
+    setFieldValues({});
+    setChecklist([]);
     bumpRefresh();
-    showToast('Job created as Reported');
+    showToast(
+      res.job?.status === 3
+        ? 'Job created as Assigned'
+        : res.job?.status === 2
+          ? 'Job created as Approved'
+          : 'Job created as Reported'
+    );
     if (andOpen && res.job) {
       await openJob(res.job.job_no);
     }
   };
 
   const applyPreset = (presetId: number) => {
+    if (
+      selectedPreset &&
+      presetId !== selectedPreset &&
+      templateFieldsWereTyped(fieldValues, checklist)
+    ) {
+      const ok = window.confirm(
+        'Switching template replaces the custom fields and checklist. Continue?'
+      );
+      if (!ok) return;
+    }
     setSelectedPreset(presetId);
-    if (!presetId) return;
+    if (!presetId) {
+      setCustomFields([]);
+      setFieldValues({});
+      setChecklist([]);
+      return;
+    }
     const p = presets.find((x) => x.id === presetId);
     if (!p) return;
     const pl = p.payload;
+    const fields = normalizeCustomFields(p.custom_fields);
+    const items = normalizeChecklist(p.checklist);
+    setCustomFields(fields);
+    setFieldValues(emptyFieldValues(fields));
+    setChecklist(items.map((item) => ({ ...item, done: false })));
     setForm((f) => ({
       ...f,
-      property_id: Number(pl.property_id) || f.property_id,
-      assigned_contact_id:
-        pl.assigned_contact_id != null ? Number(pl.assigned_contact_id) : f.assigned_contact_id,
-      due_date: String(pl.due_date || f.due_date),
-      priority: String(pl.priority || f.priority),
-      summary: String(pl.summary || f.summary),
+      priority: String(p.default_priority || pl.priority || f.priority),
+      summary: String(pl.summary || p.name || f.summary),
       description: String(pl.description || f.description),
       reported_by: String(pl.reported_by || f.reported_by),
       access: String(pl.access || f.access),
       work_order_notes: String(pl.work_order_notes || f.work_order_notes),
+      quote_needed: p.quote_needed == null ? true : Number(p.quote_needed) === 1,
+      estimated_hours: p.estimated_hours ? String(p.estimated_hours) : f.estimated_hours,
     }));
   };
 
@@ -228,19 +287,29 @@ export function JobsPage() {
       showToast('Type a template name');
       return;
     }
-    const res = await window.api.jobs.savePreset(activeBusinessId, templateName.trim(), { ...form });
+    const res = await window.api.jobs.saveTemplate({
+      business_id: activeBusinessId,
+      name: templateName.trim(),
+      default_priority: form.priority,
+      estimated_hours: Number(form.estimated_hours || 0),
+      quote_needed: form.quote_needed ? 1 : 0,
+      custom_fields: customFields,
+      checklist: checklist.map((item) => ({ id: item.id, text: item.text })),
+      payload: {
+        summary: form.summary,
+        description: form.description,
+        priority: form.priority,
+        reported_by: form.reported_by,
+        access: form.access,
+        work_order_notes: form.work_order_notes,
+      },
+    });
     if (!res.ok) {
-      showToast('Could not save template');
+      showToast(res.error || 'Could not save template');
       return;
     }
     setTemplateName('');
-    setPresets(
-      (await window.api.jobs.listPresets(activeBusinessId)) as Array<{
-        id: number;
-        name: string;
-        payload: Record<string, unknown>;
-      }>
-    );
+    setPresets((await window.api.jobs.listPresets(activeBusinessId)) as JobTemplateRow[]);
     showToast('Template saved');
   };
 
@@ -434,6 +503,16 @@ export function JobsPage() {
                 value={form.priority}
                 onChange={(v) => setForm({ ...form, priority: v })}
               />
+              <FieldRow label="Quote needed">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={form.quote_needed}
+                    onChange={(e) => setForm({ ...form, quote_needed: e.target.checked })}
+                  />{' '}
+                  Ask for a quote before assigning
+                </label>
+              </FieldRow>
               <FieldRow label="Summary *">
                 <input
                   className="in"
@@ -480,6 +559,75 @@ export function JobsPage() {
               />
             </div>
           </div>
+          {customFields.length ? (
+            <>
+              <h2 className="sc">Template fields</h2>
+              {customFields.map((field) => (
+                <FieldRow key={field.id} label={`${field.label}${field.required ? ' *' : ''}`}>
+                  {field.type === 'yesno' ? (
+                    <select
+                      className="in"
+                      value={fieldValues[field.id] || ''}
+                      onChange={(e) =>
+                        setFieldValues({ ...fieldValues, [field.id]: e.target.value })
+                      }
+                    >
+                      <option value="">Select</option>
+                      <option value="Yes">Yes</option>
+                      <option value="No">No</option>
+                    </select>
+                  ) : field.type === 'dropdown' ? (
+                    <select
+                      className="in"
+                      value={fieldValues[field.id] || ''}
+                      onChange={(e) =>
+                        setFieldValues({ ...fieldValues, [field.id]: e.target.value })
+                      }
+                    >
+                      <option value="">Select</option>
+                      {(field.options || []).map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      className="in"
+                      type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
+                      value={fieldValues[field.id] || ''}
+                      onChange={(e) =>
+                        setFieldValues({ ...fieldValues, [field.id]: e.target.value })
+                      }
+                    />
+                  )}
+                </FieldRow>
+              ))}
+            </>
+          ) : null}
+          {checklist.length ? (
+            <>
+              <h2 className="sc">Checklist</h2>
+              {checklist.map((item) => (
+                <p key={item.id}>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(item.done)}
+                      onChange={(e) =>
+                        setChecklist(
+                          checklist.map((row) =>
+                            row.id === item.id ? { ...row, done: e.target.checked } : row
+                          )
+                        )
+                      }
+                    />{' '}
+                    {item.text}
+                  </label>
+                </p>
+              ))}
+            </>
+          ) : null}
           <FieldRow label="Photos">
             <input
               type="file"
@@ -519,44 +667,15 @@ export function JobsPage() {
       ) : null}
 
       {templatesOpen ? (
-        <Modal
-          title="Job templates"
+        <JobTemplatesModal
+          businessId={activeBusinessId}
+          templates={presets}
           onClose={() => setTemplatesOpen(false)}
-          width={480}
-          footer={
-            <button type="button" className="b ol" onClick={() => setTemplatesOpen(false)}>
-              Close
-            </button>
-          }
-        >
-          {presets.length ? (
-            presets.map((p) => (
-              <div className="row" key={p.id} style={{ marginBottom: 8 }}>
-                <b>{p.name}</b>
-                <span className="sp" />
-                <button
-                  type="button"
-                  className="b ol"
-                  onClick={async () => {
-                    await window.api.jobs.deletePreset(p.id);
-                    setPresets(
-                      (await window.api.jobs.listPresets(activeBusinessId)) as Array<{
-                        id: number;
-                        name: string;
-                        payload: Record<string, unknown>;
-                      }>
-                    );
-                    showToast('Template deleted');
-                  }}
-                >
-                  Delete
-                </button>
-              </div>
-            ))
-          ) : (
-            <p className="mu">No saved templates yet. Use Save template in New Job.</p>
-          )}
-        </Modal>
+          onChanged={async () => {
+            setPresets((await window.api.jobs.listPresets(activeBusinessId)) as JobTemplateRow[]);
+          }}
+          showToast={showToast}
+        />
       ) : null}
 
       {activeJob ? (
