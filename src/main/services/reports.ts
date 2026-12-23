@@ -17,6 +17,7 @@ import type { Contact } from '../../shared/types';
 import { listBusinesses } from './businesses';
 import { calculatePayRun } from './payroll';
 import { getBackupStatus } from './backup';
+import { getWorkloadCounts } from './history';
 import { escapeCsvCell } from '../../shared/csv';
 import { listLeaveEntries } from './leave';
 import { listInvoiceCashSlices, sumCashSlices } from './invoiceCash';
@@ -201,6 +202,7 @@ export function getDashboardData(
 
   const unpaidIssued = Number(invAgg.unpaid_issued) || 0;
   const overdueCount = Number(invAgg.overdue_count) || 0;
+  const workload = getWorkloadCounts(businessId, db, today);
 
   return {
     tiles: {
@@ -236,6 +238,8 @@ export function getDashboardData(
     jobs_closed: Number(jobCounts.st5) || 0,
     jobs_on_hold: Number(jobCounts.st6) || 0,
     jobs_cancelled: Number(jobCounts.st7) || 0,
+    jobs_unassigned: workload.unassigned,
+    jobs_overdue: workload.overdue,
     revenue_bars: revenueBars,
     tasks_breakdown: {
       overdue: Number(taskAgg.overdue) || 0,

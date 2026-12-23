@@ -13,6 +13,7 @@ import * as contactSvc from './services/contacts';
 import * as leaveSvc from './services/leave';
 import * as jobSvc from './services/jobs';
 import * as inspectionSvc from './services/inspections';
+import * as historySvc from './services/history';
 import * as accSvc from './services/accounts';
 import * as paySvc from './services/payroll';
 import * as reportSvc from './services/reports';
@@ -154,6 +155,10 @@ export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
   'reports:saveCustom',
   'reports:runCustom',
   'reports:exportCsv',
+  'reports:history',
+  'reports:historyCsv',
+  'reports:historyHtml',
+  'reports:workload',
   'notifications:list',
   'notifications:dismiss',
   'notifications:dismissAll',
@@ -335,6 +340,11 @@ const handlers: Record<string, Handler> = {
   'reports:runCustom': (def, businessId) => reportSvc.runCustomReport(def, businessId),
   'reports:exportCsv': (reportKey, businessId, filters) =>
     reportSvc.exportReportCsv(reportKey, businessId, filters || {}),
+  'reports:history': (businessId, filters) => historySvc.listHistory(businessId, filters || {}),
+  'reports:historyCsv': (businessId, filters) => historySvc.historyCsv(businessId, filters || {}),
+  'reports:historyHtml': (businessId, filters, title) =>
+    historySvc.historyHtml(businessId, filters || {}, title),
+  'reports:workload': (businessId, weekStart) => historySvc.getWorkload(businessId, weekStart),
   'notifications:list': (businessId) => notifSvc.listNotifications(businessId),
   'notifications:dismiss': (key, businessId) => notifSvc.dismissNotification(key, businessId),
   'notifications:dismissAll': (businessId) => notifSvc.dismissAllNotifications(businessId),

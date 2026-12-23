@@ -16,6 +16,7 @@ import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components
 import { useAppStore } from '../store/useAppStore';
 import { contactPickerLabel, makeContactLoadPage } from '../utils/asyncPickers';
 import { folioRowsForTab } from '../../shared/folio';
+import { HistoryPanel } from '../components/HistoryPanel';
 
 function invoiceStatus(inv: {
   paid_date: string | null;
@@ -737,6 +738,13 @@ export function ContactsPage() {
           </div>
         </div>
 
+        <HistoryPanel
+          businessId={activeBusinessId}
+          title={`${detail.name} history`}
+          lockedContactId={detail.id}
+          showToast={showToast}
+        />
+
         {leaveOpen ? (
           <Modal
             title={`Record leave – ${detail.name}`}
@@ -967,6 +975,7 @@ function PropertiesTab() {
     building_name: string;
     notes: string;
   } | null>(null);
+  const [openProperty, setOpenProperty] = useState<Property | null>(null);
 
   const loadOwners = useMemo(
     () => makeContactLoadPage(activeBusinessId, { type: 'Client' }),
@@ -1047,6 +1056,29 @@ function PropertiesTab() {
     }
   };
 
+  if (openProperty) {
+    return (
+      <>
+        <div className="row">
+          <button type="button" className="b ol" onClick={() => setOpenProperty(null)}>
+            ← All properties
+          </button>
+        </div>
+        <h1 className="ti">{openProperty.address}</h1>
+        <p className="mu">
+          {openProperty.owner_name || 'No owner'}
+          {openProperty.building_name ? ` · ${openProperty.building_name}` : ''}
+        </p>
+        <HistoryPanel
+          businessId={activeBusinessId}
+          title={`${openProperty.address} history`}
+          lockedPropertyId={openProperty.id}
+          showToast={showToast}
+        />
+      </>
+    );
+  }
+
   return (
     <>
       <div className="row">
@@ -1066,6 +1098,7 @@ function PropertiesTab() {
         headers={['Address', 'Building', 'Owner', 'Notes', '']}
         rows={filtered.map((p) => ({
           key: p.id,
+          onClick: () => setOpenProperty(p),
           cells: [
             p.address,
             p.building_name || '–',

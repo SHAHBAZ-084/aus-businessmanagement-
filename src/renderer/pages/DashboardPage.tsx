@@ -22,6 +22,8 @@ interface DashData {
   jobs_closed?: number;
   jobs_on_hold?: number;
   jobs_cancelled?: number;
+  jobs_unassigned?: number;
+  jobs_overdue?: number;
   revenue_bars: Array<{ label: string; amount_cents: number }>;
   tasks_breakdown: { overdue: number; due_today: number };
 }
@@ -318,6 +320,12 @@ export function DashboardPage() {
                     <b>{js[i]}</b> {l}
                   </div>
                 ))}
+                <div>
+                  <b>{data.jobs_unassigned || 0}</b> unassigned
+                </div>
+                <div>
+                  <b>{data.jobs_overdue || 0}</b> overdue
+                </div>
               </div>
             </div>
           </div>

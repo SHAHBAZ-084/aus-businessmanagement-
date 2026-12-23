@@ -261,6 +261,14 @@ const api = {
       ipcRenderer.invoke('reports:runCustom', def, businessId),
     exportCsv: (reportKey: string, businessId: number, filters?: Record<string, unknown>) =>
       ipcRenderer.invoke('reports:exportCsv', reportKey, businessId, filters),
+    history: (businessId: number, filters?: Record<string, unknown>) =>
+      ipcRenderer.invoke('reports:history', businessId, filters),
+    historyCsv: (businessId: number, filters?: Record<string, unknown>) =>
+      ipcRenderer.invoke('reports:historyCsv', businessId, filters),
+    historyHtml: (businessId: number, filters?: Record<string, unknown>, title?: string) =>
+      ipcRenderer.invoke('reports:historyHtml', businessId, filters, title),
+    workload: (businessId: number, weekStart?: string) =>
+      ipcRenderer.invoke('reports:workload', businessId, weekStart),
   },
   notifications: {
     list: (businessId: number) => ipcRenderer.invoke('notifications:list', businessId),

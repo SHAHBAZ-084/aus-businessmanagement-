@@ -10,6 +10,7 @@ import * as contactSvc from './services/contacts';
 import * as leaveSvc from './services/leave';
 import * as jobSvc from './services/jobs';
 import * as inspectionSvc from './services/inspections';
+import * as historySvc from './services/history';
 import * as accSvc from './services/accounts';
 import * as paySvc from './services/payroll';
 import * as reportSvc from './services/reports';
@@ -355,6 +356,18 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   );
   handle('reports:runCustom', (_e, def, businessId: number) =>
     reportSvc.runCustomReport(def, businessId)
+  );
+  handle('reports:history', (_e, businessId: number, filters?) =>
+    historySvc.listHistory(businessId, filters || {})
+  );
+  handle('reports:historyCsv', (_e, businessId: number, filters?) =>
+    historySvc.historyCsv(businessId, filters || {})
+  );
+  handle('reports:historyHtml', (_e, businessId: number, filters?, title?: string) =>
+    historySvc.historyHtml(businessId, filters || {}, title)
+  );
+  handle('reports:workload', (_e, businessId: number, weekStart?: string) =>
+    historySvc.getWorkload(businessId, weekStart)
   );
   handle('reports:exportCsv', async (_e, reportKey: string, businessId: number, filters) =>
     await new Promise<string>((resolve, reject) => {
