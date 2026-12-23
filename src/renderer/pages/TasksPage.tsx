@@ -8,7 +8,21 @@ import { makeContactLoadPage } from '../utils/asyncPickers';
 import { DataTable } from '../components/DataTable';
 import { TablePager } from '../components/TablePager';
 import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components/UI';
+import { JobTemplateRow, JobTemplatesModal } from '../components/JobTemplatesModal';
+import {
+  InspectionFormModal,
+  InspectionViewModal,
+  emptyInspectionForm,
+  snapshotFromInspection,
+  type InspectionFormState,
+} from '../components/InspectionModals';
+import { InspectionSnapshot } from '../../shared/inspections';
 import { useAppStore } from '../store/useAppStore';
+
+function taskStatusLabel(status: number): string {
+  if (status === 4) return 'Cancelled';
+  return TASK_STATUSES[status] || 'Unknown';
+}
 
 function leaveFirstName(name: string): string {
   return name.trim().split(/\s+/)[0] || name;
@@ -63,8 +77,25 @@ export function TasksPage() {
     Array<{ id: number; name: string; payload: Record<string, unknown> }>
   >([]);
   const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [jobTemplatesOpen, setJobTemplatesOpen] = useState(false);
   const [templateName, setTemplateName] = useState('');
   const [selectedPreset, setSelectedPreset] = useState(0);
+  const [jobTemplates, setJobTemplates] = useState<JobTemplateRow[]>([]);
+  const [inspectionOpen, setInspectionOpen] = useState(false);
+  const [inspectionEdit, setInspectionEdit] = useState(false);
+  const [inspectionForm, setInspectionForm] = useState<InspectionFormState>(
+    emptyInspectionForm(getTodayISO())
+  );
+  const [inspectorLabel, setInspectorLabel] = useState('');
+  const [viewInspection, setViewInspection] = useState<(Task & { snapshot?: InspectionSnapshot }) | null>(
+    null
+  );
+  const [inspectionSnapshot, setInspectionSnapshot] = useState<InspectionSnapshot | null>(null);
+  const [rescheduleOpen, setRescheduleOpen] = useState(false);
+  const [rescheduleDate, setRescheduleDate] = useState('');
+  const [rescheduleTime, setRescheduleTime] = useState('');
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
   const [form, setForm] = useState({
     summary: '',
     property_id: null as number | null,
@@ -86,6 +117,7 @@ export function TasksPage() {
     const pageQuery: Record<string, unknown> = { limit: TABLE_PAGE_SIZE, page: pageNo };
     if (tab === 'Active') pageQuery.activeOnly = true;
     else if (tab === 'Completed') pageQuery.status = 3;
+    else if (tab === 'Cancelled') pageQuery.status = 4;
     else if (statusIdx >= 0) pageQuery.status = statusIdx;
     if (filter.trim()) pageQuery.q = filter.trim();
     return pageQuery;
@@ -99,13 +131,14 @@ export function TasksPage() {
     void (async () => {
       setLoadingPage(true);
       try {
-        const [pg, dash, p, leave, hols, presetList] = await Promise.all([
+        const [pg, dash, p, leave, hols, presetList, jobPresetList] = await Promise.all([
           window.api.tasks.listPage(activeBusinessId, tasksListQuery(page)),
           window.api.reports.dashboard(activeBusinessId),
           window.api.properties.list(activeBusinessId),
           window.api.leave.list(activeBusinessId),
           window.api.holidays.list(),
           window.api.tasks.listPresets(activeBusinessId),
+          window.api.jobs.listPresets(activeBusinessId),
         ]);
         setTasks(pg.rows);
         setTotal(pg.total ?? pg.rows.length);
@@ -122,6 +155,7 @@ export function TasksPage() {
         setPresets(
           presetList as Array<{ id: number; name: string; payload: Record<string, unknown> }>
         );
+        setJobTemplates(jobPresetList as JobTemplateRow[]);
       } finally {
         setLoadingPage(false);
       }
@@ -249,6 +283,61 @@ export function TasksPage() {
     showToast('Template saved');
   };
 
+  const openRow = async (t: Task) => {
+    if (t.kind === 'inspection') {
+      const full = await window.api.tasks.getInspection(t.task_no);
+      if (!full) {
+        showToast('Inspection not found');
+        return;
+      }
+      setViewInspection(full);
+      setInspectionSnapshot(snapshotFromInspection(full));
+      return;
+    }
+    setViewTask(t);
+    setStatusEdit(TASK_STATUSES[t.status] ?? TASK_STATUSES[0]);
+  };
+
+  const saveInspectionForm = async () => {
+    if (!inspectionForm.template_id) {
+      showToast('Choose a template');
+      return;
+    }
+    if (!inspectionForm.property_id) {
+      showToast('Choose a property');
+      return;
+    }
+    if (!inspectionForm.inspector_contact_id) {
+      showToast('Choose an inspector');
+      return;
+    }
+    if (!inspectionForm.due_date || !inspectionForm.due_time) {
+      showToast('Choose a date and time');
+      return;
+    }
+    const payload = {
+      business_id: activeBusinessId,
+      template_id: inspectionForm.template_id,
+      property_id: inspectionForm.property_id,
+      inspector_contact_id: inspectionForm.inspector_contact_id,
+      due_date: inspectionForm.due_date,
+      due_time: inspectionForm.due_time,
+      repeat_rule: inspectionForm.repeat_rule,
+    };
+    const res = inspectionEdit && viewInspection
+      ? await window.api.tasks.updateInspection(viewInspection.task_no, payload)
+      : await window.api.tasks.saveInspection(payload);
+    if (!res.ok) {
+      showToast(res.error || 'Could not save inspection');
+      return;
+    }
+    setInspectionOpen(false);
+    setInspectionEdit(false);
+    bumpRefresh();
+    showToast(inspectionEdit ? 'Inspection saved' : 'Inspection scheduled');
+    if (res.task) await openRow(res.task);
+  };
+
   return (
     <>
       <div className="row">
@@ -289,15 +378,30 @@ export function TasksPage() {
         />
       </div>
       <div className="row">
-        <button type="button" className="b pl" onClick={() => setNewOpen(true)}>
+        <button
+          type="button"
+          className="b pl"
+          onClick={() => {
+            setInspectionEdit(false);
+            setInspectionForm(emptyInspectionForm(getTodayISO()));
+            setInspectorLabel('');
+            setInspectionOpen(true);
+          }}
+        >
+          + New Inspection
+        </button>
+        <button type="button" className="b ol" onClick={() => setNewOpen(true)}>
           + New Task
         </button>
-        <button type="button" className="b ol" onClick={() => setTemplatesOpen(true)}>
+        <button type="button" className="b ol" onClick={() => setJobTemplatesOpen(true)}>
           Templates
+        </button>
+        <button type="button" className="b ol" onClick={() => setTemplatesOpen(true)}>
+          Task templates
         </button>
       </div>
       <Tabs
-        items={['Active', 'To Do', 'In Progress', 'Pending', 'Completed']}
+        items={['Active', 'To Do', 'In Progress', 'Pending', 'Completed', 'Cancelled']}
         active={tab}
         onChange={(v) => setTab('tk', v)}
       />
@@ -347,8 +451,7 @@ export function TasksPage() {
                       className="tk"
                       key={t.task_no}
                       onClick={() => {
-                        setViewTask(t);
-                        setStatusEdit(TASK_STATUSES[t.status]);
+                        void openRow(t);
                       }}
                     >
                       {t.summary}
@@ -416,8 +519,7 @@ export function TasksPage() {
                         className="ev"
                         key={t.task_no}
                         onClick={() => {
-                          setViewTask(t);
-                          setStatusEdit(TASK_STATUSES[t.status]);
+                          void openRow(t);
                         }}
                       >
                         {t.summary.slice(0, 22)}
@@ -439,8 +541,7 @@ export function TasksPage() {
                             className="ev"
                             key={t.task_no}
                             onClick={() => {
-                              setViewTask(t);
-                              setStatusEdit(TASK_STATUSES[t.status]);
+                              void openRow(t);
                             }}
                           >
                             {t.summary.slice(0, 22)}
@@ -468,18 +569,17 @@ export function TasksPage() {
           rows={filtered.map((t) => ({
             key: t.task_no,
             onClick: () => {
-              setViewTask(t);
-              setStatusEdit(TASK_STATUSES[t.status]);
+              void openRow(t);
             },
             cells: [
               t.task_no,
-              t.summary,
+              t.kind === 'inspection' ? `Inspection: ${t.summary}` : t.summary,
               t.property_address?.split(',')[0] || '–',
               t.contact_name || '–',
               t.assignee,
               <>
                 {formatDateAU(t.due_date)}
-                {t.due_hour ? ` ${t.due_hour}:00` : ''}
+                {t.due_time ? ` ${t.due_time}` : t.due_hour ? ` ${t.due_hour}:00` : ''}
                 {t.due_date &&
                 t.due_date < today &&
                 t.status < 3 &&
@@ -492,7 +592,7 @@ export function TasksPage() {
                 ) : null}
               </>,
               <Pill key="p" label={t.priority} />,
-              <Pill key="s" label={TASK_STATUSES[t.status]} />,
+              <Pill key="s" label={taskStatusLabel(t.status)} />,
             ],
           }))}
         />
@@ -725,6 +825,260 @@ export function TasksPage() {
             value={statusEdit}
             onChange={setStatusEdit}
           />
+        </Modal>
+      ) : null}
+
+      {inspectionOpen ? (
+        <InspectionFormModal
+          title={inspectionEdit ? 'Edit inspection' : 'New Inspection'}
+          businessId={activeBusinessId}
+          properties={properties}
+          templates={jobTemplates}
+          form={inspectionForm}
+          setForm={setInspectionForm}
+          inspectorLabel={inspectorLabel}
+          setInspectorLabel={setInspectorLabel}
+          onClose={() => {
+            setInspectionOpen(false);
+            setInspectionEdit(false);
+          }}
+          onSave={() => void saveInspectionForm()}
+        />
+      ) : null}
+
+      {jobTemplatesOpen ? (
+        <JobTemplatesModal
+          businessId={activeBusinessId}
+          templates={jobTemplates}
+          listTitle="Inspection templates"
+          onClose={() => setJobTemplatesOpen(false)}
+          onChanged={async () => {
+            setJobTemplates((await window.api.jobs.listPresets(activeBusinessId)) as JobTemplateRow[]);
+          }}
+          showToast={showToast}
+        />
+      ) : null}
+
+      {viewInspection && inspectionSnapshot ? (
+        <InspectionViewModal
+          inspection={viewInspection}
+          snapshot={inspectionSnapshot}
+          setSnapshot={setInspectionSnapshot}
+          showToast={showToast}
+          onClose={() => {
+            setViewInspection(null);
+            setInspectionSnapshot(null);
+          }}
+          onSave={async () => {
+            const res = await window.api.tasks.saveInspectionChecklist(
+              viewInspection.task_no,
+              inspectionSnapshot as unknown as Record<string, unknown>
+            );
+            if (!res.ok) {
+              showToast(res.error || 'Could not save checklist');
+              return;
+            }
+            showToast('Checklist saved');
+            bumpRefresh();
+          }}
+          onComplete={async () => {
+            const res = await window.api.tasks.completeInspection(
+              viewInspection.task_no,
+              inspectionSnapshot as unknown as Record<string, unknown>
+            );
+            if (!res.ok) {
+              showToast(res.error || 'Could not complete inspection');
+              return;
+            }
+            setViewInspection(null);
+            setInspectionSnapshot(null);
+            bumpRefresh();
+            showToast(
+              res.next_task_no
+                ? `Inspection complete. Next inspection #${res.next_task_no} scheduled`
+                : 'Inspection complete'
+            );
+          }}
+          onEdit={() => {
+            setInspectionForm({
+              template_id: viewInspection.template_id || 0,
+              property_id: viewInspection.property_id || 0,
+              inspector_contact_id: viewInspection.assignee_contact_id || null,
+              due_date: viewInspection.due_date || getTodayISO(),
+              due_time: viewInspection.due_time || '09:00',
+              repeat_rule:
+                viewInspection.repeat_rule === 'weekly' ||
+                viewInspection.repeat_rule === 'fortnightly' ||
+                viewInspection.repeat_rule === 'monthly' ||
+                viewInspection.repeat_rule === 'quarterly' ||
+                viewInspection.repeat_rule === 'yearly'
+                  ? viewInspection.repeat_rule
+                  : 'once',
+            });
+            setInspectorLabel(viewInspection.assignee || '');
+            setInspectionEdit(true);
+            setInspectionOpen(true);
+          }}
+          onReschedule={() => {
+            setRescheduleDate(viewInspection.due_date || getTodayISO());
+            setRescheduleTime(viewInspection.due_time || '09:00');
+            setRescheduleOpen(true);
+          }}
+          onCancel={() => {
+            setCancelReason('');
+            setCancelOpen(true);
+          }}
+          onReport={async () => {
+            const html = await window.api.tasks.inspectionReportHtml(viewInspection.task_no);
+            const res = await window.api.documents.savePdf(
+              html,
+              `inspection-${viewInspection.task_no}.pdf`
+            );
+            if (!res.ok && !res.canceled) showToast(res.error || 'Could not save inspection PDF');
+          }}
+          onCreateJob={async (itemId) => {
+            if (viewInspection.status < 3) {
+              const saved = await window.api.tasks.saveInspectionChecklist(
+                viewInspection.task_no,
+                inspectionSnapshot as unknown as Record<string, unknown>
+              );
+              if (!saved.ok) {
+                showToast(saved.error || 'Save the failed item first');
+                return;
+              }
+            }
+            const res = await window.api.tasks.createJobFromFail(viewInspection.task_no, itemId);
+            if (!res.ok) {
+              showToast(res.error || 'Could not create job');
+              return;
+            }
+            showToast(`Job #${res.job_no} created`);
+            const full = await window.api.tasks.getInspection(viewInspection.task_no);
+            if (full) {
+              setViewInspection(full);
+              setInspectionSnapshot(snapshotFromInspection(full));
+            }
+            bumpRefresh();
+          }}
+          onPhoto={async (itemId, file) => {
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            const res = await window.api.tasks.addInspectionPhoto(
+              viewInspection.task_no,
+              itemId,
+              file.name,
+              bytes
+            );
+            if (!res.ok) {
+              showToast(res.error || 'Could not add photo');
+              return;
+            }
+            const full = await window.api.tasks.getInspection(viewInspection.task_no);
+            if (full) {
+              setViewInspection(full);
+              setInspectionSnapshot(snapshotFromInspection(full));
+            }
+          }}
+          onOpenPhoto={async (photoId) => {
+            const res = await window.api.tasks.openInspectionPhoto(photoId);
+            if (!res.ok) showToast(res.error || 'Could not open photo');
+          }}
+        />
+      ) : null}
+
+      {rescheduleOpen && viewInspection ? (
+        <Modal
+          title="Reschedule inspection"
+          onClose={() => setRescheduleOpen(false)}
+          width={420}
+          footer={
+            <>
+              <button type="button" className="b ol" onClick={() => setRescheduleOpen(false)}>
+                Don’t Save
+              </button>
+              <button
+                type="button"
+                className="b bl"
+                onClick={async () => {
+                  const res = await window.api.tasks.rescheduleInspection(
+                    viewInspection.task_no,
+                    rescheduleDate,
+                    rescheduleTime
+                  );
+                  if (!res.ok) {
+                    showToast(res.error || 'Could not reschedule');
+                    return;
+                  }
+                  setRescheduleOpen(false);
+                  bumpRefresh();
+                  if (res.task) await openRow(res.task);
+                  showToast('Inspection rescheduled');
+                }}
+              >
+                Save
+              </button>
+            </>
+          }
+        >
+          <FieldRow label="Date *">
+            <input
+              className="in"
+              type="date"
+              value={rescheduleDate}
+              onChange={(e) => setRescheduleDate(e.target.value)}
+            />
+          </FieldRow>
+          <FieldRow label="Time *">
+            <input
+              className="in"
+              type="time"
+              value={rescheduleTime}
+              onChange={(e) => setRescheduleTime(e.target.value)}
+            />
+          </FieldRow>
+        </Modal>
+      ) : null}
+
+      {cancelOpen && viewInspection ? (
+        <Modal
+          title="Cancel inspection"
+          onClose={() => setCancelOpen(false)}
+          width={420}
+          footer={
+            <>
+              <button type="button" className="b ol" onClick={() => setCancelOpen(false)}>
+                Don’t Cancel
+              </button>
+              <button
+                type="button"
+                className="b bl"
+                onClick={async () => {
+                  const res = await window.api.tasks.cancelInspection(
+                    viewInspection.task_no,
+                    cancelReason
+                  );
+                  if (!res.ok) {
+                    showToast(res.error || 'Could not cancel');
+                    return;
+                  }
+                  setCancelOpen(false);
+                  setViewInspection(null);
+                  setInspectionSnapshot(null);
+                  bumpRefresh();
+                  showToast('Inspection cancelled');
+                }}
+              >
+                Cancel inspection
+              </button>
+            </>
+          }
+        >
+          <FieldRow label="Reason">
+            <input
+              className="in"
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+            />
+          </FieldRow>
         </Modal>
       ) : null}
     </>

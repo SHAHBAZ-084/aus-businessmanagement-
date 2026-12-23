@@ -47,12 +47,14 @@ export function JobTemplatesModal({
   onClose,
   onChanged,
   showToast,
+  listTitle = 'Job templates',
 }: {
   businessId: number;
   templates: JobTemplateRow[];
   onClose: () => void;
   onChanged: () => Promise<void>;
   showToast: (msg: string) => void;
+  listTitle?: string;
 }) {
   const [draft, setDraft] = useState<ReturnType<typeof emptyDraft> | null>(null);
 
@@ -106,7 +108,7 @@ export function JobTemplatesModal({
 
   return (
     <Modal
-      title={draft ? (draft.id ? 'Edit template' : 'New template') : 'Job templates'}
+      title={draft ? (draft.id ? 'Edit template' : 'New template') : listTitle}
       onClose={onClose}
       width={720}
       footer={

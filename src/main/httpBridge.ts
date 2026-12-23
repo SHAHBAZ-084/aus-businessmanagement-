@@ -12,6 +12,7 @@ import * as portfolioSvc from './services/portfolio';
 import * as contactSvc from './services/contacts';
 import * as leaveSvc from './services/leave';
 import * as jobSvc from './services/jobs';
+import * as inspectionSvc from './services/inspections';
 import * as accSvc from './services/accounts';
 import * as paySvc from './services/payroll';
 import * as reportSvc from './services/reports';
@@ -100,6 +101,17 @@ export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
   'tasks:listPresets',
   'tasks:savePreset',
   'tasks:deletePreset',
+  'tasks:getInspection',
+  'tasks:saveInspection',
+  'tasks:updateInspection',
+  'tasks:rescheduleInspection',
+  'tasks:saveInspectionChecklist',
+  'tasks:completeInspection',
+  'tasks:cancelInspection',
+  'tasks:addInspectionPhoto',
+  'tasks:openInspectionPhoto',
+  'tasks:createJobFromFail',
+  'tasks:inspectionReportHtml',
   'invoices:listPage',
   'invoices:listUnpaid',
   'invoices:listReport',
@@ -252,6 +264,20 @@ const handlers: Record<string, Handler> = {
   'tasks:savePreset': (businessId, name, payload) =>
     jobSvc.savePresetTemplate(businessId, 'task', name, payload),
   'tasks:deletePreset': (id) => jobSvc.deletePresetTemplate(id),
+  'tasks:getInspection': (no) => inspectionSvc.getInspection(no),
+  'tasks:saveInspection': (input) => inspectionSvc.saveInspection(input),
+  'tasks:updateInspection': (no, input) => inspectionSvc.updateInspection(no, input),
+  'tasks:rescheduleInspection': (no, dueDate, dueTime) =>
+    inspectionSvc.rescheduleInspection(no, dueDate, dueTime),
+  'tasks:saveInspectionChecklist': (no, snapshot) =>
+    inspectionSvc.saveInspectionChecklist(no, snapshot),
+  'tasks:completeInspection': (no, snapshot) => inspectionSvc.completeInspection(no, snapshot),
+  'tasks:cancelInspection': (no, reason) => inspectionSvc.cancelInspection(no, reason),
+  'tasks:addInspectionPhoto': (no, itemId, fileName, fileBytes) =>
+    inspectionSvc.addInspectionPhoto(no, itemId, fileName, fileBytes),
+  'tasks:openInspectionPhoto': (id) => inspectionSvc.openInspectionPhoto(id),
+  'tasks:createJobFromFail': (no, itemId) => inspectionSvc.createJobFromFailedItem(no, itemId),
+  'tasks:inspectionReportHtml': (no) => docSvc.renderInspectionReportHtml(no),
   'invoices:listPage': (businessId, query) => accSvc.listInvoicesPage(businessId, query || {}),
   'invoices:listUnpaid': (businessId) => accSvc.listUnpaidInvoices(businessId),
   'invoices:listReport': (businessId, query) => accSvc.listInvoicesReport(businessId, query || {}),

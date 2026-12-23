@@ -263,6 +263,8 @@ export interface Job {
   template_snapshot_json?: string;
   hold_from_status?: number | null;
   cancel_reason?: string;
+  inspection_task_no?: number | null;
+  inspection_item_id?: string;
 }
 
 export interface Task {
@@ -283,6 +285,15 @@ export interface Task {
   job_no: number | null;
   job_status?: number | null;
   created_at?: string;
+  kind?: 'task' | 'inspection';
+  template_id?: number | null;
+  template_name?: string;
+  template_snapshot_json?: string;
+  repeat_rule?: string;
+  series_id?: number | null;
+  next_created?: number;
+  due_time?: string;
+  cancel_reason?: string;
 }
 
 export type InvoiceLineMode = 'qty' | 'hrs';

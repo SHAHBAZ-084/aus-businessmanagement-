@@ -9,6 +9,7 @@ import * as portfolioSvc from './services/portfolio';
 import * as contactSvc from './services/contacts';
 import * as leaveSvc from './services/leave';
 import * as jobSvc from './services/jobs';
+import * as inspectionSvc from './services/inspections';
 import * as accSvc from './services/accounts';
 import * as paySvc from './services/payroll';
 import * as reportSvc from './services/reports';
@@ -190,6 +191,37 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
     jobSvc.savePresetTemplate(businessId, 'task', name, payload)
   );
   handle('tasks:deletePreset', (_e, id: number) => jobSvc.deletePresetTemplate(id));
+  handle('tasks:getInspection', (_e, no: number) => inspectionSvc.getInspection(no));
+  handle('tasks:saveInspection', (_e, input) => inspectionSvc.saveInspection(input));
+  handle('tasks:updateInspection', (_e, no: number, input) =>
+    inspectionSvc.updateInspection(no, input)
+  );
+  handle('tasks:rescheduleInspection', (_e, no: number, dueDate: string, dueTime: string) =>
+    inspectionSvc.rescheduleInspection(no, dueDate, dueTime)
+  );
+  handle('tasks:saveInspectionChecklist', (_e, no: number, snapshot) =>
+    inspectionSvc.saveInspectionChecklist(no, snapshot)
+  );
+  handle('tasks:completeInspection', (_e, no: number, snapshot?) =>
+    inspectionSvc.completeInspection(no, snapshot)
+  );
+  handle('tasks:cancelInspection', (_e, no: number, reason: string) =>
+    inspectionSvc.cancelInspection(no, reason)
+  );
+  handle('tasks:addInspectionPhoto', (_e, no: number, itemId: string, fileName: string, fileBytes: Uint8Array) =>
+    inspectionSvc.addInspectionPhoto(no, itemId, fileName, fileBytes)
+  );
+  handle('tasks:openInspectionPhoto', async (_e, id: number) => {
+    const checked = inspectionSvc.openInspectionPhoto(id);
+    if (!checked.ok || !checked.path) return checked;
+    const err = await shell.openPath(checked.path);
+    if (err) return { ok: false, error: 'Could not open file' };
+    return { ok: true, path: checked.path };
+  });
+  handle('tasks:createJobFromFail', (_e, no: number, itemId: string) =>
+    inspectionSvc.createJobFromFailedItem(no, itemId)
+  );
+  handle('tasks:inspectionReportHtml', (_e, no: number) => docSvc.renderInspectionReportHtml(no));
 
   // Accounts (Invoices, Bills, Transactions) — listPage only
   handle('invoices:listPage', (_e, businessId: number, query?) =>

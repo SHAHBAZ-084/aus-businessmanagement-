@@ -14,6 +14,8 @@ import { getPayslip } from './payroll';
 import { getContact } from './contacts';
 import { getJob } from './jobs';
 import { parseJobSnapshot } from '../../shared/jobTemplates';
+import { getInspection } from './inspections';
+import { INSPECTION_REPEAT_LABELS, isInspectionRepeat } from '../../shared/inspections';
 
 function escapeHtml(s: string): string {
   return String(s || '')
@@ -699,6 +701,43 @@ export function renderJobWorkOrderHtml(
     <p><b>Work order notes:</b> ${escapeHtml(job.work_order_notes || '')}</p>
     ${fields ? `<table><tr><th>Field</th><th>Value</th></tr>${fields}</table>` : ''}
     ${checklist ? `<p><b>Checklist</b></p><ul>${checklist}</ul>` : ''}
+  </div>`;
+}
+
+export function renderInspectionReportHtml(
+  taskNo: number,
+  db: Database.Database = getDb()
+): string {
+  const inspection = getInspection(taskNo, db);
+  if (!inspection) return '<div class="pp"><p>Inspection not found.</p></div>';
+  const biz = getBusiness(inspection.business_id, db)!;
+  const snap = inspection.snapshot;
+  const repeat = isInspectionRepeat(inspection.repeat_rule)
+    ? INSPECTION_REPEAT_LABELS[inspection.repeat_rule]
+    : 'Once';
+  const rows = snap.checklist
+    .map(
+      (item) =>
+        `<tr><td>${escapeHtml(item.text)}</td><td>${escapeHtml(item.result || '')}</td><td>${escapeHtml(item.note || '')}</td><td>${item.photo_id ? 'Yes' : ''}</td><td>${item.job_no ? `#${item.job_no}` : ''}</td></tr>`
+    )
+    .join('');
+  const fields = snap.custom_fields
+    .map(
+      (field) =>
+        `<tr><td>${escapeHtml(field.label)}</td><td>${escapeHtml(snap.values[field.id] || '')}</td></tr>`
+    )
+    .join('');
+  return `<div class="pp">
+    <div class="tt">INSPECTION REPORT</div>
+    <div class="sb">${escapeHtml(biz.name)}</div>
+    <p><b>Inspection #${inspection.task_no}</b></p>
+    <p><b>Template:</b> ${escapeHtml(inspection.template_name || inspection.summary)}<br>
+    <b>Property:</b> ${escapeHtml(inspection.property_address || '')}<br>
+    <b>Inspector:</b> ${escapeHtml(inspection.assignee || '')}<br>
+    <b>Date:</b> ${formatDateAU(inspection.due_date)}${inspection.due_time ? ` ${escapeHtml(inspection.due_time)}` : ''}<br>
+    <b>Repeat:</b> ${escapeHtml(repeat)}</p>
+    ${fields ? `<table><tr><th>Field</th><th>Value</th></tr>${fields}</table>` : ''}
+    ${rows ? `<table><tr><th>Item</th><th>Result</th><th>Note</th><th>Photo</th><th>Job</th></tr>${rows}</table>` : '<p>No checklist items.</p>'}
   </div>`;
 }
 

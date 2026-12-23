@@ -187,6 +187,38 @@ interface WindowApi {
       payload: Record<string, unknown>
     ) => Promise<OkResult>;
     deletePreset: (id: number) => Promise<OkResult>;
+    getInspection: (no: number) => Promise<(Task & { snapshot?: unknown; photos?: unknown[] }) | null>;
+    saveInspection: (input: Record<string, unknown>) => Promise<OkResult<{ task?: Task }>>;
+    updateInspection: (
+      no: number,
+      input: Record<string, unknown>
+    ) => Promise<OkResult<{ task?: Task }>>;
+    rescheduleInspection: (
+      no: number,
+      dueDate: string,
+      dueTime: string
+    ) => Promise<OkResult<{ task?: Task }>>;
+    saveInspectionChecklist: (
+      no: number,
+      snapshot: Record<string, unknown>
+    ) => Promise<OkResult<{ task?: Task }>>;
+    completeInspection: (
+      no: number,
+      snapshot?: Record<string, unknown>
+    ) => Promise<OkResult<{ task?: Task; next_task_no?: number }>>;
+    cancelInspection: (no: number, reason: string) => Promise<OkResult<{ task?: Task }>>;
+    addInspectionPhoto: (
+      no: number,
+      itemId: string,
+      fileName: string,
+      fileBytes: Uint8Array
+    ) => Promise<OkResult<{ photo_id?: number; task?: Task }>>;
+    openInspectionPhoto: (id: number) => Promise<OkResult<{ path?: string }>>;
+    createJobFromFail: (
+      no: number,
+      itemId: string
+    ) => Promise<OkResult<{ job_no?: number; task?: Task }>>;
+    inspectionReportHtml: (no: number) => Promise<string>;
   };
   invoices: {
     listPage: (

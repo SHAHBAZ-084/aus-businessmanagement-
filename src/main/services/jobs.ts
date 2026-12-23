@@ -401,6 +401,8 @@ export function createJob(
     quote_needed?: boolean | number;
     template_snapshot_json?: string;
     photos?: Array<{ fileName: string; fileBytes: Uint8Array; kind?: string }>;
+    inspection_task_no?: number | null;
+    inspection_item_id?: string;
   },
   db: Database.Database = getDb()
 ): { ok: boolean; error?: string; job?: Job; warnings?: string[] } {
@@ -500,6 +502,11 @@ export function createJob(
       quoteNeeded,
       snapshot
     );
+    if (input.inspection_task_no) {
+      db.prepare(
+        'UPDATE jobs SET inspection_task_no = ?, inspection_item_id = ? WHERE job_no = ?'
+      ).run(input.inspection_task_no, String(input.inspection_item_id || ''), no);
+    }
     if (status === 3 && input.assigned_contact_id) {
       createLinkedTask(
         {
@@ -734,6 +741,8 @@ export function advanceJob(
 
 const TASK_LIST_COLS = `t.task_no, t.business_id, t.summary, t.property_id, t.contact_id,
   t.assignee_contact_id, t.due_date, t.due_hour, t.status, t.priority, t.job_no,
+  t.kind, t.template_id, t.template_name, t.template_snapshot_json, t.repeat_rule,
+  t.series_id, t.next_created, t.due_time, t.cancel_reason,
   j.status AS job_status,
   COALESCE(ac.name, CASE WHEN t.assignee_contact_id IS NULL THEN 'Admin' ELSE t.assignee END) AS assignee,
   p.address AS property_address,
@@ -867,6 +876,12 @@ export function saveTask(
   );
 
   if (input.task_no) {
+    const existing = db.prepare('SELECT kind FROM tasks WHERE task_no = ?').get(input.task_no) as
+      | { kind?: string }
+      | undefined;
+    if (existing?.kind === 'inspection') {
+      return { ok: false, error: 'Use the inspection form to edit this inspection' };
+    }
     db.prepare(
       `UPDATE tasks
        SET summary = ?, property_id = ?, contact_id = ?, assignee = '',
@@ -919,7 +934,13 @@ export function setTaskStatus(
   taskNo: number,
   status: number,
   db: Database.Database = getDb()
-): { ok: boolean; task?: Task } {
+): { ok: boolean; error?: string; task?: Task } {
+  const current = db.prepare('SELECT * FROM tasks WHERE task_no = ?').get(taskNo) as Task | undefined;
+  if (!current) return { ok: false, error: 'Task not found' };
+  if (current.kind === 'inspection') {
+    return { ok: false, error: 'Use the inspection actions to complete or cancel this inspection' };
+  }
+  if (status < 0 || status > 3) return { ok: false, error: 'Choose a task status' };
   db.prepare('UPDATE tasks SET status = ? WHERE task_no = ?').run(status, taskNo);
   const t = db.prepare('SELECT * FROM tasks WHERE task_no = ?').get(taskNo) as Task;
   if (t) {

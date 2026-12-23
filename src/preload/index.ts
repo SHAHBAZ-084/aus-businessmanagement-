@@ -121,6 +121,24 @@ const api = {
     savePreset: (businessId: number, name: string, payload: Record<string, unknown>) =>
       ipcRenderer.invoke('tasks:savePreset', businessId, name, payload),
     deletePreset: (id: number) => ipcRenderer.invoke('tasks:deletePreset', id),
+    getInspection: (no: number) => ipcRenderer.invoke('tasks:getInspection', no),
+    saveInspection: (input: Record<string, unknown>) => ipcRenderer.invoke('tasks:saveInspection', input),
+    updateInspection: (no: number, input: Record<string, unknown>) =>
+      ipcRenderer.invoke('tasks:updateInspection', no, input),
+    rescheduleInspection: (no: number, dueDate: string, dueTime: string) =>
+      ipcRenderer.invoke('tasks:rescheduleInspection', no, dueDate, dueTime),
+    saveInspectionChecklist: (no: number, snapshot: Record<string, unknown>) =>
+      ipcRenderer.invoke('tasks:saveInspectionChecklist', no, snapshot),
+    completeInspection: (no: number, snapshot?: Record<string, unknown>) =>
+      ipcRenderer.invoke('tasks:completeInspection', no, snapshot),
+    cancelInspection: (no: number, reason: string) =>
+      ipcRenderer.invoke('tasks:cancelInspection', no, reason),
+    addInspectionPhoto: (no: number, itemId: string, fileName: string, fileBytes: Uint8Array) =>
+      ipcRenderer.invoke('tasks:addInspectionPhoto', no, itemId, fileName, fileBytes),
+    openInspectionPhoto: (id: number) => ipcRenderer.invoke('tasks:openInspectionPhoto', id),
+    createJobFromFail: (no: number, itemId: string) =>
+      ipcRenderer.invoke('tasks:createJobFromFail', no, itemId),
+    inspectionReportHtml: (no: number) => ipcRenderer.invoke('tasks:inspectionReportHtml', no),
   },
   invoices: {
     listPage: (businessId: number, query?: Record<string, unknown>) =>

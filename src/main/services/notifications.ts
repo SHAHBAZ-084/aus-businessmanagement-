@@ -126,29 +126,31 @@ export function buildNotificationsForBusiness(
   // Tasks due / overdue
   const overdueTasks = db
     .prepare(
-      `SELECT task_no, summary FROM tasks
+      `SELECT task_no, summary, kind FROM tasks
        WHERE business_id = ? AND status < 3 AND due_date IS NOT NULL AND due_date < ?
          AND (job_no IS NULL OR NOT EXISTS (
            SELECT 1 FROM jobs hj WHERE hj.job_no = tasks.job_no AND hj.status IN (6, 7)
          ))
        ORDER BY due_date ASC LIMIT ?`
     )
-    .all(businessId, today, MAX_PER_GROUP) as Array<{ task_no: number; summary: string }>;
+    .all(businessId, today, MAX_PER_GROUP) as Array<{ task_no: number; summary: string; kind?: string }>;
   for (const t of overdueTasks) {
-    push('Jobs', 'Urgent', `Task overdue: ${t.summary}`, 'tasks');
+    const label = t.kind === 'inspection' ? 'Inspection overdue' : 'Task overdue';
+    push('Jobs', 'Urgent', `${label}: ${t.summary}`, 'tasks');
   }
   const todayTasks = db
     .prepare(
-      `SELECT task_no, summary FROM tasks
+      `SELECT task_no, summary, kind FROM tasks
        WHERE business_id = ? AND status < 3 AND due_date = ?
          AND (job_no IS NULL OR NOT EXISTS (
            SELECT 1 FROM jobs hj WHERE hj.job_no = tasks.job_no AND hj.status IN (6, 7)
          ))
        ORDER BY task_no ASC LIMIT ?`
     )
-    .all(businessId, today, MAX_PER_GROUP) as Array<{ task_no: number; summary: string }>;
+    .all(businessId, today, MAX_PER_GROUP) as Array<{ task_no: number; summary: string; kind?: string }>;
   for (const t of todayTasks) {
-    push('Jobs', 'Soon', `Task due today: ${t.summary}`, 'tasks');
+    const label = t.kind === 'inspection' ? 'Inspection due today' : 'Task due today';
+    push('Jobs', 'Soon', `${label}: ${t.summary}`, 'tasks');
   }
 
   // Jobs needing action — status filter in SQL
