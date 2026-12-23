@@ -1,20 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatDateAU, formatMoney, getTodayISO } from '../../shared/calc';
-import { JOB_STATUSES, PRIORITIES_JOB } from '../../shared/constants';
+import { JOB_STATUSES } from '../../shared/constants';
 import { TABLE_PAGE_SIZE } from '../../shared/paging';
 import { Job, Property } from '../../shared/types';
 import { AsyncSelect } from '../components/AsyncSelect';
 import { contactPickerLabel, makeContactLoadPage } from '../utils/asyncPickers';
 import { DataTable } from '../components/DataTable';
 import { TablePager } from '../components/TablePager';
-import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components/UI';
+import { FieldRow, Modal, Pill, StatBoxes, Tabs } from '../components/UI';
 import { JobTemplateRow, JobTemplatesModal } from '../components/JobTemplatesModal';
+import {
+  JobFormFields,
+  type JobFormState,
+  type PendingJobPhoto,
+} from '../components/JobFormFields';
 import {
   buildJobSnapshot,
   emptyFieldValues,
   missingRequiredFields,
   normalizeChecklist,
   normalizeCustomFields,
+  parseJobSnapshot,
   templateFieldsWereTyped,
   type JobChecklistItem,
   type JobCustomField,
@@ -38,7 +44,9 @@ export function JobsPage() {
   const [statusCounts, setStatusCounts] = useState<number[]>([0, 0, 0, 0, 0, 0, 0, 0]);
   const [filter, setFilter] = useState('');
   const [newOpen, setNewOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
   const [activeJob, setActiveJob] = useState<Job | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
   const [properties, setProperties] = useState<Property[]>([]);
   const [assignLabel, setAssignLabel] = useState('');
   const [formAssignLabel, setFormAssignLabel] = useState('');
@@ -55,12 +63,11 @@ export function JobsPage() {
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [templateName, setTemplateName] = useState('');
   const [selectedPreset, setSelectedPreset] = useState(0);
-  const [pendingPhotos, setPendingPhotos] = useState<
-    Array<{ fileName: string; fileBytes: Uint8Array }>
-  >([]);
-  const [form, setForm] = useState({
+  const [pendingPhotos, setPendingPhotos] = useState<PendingJobPhoto[]>([]);
+  const emptyForm = (): JobFormState => ({
     property_id: 0,
-    assigned_contact_id: null as number | null,
+    assigned_contact_id: null,
+    start_date: '',
     due_date: '',
     priority: settings?.default_job_priority || 'Medium',
     summary: '',
@@ -71,6 +78,7 @@ export function JobsPage() {
     quote_needed: true,
     estimated_hours: '',
   });
+  const [form, setForm] = useState<JobFormState>(emptyForm);
 
   const tab = tabs.jb || 'Active';
   const biz = businesses.find((b) => b.id === activeBusinessId);
@@ -146,6 +154,107 @@ export function JobsPage() {
     setReport(j?.completion_report || '');
     const billTotal = (j as { linked_bills_total_cents?: number })?.linked_bills_total_cents ?? 0;
     setCost(billTotal ? String(billTotal / 100) : '');
+    const snap = parseJobSnapshot(j?.template_snapshot_json);
+    setCustomFields(snap.custom_fields);
+    setFieldValues(snap.values);
+    setChecklist(snap.checklist);
+    setCancelReason('');
+  };
+
+  const startEdit = async () => {
+    if (!activeJob) return;
+    const j = await window.api.jobs.get(activeJob.job_no);
+    if (!j) return;
+    setForm({
+      property_id: j.property_id,
+      assigned_contact_id: j.assigned_contact_id,
+      start_date: j.start_date || '',
+      due_date: j.due_date || '',
+      estimated_hours: j.estimated_hours ? String(j.estimated_hours) : '',
+      priority: j.priority,
+      summary: j.summary,
+      description: j.description,
+      reported_by: j.reported_by,
+      access: j.access,
+      work_order_notes: j.work_order_notes,
+      quote_needed: Number(j.quote_needed ?? 1) === 1,
+    });
+    setFormAssignLabel(j.assigned_name || '');
+    const snap = parseJobSnapshot(j.template_snapshot_json);
+    setCustomFields(snap.custom_fields);
+    setFieldValues(snap.values);
+    setChecklist(snap.checklist);
+    setPendingPhotos([]);
+    setEditOpen(true);
+  };
+
+  const saveEdit = async () => {
+    if (!activeJob) return;
+    if (!form.summary.trim() || !form.property_id) {
+      showToast('Choose a property and type a summary');
+      return;
+    }
+    const requiredError = missingRequiredFields(customFields, fieldValues);
+    if (requiredError) {
+      showToast(requiredError);
+      return;
+    }
+    const snap = parseJobSnapshot(activeJob.template_snapshot_json);
+    const res = await window.api.jobs.update(activeJob.job_no, {
+      ...form,
+      estimated_hours: Number(form.estimated_hours || 0),
+      quote_needed: form.quote_needed ? 1 : 0,
+      template_snapshot_json: JSON.stringify(
+        buildJobSnapshot(
+          {
+            name: snap.name || activeJob.template_name,
+            job_type: snap.job_type,
+            custom_fields: customFields,
+            checklist,
+          },
+          fieldValues,
+          checklist
+        )
+      ),
+    });
+    if (!res.ok) {
+      showToast(res.error || 'Could not save job');
+      return;
+    }
+    if (pendingPhotos.length) {
+      const photos = await window.api.jobs.addPhotos(activeJob.job_no, pendingPhotos);
+      if (!photos.ok) {
+        showToast(photos.error || 'Could not add photos');
+        return;
+      }
+    }
+    setEditOpen(false);
+    setPendingPhotos([]);
+    bumpRefresh();
+    await openJob(activeJob.job_no);
+    showToast('Job saved');
+  };
+
+  const saveChecklist = async (next: JobChecklistItem[]) => {
+    if (!activeJob) return;
+    setChecklist(next);
+    const snap = parseJobSnapshot(activeJob.template_snapshot_json);
+    const res = await window.api.jobs.update(activeJob.job_no, {
+      template_snapshot_json: JSON.stringify(
+        buildJobSnapshot(
+          {
+            name: snap.name || activeJob.template_name,
+            job_type: snap.job_type,
+            custom_fields: customFields,
+            checklist: next,
+          },
+          fieldValues,
+          next
+        )
+      ),
+    });
+    if (!res.ok) showToast(res.error || 'Could not save checklist');
+    else await openJob(activeJob.job_no);
   };
 
   const advance = async () => {
@@ -355,7 +464,20 @@ export function JobsPage() {
         />
       </div>
       <div className="row">
-        <button type="button" className="b pl" onClick={() => setNewOpen(true)}>
+        <button
+          type="button"
+          className="b pl"
+          onClick={() => {
+            setForm(emptyForm());
+            setFormAssignLabel('');
+            setSelectedPreset(0);
+            setCustomFields([]);
+            setFieldValues({});
+            setChecklist([]);
+            setPendingPhotos([]);
+            setNewOpen(true);
+          }}
+        >
           + New Job
         </button>
         <button type="button" className="b ol" onClick={() => setTemplatesOpen(true)}>
@@ -442,215 +564,38 @@ export function JobsPage() {
             </>
           }
         >
-          <FieldRow label="Template">
-            <select
-              className="in"
-              value={selectedPreset || ''}
-              onChange={(e) => applyPreset(Number(e.target.value))}
-            >
-              <option value="">None</option>
-              {presets.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </FieldRow>
-          <div className="cl" style={{ gridTemplateColumns: '1fr 1fr' }}>
-            <div>
-              <FieldRow label="Property *">
+          <JobFormFields
+            form={form}
+            setForm={setForm}
+            properties={properties}
+            formAssignLabel={formAssignLabel}
+            setFormAssignLabel={setFormAssignLabel}
+            loadAssignees={loadAssignees}
+            customFields={customFields}
+            fieldValues={fieldValues}
+            setFieldValues={setFieldValues}
+            checklist={checklist}
+            setChecklist={setChecklist}
+            pendingPhotos={pendingPhotos}
+            setPendingPhotos={setPendingPhotos}
+            showToast={showToast}
+            templateSelect={
+              <FieldRow label="Template">
                 <select
                   className="in"
-                  value={form.property_id || ''}
-                  onChange={(e) =>
-                    setForm({ ...form, property_id: Number(e.target.value) })
-                  }
+                  value={selectedPreset || ''}
+                  onChange={(e) => applyPreset(Number(e.target.value))}
                 >
-                  <option value="">Select or search...</option>
-                  {properties.map((p) => (
+                  <option value="">None</option>
+                  {presets.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.address}
+                      {p.name}
                     </option>
                   ))}
                 </select>
               </FieldRow>
-              <FieldRow label="Assign to">
-                <AsyncSelect
-                  value={form.assigned_contact_id}
-                  label={formAssignLabel}
-                  placeholder="Unassigned"
-                  loadPage={loadAssignees}
-                  onChange={(id, item) => {
-                    setForm({
-                      ...form,
-                      assigned_contact_id: id != null ? Number(id) : null,
-                    });
-                    setFormAssignLabel(item?.label || '');
-                  }}
-                />
-              </FieldRow>
-              <FieldRow label="Due by">
-                <input
-                  className="in"
-                  type="date"
-                  value={form.due_date}
-                  onChange={(e) => setForm({ ...form, due_date: e.target.value })}
-                />
-              </FieldRow>
-              <b>Priority *</b>
-              <Segmented
-                options={[...PRIORITIES_JOB]}
-                value={form.priority}
-                onChange={(v) => setForm({ ...form, priority: v })}
-              />
-              <FieldRow label="Quote needed">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={form.quote_needed}
-                    onChange={(e) => setForm({ ...form, quote_needed: e.target.checked })}
-                  />{' '}
-                  Ask for a quote before assigning
-                </label>
-              </FieldRow>
-              <FieldRow label="Summary *">
-                <input
-                  className="in"
-                  value={form.summary}
-                  onChange={(e) => setForm({ ...form, summary: e.target.value })}
-                />
-              </FieldRow>
-              <textarea
-                className="in"
-                placeholder="Description"
-                value={form.description}
-                onChange={(e) => setForm({ ...form, description: e.target.value })}
-              />
-            </div>
-            <div>
-              <FieldRow label="Reported by *">
-                <select
-                  className="in"
-                  value={form.reported_by}
-                  onChange={(e) => setForm({ ...form, reported_by: e.target.value })}
-                >
-                  <option>Client</option>
-                  <option>Owner</option>
-                  <option>Staff</option>
-                </select>
-              </FieldRow>
-              <FieldRow label="Access *">
-                <select
-                  className="in"
-                  value={form.access}
-                  onChange={(e) => setForm({ ...form, access: e.target.value })}
-                >
-                  <option>Client</option>
-                  <option>Key held</option>
-                  <option>Tenant</option>
-                </select>
-              </FieldRow>
-              <b>Work order notes</b>
-              <textarea
-                className="in"
-                placeholder="Contractor instructions"
-                value={form.work_order_notes}
-                onChange={(e) => setForm({ ...form, work_order_notes: e.target.value })}
-              />
-            </div>
-          </div>
-          {customFields.length ? (
-            <>
-              <h2 className="sc">Template fields</h2>
-              {customFields.map((field) => (
-                <FieldRow key={field.id} label={`${field.label}${field.required ? ' *' : ''}`}>
-                  {field.type === 'yesno' ? (
-                    <select
-                      className="in"
-                      value={fieldValues[field.id] || ''}
-                      onChange={(e) =>
-                        setFieldValues({ ...fieldValues, [field.id]: e.target.value })
-                      }
-                    >
-                      <option value="">Select</option>
-                      <option value="Yes">Yes</option>
-                      <option value="No">No</option>
-                    </select>
-                  ) : field.type === 'dropdown' ? (
-                    <select
-                      className="in"
-                      value={fieldValues[field.id] || ''}
-                      onChange={(e) =>
-                        setFieldValues({ ...fieldValues, [field.id]: e.target.value })
-                      }
-                    >
-                      <option value="">Select</option>
-                      {(field.options || []).map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      className="in"
-                      type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
-                      value={fieldValues[field.id] || ''}
-                      onChange={(e) =>
-                        setFieldValues({ ...fieldValues, [field.id]: e.target.value })
-                      }
-                    />
-                  )}
-                </FieldRow>
-              ))}
-            </>
-          ) : null}
-          {checklist.length ? (
-            <>
-              <h2 className="sc">Checklist</h2>
-              {checklist.map((item) => (
-                <p key={item.id}>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(item.done)}
-                      onChange={(e) =>
-                        setChecklist(
-                          checklist.map((row) =>
-                            row.id === item.id ? { ...row, done: e.target.checked } : row
-                          )
-                        )
-                      }
-                    />{' '}
-                    {item.text}
-                  </label>
-                </p>
-              ))}
-            </>
-          ) : null}
-          <FieldRow label="Photos">
-            <input
-              type="file"
-              accept="image/*"
-              multiple
-              onChange={async (e) => {
-                const files = e.target.files;
-                if (!files?.length) return;
-                const next: Array<{ fileName: string; fileBytes: Uint8Array }> = [];
-                for (const f of Array.from(files)) {
-                  next.push({
-                    fileName: f.name,
-                    fileBytes: new Uint8Array(await f.arrayBuffer()),
-                  });
-                }
-                setPendingPhotos((prev) => [...prev, ...next]);
-                e.target.value = '';
-              }}
-            />
-            {pendingPhotos.length ? (
-              <p className="mu">{pendingPhotos.length} photo(s) attached</p>
-            ) : null}
-          </FieldRow>
+            }
+          />
           <div className="row">
             <input
               className="in"
@@ -663,6 +608,41 @@ export function JobsPage() {
               Save template
             </button>
           </div>
+        </Modal>
+      ) : null}
+
+      {editOpen && activeJob ? (
+        <Modal
+          title={`Edit job #${activeJob.job_no}`}
+          onClose={() => setEditOpen(false)}
+          width={860}
+          footer={
+            <>
+              <button type="button" className="b ol" onClick={() => setEditOpen(false)}>
+                Don’t Save
+              </button>
+              <button type="button" className="b bl" onClick={() => void saveEdit()}>
+                Save
+              </button>
+            </>
+          }
+        >
+          <JobFormFields
+            form={form}
+            setForm={setForm}
+            properties={properties}
+            formAssignLabel={formAssignLabel}
+            setFormAssignLabel={setFormAssignLabel}
+            loadAssignees={loadAssignees}
+            customFields={customFields}
+            fieldValues={fieldValues}
+            setFieldValues={setFieldValues}
+            checklist={checklist}
+            setChecklist={setChecklist}
+            pendingPhotos={pendingPhotos}
+            setPendingPhotos={setPendingPhotos}
+            showToast={showToast}
+          />
         </Modal>
       ) : null}
 
@@ -728,17 +708,163 @@ export function JobsPage() {
               </tr>
             </tbody>
           </table>
-          {(activeJob as Job & { photos?: string[] }).photos?.length ? (
+          {customFields.length ? (
             <>
-              <h2 className="sc">Photos</h2>
-              <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
-                {(activeJob as Job & { photos: string[] }).photos.map((p) => (
-                  <span key={p} className="mu" style={{ fontSize: 12 }}>
-                    {p.split(/[/\\]/).pop()}
-                  </span>
-                ))}
-              </div>
+              <h2 className="sc">Template fields</h2>
+              {customFields.map((field) => (
+                <p key={field.id}>
+                  <b>{field.label}:</b> {fieldValues[field.id] || '–'}
+                </p>
+              ))}
             </>
+          ) : null}
+          {checklist.length ? (
+            <>
+              <h2 className="sc">Checklist</h2>
+              {checklist.map((item) => (
+                <p key={item.id}>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(item.done)}
+                      disabled={activeJob.status === 5 || activeJob.status === 7}
+                      onChange={(e) =>
+                        void saveChecklist(
+                          checklist.map((row) =>
+                            row.id === item.id ? { ...row, done: e.target.checked } : row
+                          )
+                        )
+                      }
+                    />{' '}
+                    {item.text}
+                  </label>
+                </p>
+              ))}
+            </>
+          ) : null}
+          {(activeJob as Job & { photo_rows?: Array<{ id: number; file_path: string; kind: string }> })
+            .photo_rows?.length ? (
+            <>
+              <h2 className="sc">Before photos</h2>
+              {(
+                activeJob as Job & {
+                  photo_rows: Array<{ id: number; file_path: string; kind: string }>;
+                }
+              ).photo_rows
+                .filter((photo) => photo.kind !== 'after')
+                .map((photo) => (
+                  <p key={photo.id}>
+                    <button
+                      type="button"
+                      className="b ol"
+                      onClick={async () => {
+                        const res = await window.api.jobs.openPhoto(photo.id);
+                        if (!res.ok) showToast(res.error || 'Could not open photo');
+                      }}
+                    >
+                      Open {photo.file_path.split(/[/\\]/).pop()}
+                    </button>
+                  </p>
+                ))}
+              <h2 className="sc">After photos</h2>
+              {(
+                activeJob as Job & {
+                  photo_rows: Array<{ id: number; file_path: string; kind: string }>;
+                }
+              ).photo_rows
+                .filter((photo) => photo.kind === 'after')
+                .map((photo) => (
+                  <p key={photo.id}>
+                    <button
+                      type="button"
+                      className="b ol"
+                      onClick={async () => {
+                        const res = await window.api.jobs.openPhoto(photo.id);
+                        if (!res.ok) showToast(res.error || 'Could not open photo');
+                      }}
+                    >
+                      Open {photo.file_path.split(/[/\\]/).pop()}
+                    </button>
+                  </p>
+                ))}
+            </>
+          ) : null}
+          {activeJob.status !== 5 && activeJob.status !== 7 ? (
+            <div className="row" style={{ marginBottom: 8 }}>
+              <button type="button" className="b ol" onClick={() => void startEdit()}>
+                Edit
+              </button>
+              {activeJob.status === 6 ? (
+                <button
+                  type="button"
+                  className="b ol"
+                  onClick={async () => {
+                    const res = await window.api.jobs.resume(activeJob.job_no);
+                    if (!res.ok) {
+                      showToast(res.error || 'Could not resume');
+                      return;
+                    }
+                    bumpRefresh();
+                    await openJob(activeJob.job_no);
+                  }}
+                >
+                  Resume
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="b ol"
+                  onClick={async () => {
+                    const res = await window.api.jobs.hold(activeJob.job_no);
+                    if (!res.ok) {
+                      showToast(res.error || 'Could not put on hold');
+                      return;
+                    }
+                    bumpRefresh();
+                    await openJob(activeJob.job_no);
+                  }}
+                >
+                  On hold
+                </button>
+              )}
+            </div>
+          ) : null}
+          {activeJob.status !== 5 && activeJob.status !== 7 ? (
+            <FieldRow label="Cancel reason">
+              <div className="row">
+                <input
+                  className="in"
+                  style={{ flex: 1 }}
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="b ol"
+                  onClick={async () => {
+                    const linked = (
+                      activeJob as Job & { linked_bills?: Array<{ bill_no: number }> }
+                    ).linked_bills;
+                    if (linked?.length) {
+                      const ok = window.confirm(
+                        'This job has linked bills. Cancelling keeps the bills. Continue?'
+                      );
+                      if (!ok) return;
+                    }
+                    const res = await window.api.jobs.cancel(activeJob.job_no, cancelReason);
+                    if (!res.ok) {
+                      showToast(res.error || 'Could not cancel');
+                      return;
+                    }
+                    if (res.warning) showToast(res.warning);
+                    bumpRefresh();
+                    setActiveJob(null);
+                  }}
+                >
+                  Cancel job
+                </button>
+              </div>
+            </FieldRow>
           ) : null}
           <h2 className="sc">Next step</h2>
           {activeJob.status === 0 ? (

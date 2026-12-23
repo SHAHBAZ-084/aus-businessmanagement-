@@ -106,6 +106,37 @@ export function buildJobSnapshot(
   };
 }
 
+export function parseJobSnapshot(raw: string | null | undefined): {
+  name: string;
+  job_type: string;
+  custom_fields: JobCustomField[];
+  values: Record<string, string>;
+  checklist: JobChecklistItem[];
+} {
+  try {
+    const parsed = JSON.parse(raw || '{}') as Record<string, unknown>;
+    const custom_fields = normalizeCustomFields(parsed.custom_fields);
+    const values =
+      parsed.values && typeof parsed.values === 'object'
+        ? Object.fromEntries(
+            Object.entries(parsed.values as Record<string, unknown>).map(([key, value]) => [
+              key,
+              String(value ?? ''),
+            ])
+          )
+        : emptyFieldValues(custom_fields);
+    return {
+      name: String(parsed.name || ''),
+      job_type: String(parsed.job_type || ''),
+      custom_fields,
+      values,
+      checklist: normalizeChecklist(parsed.checklist),
+    };
+  } catch {
+    return { name: '', job_type: '', custom_fields: [], values: {}, checklist: [] };
+  }
+}
+
 export function missingRequiredFields(
   fields: JobCustomField[],
   values: Record<string, string>

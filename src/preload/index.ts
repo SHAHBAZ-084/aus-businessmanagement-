@@ -106,6 +106,8 @@ const api = {
     saveTemplate: (input: Record<string, unknown>) => ipcRenderer.invoke('jobs:saveTemplate', input),
     copyTemplate: (id: number) => ipcRenderer.invoke('jobs:copyTemplate', id),
     archiveTemplate: (id: number) => ipcRenderer.invoke('jobs:archiveTemplate', id),
+    addPhotos: (no: number, photos: Array<{ fileName: string; fileBytes: Uint8Array; kind?: string }>) =>
+      ipcRenderer.invoke('jobs:addPhotos', no, photos),
     openPhoto: (id: number) => ipcRenderer.invoke('jobs:openPhoto', id),
   },
   tasks: {

@@ -397,6 +397,11 @@ export function createJob(
   // File I/O outside the DB transaction
   const pendingPhotos: string[] = [];
   if (input.photos && input.photos.length > 0) {
+    for (const ph of input.photos) {
+      if (!isSafeJobPhotoName(ph.fileName)) {
+        return { ok: false, error: 'Only photo files can be attached' };
+      }
+    }
     const dir = path.join(getSubFilesDir('photos'), '..', 'jobs', `pending-${Date.now()}`);
     fs.mkdirSync(dir, { recursive: true });
     for (const ph of input.photos) {
@@ -1168,6 +1173,34 @@ export function cancelJob(
 }
 
 const SAFE_JOB_PHOTO = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']);
+
+function isSafeJobPhotoName(fileName: string): boolean {
+  return SAFE_JOB_PHOTO.has(path.extname(fileName || '').toLowerCase());
+}
+
+export function addJobPhotos(
+  jobNo: number,
+  photos: Array<{ fileName: string; fileBytes: Uint8Array; kind?: string }>,
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string; job?: ReturnType<typeof getJob> } {
+  const job = getJob(jobNo, db);
+  if (!job) return { ok: false, error: 'Job not found' };
+  if (!photos.length) return { ok: true, job };
+  for (const ph of photos) {
+    if (!isSafeJobPhotoName(ph.fileName)) {
+      return { ok: false, error: 'Only photo files can be attached' };
+    }
+  }
+  const dir = path.join(getSubFilesDir('photos'), '..', 'jobs', String(jobNo));
+  fs.mkdirSync(dir, { recursive: true });
+  const ins = db.prepare('INSERT INTO job_photos (job_no, file_path, kind) VALUES (?, ?, ?)');
+  for (const ph of photos) {
+    const fullPath = path.join(dir, `${Date.now()}-${path.basename(ph.fileName)}`);
+    fs.writeFileSync(fullPath, Buffer.from(ph.fileBytes));
+    ins.run(jobNo, fullPath, ph.kind === 'after' ? 'after' : 'before');
+  }
+  return { ok: true, job: getJob(jobNo, db) };
+}
 
 export function openJobPhoto(
   photoId: number,

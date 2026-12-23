@@ -165,6 +165,7 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   handle('jobs:saveTemplate', (_e, input) => jobSvc.saveJobTemplate(input));
   handle('jobs:copyTemplate', (_e, id: number) => jobSvc.copyJobTemplate(id));
   handle('jobs:archiveTemplate', (_e, id: number) => jobSvc.archiveJobTemplate(id));
+  handle('jobs:addPhotos', (_e, no: number, photos) => jobSvc.addJobPhotos(no, photos));
   handle('jobs:openPhoto', async (_e, id: number) => {
     const checked = jobSvc.openJobPhoto(id);
     if (!checked.ok || !checked.path) return checked;

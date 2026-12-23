@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { createTestDb } from './helpers/testDb';
 import {
+  addJobPhotos,
   advanceJob,
   archiveJobTemplate,
   cancelJob,
@@ -319,5 +320,67 @@ describe('jobs workflow services', () => {
       ctx.db
     );
     expect(custom.rows.some((row) => Number(row.cells[0]) === jobNo)).toBe(true);
+  });
+
+  it('rejects unsafe photos, stores before and after photos, and saves checklist ticks', () => {
+    const previous = process.env.PBM_DATA_DIR;
+    process.env.PBM_DATA_DIR = ctx.dir;
+    try {
+      const blocked = createJob(
+        {
+          property_id: 1,
+          summary: 'Unsafe photo',
+          photos: [{ fileName: 'notes.exe', fileBytes: new Uint8Array([1, 2, 3]) }],
+        },
+        ctx.db
+      );
+      expect(blocked.ok).toBe(false);
+
+      const created = createJob(
+        {
+          property_id: 1,
+          summary: 'Photo proof',
+          template_snapshot_json: JSON.stringify({
+            name: 'Clean',
+            custom_fields: [],
+            values: {},
+            checklist: [{ id: '1', text: 'Wipe benches', done: false }],
+          }),
+          photos: [
+            { fileName: 'before.jpg', fileBytes: new Uint8Array([1, 2, 3]), kind: 'before' },
+          ],
+        },
+        ctx.db
+      );
+      expect(created.ok).toBe(true);
+      const jobNo = created.job!.job_no;
+      const added = addJobPhotos(
+        jobNo,
+        [{ fileName: 'after.png', fileBytes: new Uint8Array([4, 5, 6]), kind: 'after' }],
+        ctx.db
+      );
+      expect(added.ok).toBe(true);
+      const rows = getJob(jobNo, ctx.db)?.photo_rows || [];
+      expect(rows.map((row) => row.kind).sort()).toEqual(['after', 'before']);
+      expect(openJobPhoto(rows[0].id, ctx.db).ok).toBe(true);
+
+      const ticked = updateJob(
+        jobNo,
+        {
+          template_snapshot_json: JSON.stringify({
+            name: 'Clean',
+            custom_fields: [],
+            values: {},
+            checklist: [{ id: '1', text: 'Wipe benches', done: true }],
+          }),
+        },
+        ctx.db
+      );
+      expect(ticked.ok).toBe(true);
+      expect(ticked.job?.template_snapshot_json).toContain('"done":true');
+    } finally {
+      if (previous == null) delete process.env.PBM_DATA_DIR;
+      else process.env.PBM_DATA_DIR = previous;
+    }
   });
 });

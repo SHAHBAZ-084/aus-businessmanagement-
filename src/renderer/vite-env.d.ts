@@ -159,6 +159,10 @@ interface WindowApi {
     saveTemplate: (input: Record<string, unknown>) => Promise<OkResult<{ id?: number }>>;
     copyTemplate: (id: number) => Promise<OkResult<{ id?: number }>>;
     archiveTemplate: (id: number) => Promise<OkResult>;
+    addPhotos: (
+      no: number,
+      photos: Array<{ fileName: string; fileBytes: Uint8Array; kind?: string }>
+    ) => Promise<OkResult<{ job?: Job }>>;
     openPhoto: (id: number) => Promise<OkResult<{ path?: string }>>;
   };
   tasks: {
