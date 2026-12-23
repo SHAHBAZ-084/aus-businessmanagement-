@@ -223,18 +223,22 @@ export function JobsPage() {
       const ok = window.confirm('The client approved the old amount. Change it?');
       if (!ok) return;
     }
-    const res = await window.api.jobs.updateQuote(activeJob.job_no, {
-      quote_amount_cents: cents,
-      quote_price_mode: quoteEditInc ? 'inclusive' : 'exclusive',
-    });
-    if (!res.ok) {
-      showToast(res.error || 'Could not save quote');
-      return;
+    try {
+      const res = await window.api.jobs.updateQuote(activeJob.job_no, {
+        quote_amount_cents: cents,
+        quote_price_mode: quoteEditInc ? 'inclusive' : 'exclusive',
+      });
+      if (!res.ok) {
+        showToast(res.error || 'Could not save quote');
+        return;
+      }
+      setQuoteEditOpen(false);
+      bumpRefresh();
+      await openJob(activeJob.job_no);
+      showToast('Quote saved');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not save quote');
     }
-    setQuoteEditOpen(false);
-    bumpRefresh();
-    await openJob(activeJob.job_no);
-    showToast('Quote saved');
   };
 
   const saveEdit = async () => {

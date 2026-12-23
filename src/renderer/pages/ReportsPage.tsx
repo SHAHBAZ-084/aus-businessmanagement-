@@ -1,6 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { DEFAULT_PAGE_SIZE, TABLE_PAGE_SIZE } from '../../shared/paging';
 import { AsyncSelect } from '../components/AsyncSelect';
 import { DataTable } from '../components/DataTable';
+import { TablePager } from '../components/TablePager';
 import { FieldRow, Tabs } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
 
@@ -56,6 +58,20 @@ const DATASET_COLUMNS: Record<ReportDataset, string[]> = {
 
 const FILTER_OPS: Array<'is' | 'contains' | 'gt' | 'lt'> = ['is', 'contains', 'gt', 'lt'];
 
+function escapeHtml(value: string | number) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safePdfFileName(businessName: string, reportTitle: string) {
+  const safe = (value: string) => value.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_');
+  return `${safe(businessName)}_${safe(reportTitle)}.pdf`;
+}
+
 function downloadReportCsv(
   fileTitle: string,
   columns: string[],
@@ -106,7 +122,12 @@ export function ReportsPage() {
     totals?: Record<string, number | string>;
     totalRowCount?: number;
   } | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(TABLE_PAGE_SIZE);
+  const [reportTotal, setReportTotal] = useState(0);
+  const [loadingPage, setLoadingPage] = useState(false);
+  const loadSeq = useRef(0);
+  const pageFilterKey = useRef('');
   const [folioId, setFolioId] = useState(0);
   const [folioLabel, setFolioLabel] = useState('');
   const [period, setPeriod] = useState('This Month');
@@ -133,56 +154,92 @@ export function ReportsPage() {
     if (listTab === 'Custom') loadSaved();
   }, [listTab, activeBusinessId]);
 
+  const filterKey = [
+    reportView.kind,
+    reportView.key || '',
+    activeBusinessId,
+    folioId,
+    period,
+    pageSize,
+    groupByColumn || '',
+    reportView.kind === 'custom' ? JSON.stringify(reportView.customDef || {}) : '',
+  ].join('|');
+
   useEffect(() => {
     if (reportView.kind === 'builder') {
       setBuilder(reportView.customDef ? (reportView.customDef as CustomDef) : emptyBuilder());
       setBuilderName('');
       setResult(null);
+      setReportTotal(0);
       return;
     }
-    if (reportView.kind === 'custom' && reportView.customDef) {
+    if (pageFilterKey.current !== filterKey) {
+      pageFilterKey.current = filterKey;
+      if (page !== 1) {
+        setPage(1);
+        return;
+      }
+    }
+    if (reportView.kind !== 'custom' && (reportView.kind !== 'standard' || !reportView.key)) {
       setResult(null);
-      void window.api.reports
-        .runCustom(reportView.customDef, activeBusinessId)
-        .then((r) => setResult(r));
+      setReportTotal(0);
       return;
     }
-    if (reportView.kind !== 'standard' || !reportView.key) {
-      setResult(null);
-      return;
-    }
-    void (async () => {
-      const key = reportView.key;
-      if (!key) return;
-      const filters: Record<string, unknown> = { period };
-      if (key === 'folio_ledger' && folioId) filters.contactId = folioId;
-      const r = await window.api.reports.run(key, activeBusinessId, filters);
-      setResult(r);
-    })();
-  }, [reportView, activeBusinessId, folioId, period]);
 
-  const loadMoreRows = async () => {
-    if (!result?.nextCursor || !reportView.key || loadingMore) return;
-    setLoadingMore(true);
-    try {
-      const filters: Record<string, unknown> = { period, cursor: result.nextCursor };
-      if (reportView.key === 'folio_ledger' && folioId) filters.contactId = folioId;
-      const page = await window.api.reports.run(reportView.key, activeBusinessId, filters);
-      setResult((prev) =>
-        prev
-          ? {
-              ...page,
-              rows: [...prev.rows, ...page.rows],
-              nextCursor: page.nextCursor,
-              totals: page.totals ?? prev.totals,
-              totalRowCount: page.totalRowCount ?? prev.totalRowCount,
-            }
-          : page
-      );
-    } finally {
-      setLoadingMore(false);
-    }
-  };
+    const seq = ++loadSeq.current;
+    setLoadingPage(true);
+    void (async () => {
+      try {
+        if (reportView.kind === 'custom' && reportView.customDef) {
+          const full = await window.api.reports.runCustom(reportView.customDef, activeBusinessId);
+          if (seq !== loadSeq.current) return;
+          const total = full.rows.length;
+          const pageCount = Math.max(1, Math.ceil(total / pageSize) || 1);
+          const safePage = Math.min(page, pageCount);
+          const start = (safePage - 1) * pageSize;
+          setReportTotal(total);
+          setResult({ ...full, rows: full.rows.slice(start, start + pageSize) });
+          return;
+        }
+
+        const key = reportView.key;
+        if (!key) return;
+        const filters: Record<string, unknown> = { period, limit: pageSize };
+        if (key === 'folio_ledger' && folioId) filters.contactId = folioId;
+
+        let cursor: string | null = null;
+        let pageResult = await window.api.reports.run(key, activeBusinessId, filters);
+        if (seq !== loadSeq.current) return;
+        const serverPaged =
+          Boolean(pageResult.nextCursor) ||
+          (pageResult.totalRowCount != null && pageResult.totalRowCount > pageResult.rows.length);
+
+        if (!serverPaged) {
+          const total = pageResult.totalRowCount ?? pageResult.rows.length;
+          const pageCount = Math.max(1, Math.ceil(total / pageSize) || 1);
+          const safePage = Math.min(page, pageCount);
+          const start = (safePage - 1) * pageSize;
+          setReportTotal(total);
+          setResult({
+            ...pageResult,
+            rows: pageResult.rows.slice(start, start + pageSize),
+          });
+          return;
+        }
+
+        for (let n = 2; n <= page; n++) {
+          if (!pageResult.nextCursor) break;
+          cursor = pageResult.nextCursor;
+          pageResult = await window.api.reports.run(key, activeBusinessId, { ...filters, cursor });
+          if (seq !== loadSeq.current) return;
+        }
+        setReportTotal(pageResult.totalRowCount ?? pageResult.rows.length);
+        setResult(pageResult);
+      } finally {
+        if (seq === loadSeq.current) setLoadingPage(false);
+      }
+    })();
+  }, [reportView, activeBusinessId, folioId, period, page, pageSize, filterKey]);
 
   const exportCurrent = async (kind: 'csv' | 'pdf' = 'csv') => {
     if (!result) return;
@@ -199,21 +256,59 @@ export function ReportsPage() {
         a.click();
         URL.revokeObjectURL(a.href);
       } else {
-        downloadReportCsv(`${biz?.name || 'Report'}_${title}`, result.columns, result.rows);
+        const full =
+          reportView.kind === 'custom' && reportView.customDef
+            ? await window.api.reports.runCustom(reportView.customDef, activeBusinessId)
+            : result;
+        downloadReportCsv(`${biz?.name || 'Report'}_${title}`, full.columns, full.rows);
       }
       showToast('CSV downloaded');
       return;
     }
     const headers = result.columns.map((c) => c.replace(/^>/, ''));
-    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title>
+    let rows = [...result.rows];
+    try {
+      if (reportView.kind === 'custom' && reportView.customDef) {
+        const full = await window.api.reports.runCustom(reportView.customDef, activeBusinessId);
+        rows = full.rows;
+      } else if (reportView.kind === 'standard' && reportView.key) {
+        const filters: Record<string, unknown> = { period };
+        if (reportView.key === 'folio_ledger' && folioId) filters.contactId = folioId;
+        const first = await window.api.reports.run(reportView.key, activeBusinessId, filters);
+        rows = [...first.rows];
+        let cursor = first.nextCursor || null;
+        for (let i = 0; cursor && i < 100000; i++) {
+          const next = await window.api.reports.run(reportView.key, activeBusinessId, {
+            ...filters,
+            cursor,
+          });
+          rows.push(...next.rows);
+          cursor = next.nextCursor || null;
+        }
+      }
+      const businessName = biz?.name || '';
+      const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
       <style>body{font-family:Segoe UI,sans-serif;padding:24px}table{border-collapse:collapse;width:100%}
       th,td{border:1px solid #ccc;padding:6px 8px;text-align:left;font-size:12px}th{background:#f3f3f3}</style></head>
-      <body><h1>${title}</h1><p>${biz?.name || ''}</p>
-      <table><thead><tr>${headers.map((h) => `<th>${h}</th>`).join('')}</tr></thead>
-      <tbody>${result.rows
-        .map((r) => `<tr>${r.cells.map((c) => `<td>${String(c ?? '')}</td>`).join('')}</tr>`)
+      <body><h1>${escapeHtml(title)}</h1><p>${escapeHtml(businessName)}</p>
+      <table><thead><tr>${headers.map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead>
+      <tbody>${rows
+        .map((r) => `<tr>${r.cells.map((c) => `<td>${escapeHtml(c ?? '')}</td>`).join('')}</tr>`)
         .join('')}</tbody></table></body></html>`;
-    await window.api.documents.print(html);
+      const res = await window.api.documents.savePdf(
+        html,
+        safePdfFileName(businessName || 'Report', title),
+        { landscape: result.columns.length > 6 }
+      );
+      if (res.canceled) return;
+      if (!res.ok) {
+        showToast(res.error || 'Could not save PDF');
+        return;
+      }
+      showToast('PDF saved');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not save PDF');
+    }
   };
 
   const datasetCols = useMemo(() => DATASET_COLUMNS[builder.dataset], [builder.dataset]);
@@ -424,23 +519,33 @@ export function ReportsPage() {
               </tbody>
             </table>
           </div>
-          {result.totals?.amount != null || result.totalRowCount != null ? (
+          {reportTotal > 0 || result.totals?.amount != null ? (
             <p className="mu" style={{ marginTop: 8 }}>
-              {result.totalRowCount != null ? `${result.rows.length} of ${result.totalRowCount} rows` : null}
+              {reportTotal > 0 ? `${reportTotal} rows` : null}
               {result.totals?.amount != null ? ` · Total ${String(result.totals.amount)}` : null}
             </p>
           ) : null}
-          {result.nextCursor ? (
-            <button
-              type="button"
-              className="b ol"
-              style={{ marginTop: 8 }}
-              disabled={loadingMore}
-              onClick={() => void loadMoreRows()}
-            >
-              {loadingMore ? 'Loading…' : 'Load more'}
-            </button>
-          ) : null}
+          <div className="row" style={{ marginTop: 8, alignItems: 'center' }}>
+            <label className="mu">
+              Rows{' '}
+              <select
+                className="in"
+                style={{ width: 80 }}
+                value={pageSize}
+                onChange={(e) => setPageSize(Number(e.target.value))}
+              >
+                <option value={TABLE_PAGE_SIZE}>{TABLE_PAGE_SIZE}</option>
+                <option value={DEFAULT_PAGE_SIZE}>{DEFAULT_PAGE_SIZE}</option>
+              </select>
+            </label>
+          </div>
+          <TablePager
+            page={page}
+            pageSize={pageSize}
+            total={reportTotal}
+            disabled={loadingPage}
+            onChange={setPage}
+          />
         </div>
       </>
     );

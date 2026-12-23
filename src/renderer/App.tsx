@@ -45,6 +45,7 @@ export default function App() {
   const toastText = useAppStore((s) => s.toastText);
   const bootstrap = useAppStore((s) => s.bootstrap);
   const module = useAppStore((s) => s.module);
+  const pageReset = useAppStore((s) => s.pageReset);
   const navigate = useAppStore((s) => s.navigate);
 
   useAutoLock();
@@ -87,7 +88,7 @@ export default function App() {
       <div className="wrap">
         <Sidebar />
         <main className="mn">
-          <ErrorBoundary resetKey={module} onBack={() => navigate('dash')}>
+          <ErrorBoundary resetKey={`${module}:${pageReset}`} onBack={() => navigate('dash')}>
             <ModuleView />
           </ErrorBoundary>
         </main>

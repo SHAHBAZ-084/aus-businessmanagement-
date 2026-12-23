@@ -28,6 +28,13 @@ export class ErrorBoundary extends React.Component<
           <div style={{ marginTop: 12 }}>
             <button
               type="button"
+              className="b ol"
+              onClick={() => this.setState({ error: null })}
+            >
+              Retry
+            </button>
+            <button
+              type="button"
               className="b bl"
               onClick={() => {
                 this.setState({ error: null });

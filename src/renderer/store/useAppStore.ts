@@ -33,6 +33,7 @@ interface AppState {
   showBusinessPicker: boolean;
   toastText: string | null;
   refreshTick: number;
+  pageReset: number;
 
   bootstrap: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -88,6 +89,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   showBusinessPicker: false,
   toastText: null,
   refreshTick: 0,
+  pageReset: 0,
 
   applyTheme: (theme: string) => {
     const de = document.documentElement;
@@ -158,16 +160,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       contactView: { kind: 'list' },
       accView: { kind: 'list' },
       reportView: { kind: 'list' },
+      pageReset: s.pageReset + 1,
     });
   },
 
   setAccSub: (accSub) =>
-    set({
+    set((s) => ({
       module: 'acc',
       accSub,
       adminUnlocked: false,
       accView: { kind: 'list' },
-    }),
+      pageReset: s.pageReset + 1,
+    })),
 
   setAdmSub: (admSub) => set({ admSub }),
   setPortSub: (portSub) => set({ portSub }),
