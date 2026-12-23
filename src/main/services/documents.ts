@@ -9,7 +9,7 @@ import { formatDateAU, formatDueDate, formatMoney } from '../../shared/calc';
 import { getBusiness } from './businesses';
 import { getAllSettings } from './settings';
 import { getInvoiceByNumber, getBill } from './accounts';
-import { invoiceBalanceCents, invoicePaidCents } from '../../shared/invoicePay';
+import { invoiceBalanceCents, invoiceIsPartiallyPaid, invoicePaidCents } from '../../shared/invoicePay';
 import { getPayslip } from './payroll';
 import { getContact } from './contacts';
 import { getInspection } from './inspections';
@@ -243,32 +243,31 @@ export function renderInvoiceHtml(
   // Totals match Add Invoice: Subtotal (ex GST), GST, Total — amounts flush with Amount column.
   const rates = Array.from(new Set(lines.filter((l) => l.rate_used > 0).map((l) => l.rate_used)));
   const rateLabel = rates.length === 1 ? `GST %${rates[0]}` : `GST %${settings.gst_pct}`;
+  const partialPayRows = invoiceIsPartiallyPaid(inv)
+    ? `
+        <tr><td colspan="3" class="r">Paid to date</td><td class="r">${formatMoney(invoicePaidCents(inv))}</td></tr>
+        <tr><td colspan="3" class="r"><b>Balance due</b></td><td class="r"><b>${formatMoney(invoiceBalanceCents(inv))}</b></td></tr>`
+    : '';
   let totalsHtml = '';
   if (inv.gst_cents > 0 && (isTaxIncluded ? settings.show_gst_on_docs : true)) {
     totalsHtml = `
       <table class="tot-table">
         <tr><td colspan="3" class="r">Subtotal</td><td class="r">${formatMoney(inv.net_cents)}</td></tr>
         <tr><td colspan="3" class="r">${rateLabel}</td><td class="r">${formatMoney(inv.gst_cents)}</td></tr>
-        <tr><td colspan="3" class="r"><b>Total</b></td><td class="r"><b>${formatMoney(inv.total_cents)}</b></td></tr>
-        <tr><td colspan="3" class="r">Paid to date</td><td class="r">${formatMoney(invoicePaidCents(inv))}</td></tr>
-        <tr><td colspan="3" class="r"><b>Balance due</b></td><td class="r"><b>${formatMoney(invoiceBalanceCents(inv))}</b></td></tr>
+        <tr><td colspan="3" class="r"><b>Total</b></td><td class="r"><b>${formatMoney(inv.total_cents)}</b></td></tr>${partialPayRows}
       </table>
     `;
   } else if (!isTaxIncluded && inv.gst_cents === 0) {
     totalsHtml = `
       <table class="tot-table">
         <tr><td colspan="3" class="r" style="color:#666;font-size:12px">Excludes taxes</td><td class="r"></td></tr>
-        <tr><td colspan="3" class="r"><b>Total</b></td><td class="r"><b>${formatMoney(inv.total_cents)}</b></td></tr>
-        <tr><td colspan="3" class="r">Paid to date</td><td class="r">${formatMoney(invoicePaidCents(inv))}</td></tr>
-        <tr><td colspan="3" class="r"><b>Balance due</b></td><td class="r"><b>${formatMoney(invoiceBalanceCents(inv))}</b></td></tr>
+        <tr><td colspan="3" class="r"><b>Total</b></td><td class="r"><b>${formatMoney(inv.total_cents)}</b></td></tr>${partialPayRows}
       </table>
     `;
   } else {
     totalsHtml = `
       <table class="tot-table">
-        <tr><td colspan="3" class="r"><b>Total</b></td><td class="r"><b>${formatMoney(inv.total_cents)}</b></td></tr>
-        <tr><td colspan="3" class="r">Paid to date</td><td class="r">${formatMoney(invoicePaidCents(inv))}</td></tr>
-        <tr><td colspan="3" class="r"><b>Balance due</b></td><td class="r"><b>${formatMoney(invoiceBalanceCents(inv))}</b></td></tr>
+        <tr><td colspan="3" class="r"><b>Total</b></td><td class="r"><b>${formatMoney(inv.total_cents)}</b></td></tr>${partialPayRows}
       </table>
     `;
   }

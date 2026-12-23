@@ -73,6 +73,9 @@ describe('partial invoice payments', () => {
     expect(inv.total_cents).toBe(10000);
     expect(inv.amount_paid_cents || 0).toBe(0);
     expect(inv.paid_date).toBeNull();
+    const htmlUnpaid = renderInvoiceHtml(inv.number, 1, undefined, db);
+    expect(htmlUnpaid).not.toContain('Paid to date');
+    expect(htmlUnpaid).not.toContain('Balance due');
 
     const gst1 = allocateReceiptGstCents(inv.total_cents, inv.gst_cents, 0, 3000);
     const gst2 = allocateReceiptGstCents(inv.total_cents, inv.gst_cents, 3000, 2000);
@@ -131,6 +134,9 @@ describe('partial invoice payments', () => {
     ).toHaveLength(3);
     expect(runReport('gst_summary', 1, {}, db).rows[0].cells[1]).toBe(formatMoney(gst1 + gst2 + gst3));
     expect(gst1 + gst2 + gst3).toBe(inv.gst_cents);
+    const htmlPaid = renderInvoiceHtml(inv.number, 1, undefined, db);
+    expect(htmlPaid).not.toContain('Paid to date');
+    expect(htmlPaid).not.toContain('Balance due');
 
     const receipts = db
       .prepare(
@@ -158,6 +164,11 @@ describe('partial invoice payments', () => {
       allocateReceiptGstCents(inv.total_cents, inv.gst_cents, 0, 3000) +
       allocateReceiptGstCents(inv.total_cents, inv.gst_cents, 3000, 5000);
     expect(runReport('gst_summary', 1, {}, db).rows[0].cells[1]).toBe(formatMoney(gstAfterReverse));
+    const htmlReversed = renderInvoiceHtml(inv.number, 1, undefined, db);
+    expect(htmlReversed).toContain('Paid to date');
+    expect(htmlReversed).toContain(formatMoney(8000));
+    expect(htmlReversed).toContain('Balance due');
+    expect(htmlReversed).toContain(formatMoney(2000));
 
     const over = receiveInvoicePayment(inv.number, 1, '2026-12-21', 2001, db);
     expect(over.ok).toBe(false);
