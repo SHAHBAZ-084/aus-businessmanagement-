@@ -30,6 +30,7 @@ describe('receiveInvoicePayment draft snapshot', () => {
         chart_account_id: acc.id,
         is_draft: true,
         price_mode: 'inclusive',
+        due_date: '2099-01-15',
         lines: [
           {
             description: 'Work',
@@ -80,6 +81,7 @@ describe('receiveInvoicePayment draft snapshot', () => {
         chart_account_id: acc.id,
         is_draft: true,
         price_mode: 'inclusive',
+        due_date: '2099-01-15',
         lines: [
           {
             description: 'Issued work',

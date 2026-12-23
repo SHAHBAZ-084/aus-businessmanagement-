@@ -4,8 +4,10 @@ import {
   addDaysISO,
   diffDaysISO,
   formatDateAU,
+  formatDueDate,
   formatMoney,
   getTodayISO,
+  isOverdueDueDate,
 } from '../../shared/calc';
 import { JOB_STATUSES, TASK_STATUSES } from '../../shared/constants';
 import { clampLimit, decodeCursor, encodeCursor } from '../../shared/paging';
@@ -72,7 +74,7 @@ export function getDashboardData(
       `SELECT
          COALESCE(SUM(CASE WHEN amount_paid_cents < total_cents AND is_draft = 0 THEN total_cents - amount_paid_cents ELSE 0 END), 0) AS invoices_due_cents,
          COALESCE(SUM(CASE WHEN amount_paid_cents < total_cents AND is_draft = 0 THEN 1 ELSE 0 END), 0) AS unpaid_issued,
-         COALESCE(SUM(CASE WHEN amount_paid_cents < total_cents AND is_draft = 0 AND due_date < ? THEN 1 ELSE 0 END), 0) AS overdue_count
+         COALESCE(SUM(CASE WHEN amount_paid_cents < total_cents AND is_draft = 0 AND due_date <> '' AND due_date < ? THEN 1 ELSE 0 END), 0) AS overdue_count
        FROM invoices WHERE business_id = ?`
     )
     .get(today, businessId) as {
@@ -85,7 +87,7 @@ export function getDashboardData(
     .prepare(
       `SELECT
          COALESCE(SUM(CASE WHEN paid_date IS NULL THEN total_cents ELSE 0 END), 0) AS bills_due_cents,
-         COALESCE(SUM(CASE WHEN paid_date IS NULL AND due_date < ? THEN 1 ELSE 0 END), 0) AS bills_overdue
+         COALESCE(SUM(CASE WHEN paid_date IS NULL AND due_date <> '' AND due_date < ? THEN 1 ELSE 0 END), 0) AS bills_overdue
        FROM bills WHERE business_id = ? AND voided_at IS NULL`
     )
     .get(today, businessId) as { bills_due_cents: number; bills_overdue: number };
@@ -518,7 +520,7 @@ export function runReport(
             `#${b.bill_no}`,
             String(b.supplier_name || ''),
             b.property_address ? String(b.property_address).split(',')[0] : '–',
-            formatDateAU(b.due_date as string),
+            formatDueDate(b.due_date as string),
             String(b.details || ''),
             formatMoney(Number(b.total_cents || 0)),
           ],
@@ -557,9 +559,9 @@ export function runReport(
           String(b.supplier_name || ''),
           b.property_address ? String(b.property_address).split(',')[0] : '–',
           String(b.reference || ''),
-          formatDateAU(b.due_date as string),
+          formatDueDate(b.due_date as string),
           String(b.details || ''),
-          b.paid_date ? 'Paid' : (b.due_date as string) < today ? 'Overdue' : 'Due',
+          b.paid_date ? 'Paid' : isOverdueDueDate(b.due_date as string, today) ? 'Overdue' : 'Due',
           formatMoney(Number(b.total_cents || 0)),
         ],
       })),
@@ -627,7 +629,7 @@ export function runReport(
       if (i.is_draft) return 'Draft';
       if (invoiceBalance(i) <= 0 && Number(i.total_cents || 0) > 0) return 'Paid';
       if (Number(i.amount_paid_cents || 0) > 0) return 'Partially paid';
-      return (i.due_date as string) < today ? 'Overdue' : 'Due';
+      return isOverdueDueDate(i.due_date as string, today) ? 'Overdue' : 'Due';
     };
 
     if (reportKey === 'invoices_paid') {
@@ -659,7 +661,7 @@ export function runReport(
           String(i.number),
           String(i.client_name || ''),
           i.property_address ? String(i.property_address).split(',')[0] : '–',
-          formatDateAU(i.due_date as string),
+          formatDueDate(i.due_date as string),
           getSt(i),
           formatMoney(Number(i.total_cents || 0)),
           formatMoney(invoiceBalance(i)),
@@ -1069,6 +1071,7 @@ export function runCustomReport(
       )
       .all(businessId) as Array<Record<string, unknown>>;
     rawRows.forEach((r) => {
+      r.Due = formatDueDate(String(r.Due || ''));
       r.Total = formatMoney(Number(r.Total || 0));
       r.PaidToDate = formatMoney(Number(r.PaidToDate || 0));
       r.Balance = formatMoney(Number(r.Balance || 0));
@@ -1082,6 +1085,7 @@ export function runCustomReport(
       )
       .all(businessId) as Array<Record<string, unknown>>;
     rawRows.forEach((r) => {
+      r.Due = formatDueDate(String(r.Due || ''));
       r.Amount = formatMoney(Number(r.Amount || 0));
     });
   } else if (definition.dataset === 'Transactions') {

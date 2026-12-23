@@ -3,7 +3,12 @@ import path from 'path';
 import Database from 'better-sqlite3';
 import { getDb, getSubFilesDir } from '../db';
 import { Bill, DocumentLineInput, Invoice, PriceMode, Transaction } from '../../shared/types';
-import { addDaysISO, calcDocumentLine, getTodayISO, sumDocumentLines } from '../../shared/calc';
+import {
+  calcDocumentLine,
+  getTodayISO,
+  isDueDateAfter,
+  sumDocumentLines,
+} from '../../shared/calc';
 import { formatCategoryInvoiceNumber, invoiceNumberingMode } from '../../shared/invoiceNumber';
 import {
   decodeCursor,
@@ -108,7 +113,7 @@ export function getInvoiceStats(
   const row = db
     .prepare(
       `SELECT
-         COALESCE(SUM(CASE WHEN is_draft = 0 AND amount_paid_cents < total_cents AND due_date < ? THEN 1 ELSE 0 END), 0) AS overdue,
+         COALESCE(SUM(CASE WHEN is_draft = 0 AND amount_paid_cents < total_cents AND due_date <> '' AND due_date < ? THEN 1 ELSE 0 END), 0) AS overdue,
          COALESCE(SUM(CASE WHEN is_draft = 0 AND amount_paid_cents < total_cents AND due_date >= ? THEN 1 ELSE 0 END), 0) AS due,
          COALESCE(SUM(CASE WHEN is_draft = 0 AND amount_paid_cents >= total_cents AND total_cents > 0 THEN 1 ELSE 0 END), 0) AS paid,
          COALESCE(SUM(CASE WHEN is_draft = 1 THEN 1 ELSE 0 END), 0) AS draft,
@@ -138,7 +143,7 @@ export function getBillStats(businessId: number, db: Database.Database = getDb()
   const row = db
     .prepare(
       `SELECT
-         COALESCE(SUM(CASE WHEN paid_date IS NULL AND due_date < ? THEN 1 ELSE 0 END), 0) AS overdue,
+         COALESCE(SUM(CASE WHEN paid_date IS NULL AND due_date <> '' AND due_date < ? THEN 1 ELSE 0 END), 0) AS overdue,
          COALESCE(SUM(CASE WHEN paid_date IS NULL AND due_date >= ? THEN 1 ELSE 0 END), 0) AS due,
          COALESCE(SUM(CASE WHEN paid_date IS NOT NULL THEN 1 ELSE 0 END), 0) AS paid,
          COALESCE(SUM(CASE WHEN paid_date IS NULL THEN total_cents ELSE 0 END), 0) AS total_due_cents
@@ -179,7 +184,8 @@ export function listInvoicesPage(
   } else if (status === 'Partially paid') {
     where += ' AND i.is_draft = 0 AND i.amount_paid_cents > 0 AND i.amount_paid_cents < i.total_cents';
   } else if (status === 'Overdue') {
-    where += ' AND i.amount_paid_cents < i.total_cents AND i.is_draft = 0 AND i.due_date < ?';
+    where +=
+      " AND i.amount_paid_cents < i.total_cents AND i.is_draft = 0 AND i.due_date <> '' AND i.due_date < ?";
     whereParams.push(today);
   } else if (status === 'Due') {
     // Due tab shows Due + Overdue unpaid issued invoices, including part-paid
@@ -312,6 +318,9 @@ export function createInvoice(
     property_id?: number | null;
     reference?: string;
     issue_date?: string;
+    due_date?: string;
+    /** Job, repeating, and on-charge drafts may be saved before a due date is chosen. */
+    allow_unset_due_date?: boolean;
     price_mode?: PriceMode;
     is_draft?: boolean;
     job_no?: number | null;
@@ -339,10 +348,15 @@ export function createInvoice(
   const priceMode: PriceMode = input.price_mode || settings.default_price_mode || 'inclusive';
   const issueDate = input.issue_date || getTodayISO();
   const client = db
-    .prepare('SELECT name, payment_terms_days FROM contacts WHERE id = ?')
-    .get(input.client_id) as { name: string; payment_terms_days: number | null } | undefined;
-  const terms = client?.payment_terms_days ?? Number(settings.payment_terms_days || 14);
-  const dueDate = addDaysISO(issueDate, terms);
+    .prepare('SELECT name FROM contacts WHERE id = ?')
+    .get(input.client_id) as { name: string } | undefined;
+  const dueResolved = resolveInvoiceDueDate(
+    issueDate,
+    input.due_date,
+    Boolean(input.allow_unset_due_date) && input.is_draft !== false
+  );
+  if (!dueResolved.ok) return { ok: false, error: dueResolved.error };
+  const dueDate = dueResolved.dueDate;
 
   const defaultGst = db
     .prepare("SELECT id FROM tax_codes WHERE name = 'GST' LIMIT 1")
@@ -469,6 +483,7 @@ export function updateDraftInvoice(
     property_id?: number | null;
     reference?: string;
     issue_date?: string;
+    due_date?: string;
     price_mode?: PriceMode;
     chart_account_id?: number | null;
     lines: Array<{
@@ -498,11 +513,9 @@ export function updateDraftInvoice(
   const settings = getAllSettings(db);
   const priceMode: PriceMode = input.price_mode || settings.default_price_mode || 'inclusive';
   const issueDate = input.issue_date || existing.issue_date || getTodayISO();
-  const client = db
-    .prepare('SELECT name, payment_terms_days FROM contacts WHERE id = ?')
-    .get(input.client_id) as { name: string; payment_terms_days: number | null } | undefined;
-  const terms = client?.payment_terms_days ?? Number(settings.payment_terms_days || 14);
-  const dueDate = addDaysISO(issueDate, terms);
+  const dueResolved = resolveInvoiceDueDate(issueDate, input.due_date, false);
+  if (!dueResolved.ok) return { ok: false, error: dueResolved.error };
+  const dueDate = dueResolved.dueDate;
   const defaultGst = db
     .prepare("SELECT id FROM tax_codes WHERE name = 'GST' LIMIT 1")
     .get() as { id: number } | undefined;
@@ -613,12 +626,59 @@ function issueInvoiceWithSnapshot(
   }
 }
 
+function resolveInvoiceDueDate(
+  issueDate: string,
+  dueDate: string | undefined,
+  allowUnset: boolean
+): { ok: true; dueDate: string } | { ok: false; error: string } {
+  const due = (dueDate || '').trim();
+  if (!due) {
+    if (allowUnset) return { ok: true, dueDate: '' };
+    return { ok: false, error: 'Choose a due date after the invoice date' };
+  }
+  if (!isDueDateAfter(issueDate, due)) {
+    return { ok: false, error: 'Due date must be after the invoice date' };
+  }
+  return { ok: true, dueDate: due };
+}
+
+function resolveMarkIssuedArgs(
+  dueDateOrDb?: string | Database.Database | null,
+  dbArg?: Database.Database
+): { dueDate: string | null; db: Database.Database } {
+  if (dueDateOrDb && typeof dueDateOrDb === 'object') {
+    return { dueDate: null, db: dueDateOrDb };
+  }
+  return {
+    dueDate: typeof dueDateOrDb === 'string' ? dueDateOrDb : null,
+    db: dbArg || getDb(),
+  };
+}
+
 export function markInvoiceIssued(
   invoiceNumber: string,
   businessId: number,
-  db: Database.Database = getDb()
-): { ok: boolean } {
+  dueDateOrDb?: string | Database.Database | null,
+  dbArg?: Database.Database
+): { ok: boolean; error?: string } {
+  const { dueDate, db } = resolveMarkIssuedArgs(dueDateOrDb, dbArg);
+  const inv = getInvoiceByNumber(invoiceNumber, businessId, db);
+  if (!inv) return { ok: false, error: 'Invoice not found' };
+  if (!inv.is_draft) return { ok: false, error: 'Invoice already issued' };
+
+  const chosen = (dueDate || '').trim() || inv.due_date || '';
+  if (!isDueDateAfter(inv.issue_date, chosen)) {
+    return { ok: false, error: 'Choose a due date after the invoice date' };
+  }
+
   db.transaction(() => {
+    if (chosen !== inv.due_date) {
+      db.prepare('UPDATE invoices SET due_date = ? WHERE number = ? AND business_id = ?').run(
+        chosen,
+        invoiceNumber,
+        businessId
+      );
+    }
     issueInvoiceWithSnapshot(invoiceNumber, businessId, db);
     addAudit(`Admin marked invoice ${invoiceNumber} sent`, businessId, db);
   })();
@@ -747,7 +807,8 @@ export function listInvoicesReport(
   } else if (status === 'Partially paid') {
     where += ' AND i.is_draft = 0 AND i.amount_paid_cents > 0 AND i.amount_paid_cents < i.total_cents';
   } else if (status === 'Overdue') {
-    where += ' AND i.amount_paid_cents < i.total_cents AND i.is_draft = 0 AND i.due_date < ?';
+    where +=
+      " AND i.amount_paid_cents < i.total_cents AND i.is_draft = 0 AND i.due_date <> '' AND i.due_date < ?";
     whereParams.push(today);
   } else if (status === 'Due') {
     where += ' AND i.amount_paid_cents < i.total_cents AND i.is_draft = 0';
@@ -821,7 +882,7 @@ export function listBillsPage(
   if (status === 'Paid') {
     where += ' AND b.paid_date IS NOT NULL';
   } else if (status === 'Overdue') {
-    where += ' AND b.paid_date IS NULL AND b.due_date < ?';
+    where += " AND b.paid_date IS NULL AND b.due_date <> '' AND b.due_date < ?";
     whereParams.push(today);
   } else if (status === 'Due') {
     where += ' AND b.paid_date IS NULL';
@@ -949,6 +1010,7 @@ export function saveBill(
     property_id?: number | null;
     reference?: string;
     created_date?: string;
+    due_date?: string;
     priority?: string;
     chart_account?: string;
     chart_account_id?: number | null;
@@ -990,8 +1052,11 @@ export function saveBill(
   const settings = getAllSettings(db);
   const priceMode: PriceMode = input.price_mode || settings.default_price_mode || 'inclusive';
   const createdDate = input.created_date || getTodayISO();
-  const dueDays = Number(settings.bill_default_due_days || 14);
-  const dueDate = addDaysISO(createdDate, dueDays);
+  const dueDate = (input.due_date || '').trim();
+  if (!dueDate) return { ok: false, error: 'Choose a due date after the bill date' };
+  if (!isDueDateAfter(createdDate, dueDate)) {
+    return { ok: false, error: 'Due date must be after the bill date' };
+  }
 
   const defaultGst = db
     .prepare("SELECT id FROM tax_codes WHERE name = 'GST' LIMIT 1")
@@ -1120,6 +1185,7 @@ export function saveBill(
             issue_date: createdDate,
             price_mode: priceMode,
             is_draft: true,
+            allow_unset_due_date: true,
             lines: computedLines.map((cl) => ({
               description: cl.description || 'On-charge',
               quantity: cl.quantity,

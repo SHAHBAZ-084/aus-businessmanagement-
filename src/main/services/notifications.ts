@@ -61,7 +61,7 @@ export function buildNotificationsForBusiness(
       `SELECT i.number, (i.total_cents - i.amount_paid_cents) AS balance_cents, c.name AS client_name
        FROM invoices i
        JOIN contacts c ON c.id = i.client_id
-       WHERE i.business_id = ? AND i.amount_paid_cents < i.total_cents AND i.is_draft = 0 AND i.due_date < ?
+       WHERE i.business_id = ? AND i.amount_paid_cents < i.total_cents AND i.is_draft = 0 AND i.due_date <> '' AND i.due_date < ?
        ORDER BY i.due_date ASC LIMIT ?`
     )
     .all(businessId, today, MAX_PER_GROUP) as Array<{
@@ -84,7 +84,7 @@ export function buildNotificationsForBusiness(
       `SELECT b.bill_no, b.total_cents, c.name AS supplier_name
        FROM bills b
        JOIN contacts c ON c.id = b.supplier_id
-       WHERE b.business_id = ? AND b.paid_date IS NULL AND b.due_date < ?
+       WHERE b.business_id = ? AND b.paid_date IS NULL AND b.due_date <> '' AND b.due_date < ?
        ORDER BY b.due_date ASC LIMIT ?`
     )
     .all(businessId, today, MAX_PER_GROUP) as Array<{
@@ -233,26 +233,6 @@ export function buildNotificationsForBusiness(
       push('People', 'Soon', `Payslips are due ${wd} ${d.getDate()} ${mon}`, 'accounts:payroll');
     }
 
-    // Employees missing tax scale (cheap COUNT, not full pay run)
-    const missingScale = (
-      db
-        .prepare(
-          `SELECT COUNT(*) AS c
-           FROM contacts c
-           LEFT JOIN employee_profiles ep ON ep.contact_id = c.id
-           WHERE c.business_id = ? AND c.type = 'Employee' AND c.archived = 0
-             AND (ep.tax_scale_id IS NULL OR ep.tax_scale_id = 0)`
-        )
-        .get(businessId) as { c: number }
-    ).c;
-    if (missingScale > 0) {
-      push(
-        'People',
-        'Soon',
-        `PAYG tax table is not set for ${missingScale} employee(s)`,
-        'accounts:payroll'
-      );
-    }
   }
 
   if (includeSystem) {

@@ -40,6 +40,7 @@ function issueInvoice(db: Database.Database, cents: number) {
       is_draft: true,
       price_mode: 'inclusive',
       issue_date: '2026-12-01',
+      due_date: '2026-12-20',
       lines: [
         {
           description: 'Partial pay work',

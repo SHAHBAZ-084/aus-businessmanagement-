@@ -25,7 +25,6 @@ import { getContact, computeEmployeeLeaveBalances } from './contacts';
 import { listItemsByKey } from './lists';
 import { listPublicHolidays } from './holidays';
 import { getAllSettings } from './settings';
-import { resolveValidScaleRowsForDate } from './tax';
 
 export interface PayslipPreviewOptions {
   period_start?: string;
@@ -198,9 +197,6 @@ function buildPayslipCalculation(
     balanceBeforeMap[b.leave_type_item_id] = b.balance_hours;
   }
 
-  // PAYG scale lookup
-  const { scale, rows: scaleRows } = resolveValidScaleRowsForDate(emp.tax_scale_id, datePaid, db);
-
   const calc = calcPayslipEngine({
     payTypeBasis: basis,
     payTypeLoadingPct: emp.pay_type_loading || 0,
@@ -226,8 +222,8 @@ function buildPayslipCalculation(
     },
     leaveBalanceBeforeByTypeId: balanceBeforeMap,
     periodDays,
-    scaleRows,
-    extraWithholdingCents: emp.extra_withholding_cents || 0,
+    scaleRows: null,
+    extraWithholdingCents: 0,
     paygOverrideDollars: options.payg_override_dollars,
     settings,
   });
@@ -252,7 +248,7 @@ function buildPayslipCalculation(
     ote_cents: calc.oteCents,
     tax_cents: calc.taxCents,
     tax_method: calc.taxMethod,
-    scale_id: scale?.id || null,
+    scale_id: null,
     super_cents: calc.superCents,
     net_cents: calc.netCents,
     hours: calc.hours,
@@ -287,6 +283,13 @@ export function generatePayslip(
   const firstHours = slip.lines[0]?.hours ?? 0;
   if (!(firstHours > 0) && !(slip.hours > 0)) {
     return { ok: false, error: 'Enter the ordinary hours' };
+  }
+  const fallbackPct = Number(getAllSettings(db).payg_fallback_pct || 0);
+  const override = options.payg_override_dollars;
+  const hasTax =
+    override !== undefined && override !== null && Number.isFinite(Number(override));
+  if (!hasTax && !(fallbackPct > 0)) {
+    return { ok: false, error: 'Enter the tax amount' };
   }
 
   // Check duplicate

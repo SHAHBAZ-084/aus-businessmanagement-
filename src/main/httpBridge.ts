@@ -240,7 +240,8 @@ const handlers: Record<string, Handler> = {
     accSvc.updateDraftInvoice(number, businessId, draft),
   'invoices:previewCategoryNumber': (businessId, chartAccountId) =>
     accSvc.previewCategoryInvoiceNumber(businessId, chartAccountId),
-  'invoices:markIssued': (number, businessId) => accSvc.markInvoiceIssued(number, businessId),
+  'invoices:markIssued': (number, businessId, dueDate) =>
+    accSvc.markInvoiceIssued(number, businessId, dueDate),
   'invoices:receivePayment': (number, businessId, paidDate, amountCents) =>
     accSvc.receiveInvoicePayment(number, businessId, paidDate, amountCents),
   'repeating:list': (businessId) => repeatingSvc.listRepeatingInvoices(businessId),

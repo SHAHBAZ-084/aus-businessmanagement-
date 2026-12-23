@@ -31,6 +31,8 @@ export type DocSnapshot = {
   property: { address: string | null; building_name: string | null };
   gst_text: string;
   captured_at: string;
+  /** New payslips hide empty super fund and member lines. Older snapshots omit this. */
+  hide_empty_super?: boolean;
 };
 
 function fileSha256(absPath: string): string | null {
@@ -215,6 +217,7 @@ export function buildPayslipSnapshot(
     property: { address: null, building_name: null },
     gst_text: '',
     captured_at: new Date().toISOString(),
+    hide_empty_super: true,
   };
 }
 

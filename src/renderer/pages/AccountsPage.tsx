@@ -1,5 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { calcDocumentLine, formatDateAU, formatMoney, getTodayISO, sumDocumentLines } from '../../shared/calc';
+import {
+  calcDocumentLine,
+  formatDateAU,
+  formatDueDate,
+  formatMoney,
+  getTodayISO,
+  isDueDateAfter,
+  isOverdueDueDate,
+  sumDocumentLines,
+} from '../../shared/calc';
 import {
   Bill,
   Invoice,
@@ -43,7 +52,7 @@ function invStatus(i: Invoice): string {
   if (i.is_draft) return 'Draft';
   if (invoiceIsFullyPaid(i)) return 'Paid';
   if (invoiceIsPartiallyPaid(i)) return 'Partially paid';
-  return i.due_date < getTodayISO() ? 'Overdue' : 'Due';
+  return isOverdueDueDate(i.due_date) ? 'Overdue' : 'Due';
 }
 
 function transactionTabQuery(tab: string): Record<string, unknown> {
@@ -726,6 +735,8 @@ function InvoicesView() {
   const [savingPay, setSavingPay] = useState(false);
   const [previewSaving, setPreviewSaving] = useState(false);
   const [previewInv, setPreviewInv] = useState<Invoice | null>(null);
+  const [issueOpen, setIssueOpen] = useState(false);
+  const [issueDue, setIssueDue] = useState('');
   const [partialOpen, setPartialOpen] = useState(false);
   const [partialInvoice, setPartialInvoice] = useState<Invoice | null>(null);
   const [partialAmount, setPartialAmount] = useState('');
@@ -994,7 +1005,7 @@ function InvoicesView() {
               i.client_name || '–',
               i.property_address?.split(',')[0] || '–',
               i.reference,
-              formatDateAU(i.due_date),
+              formatDueDate(i.due_date),
               <Pill key="s" label={st} />,
               <b key="a" className={invoiceIsFullyPaid(i) ? 'gn' : st === 'Overdue' ? 'rt' : ''}>
                 {formatMoney(i.total_cents)}
@@ -1085,6 +1096,17 @@ function InvoicesView() {
                       }}
                     >
                       Save as draft
+                    </button>{' '}
+                    <button
+                      type="button"
+                      className="b bl"
+                      onClick={() => {
+                        const dueOk = isDueDateAfter(previewInv.issue_date, previewInv.due_date);
+                        setIssueDue(dueOk ? previewInv.due_date : '');
+                        setIssueOpen(true);
+                      }}
+                    >
+                      Issue invoice
                     </button>
                   </>
                 ) : null}
@@ -1111,6 +1133,65 @@ function InvoicesView() {
           }
         >
           <div dangerouslySetInnerHTML={{ __html: preview }} />
+        </Modal>
+      ) : null}
+
+      {issueOpen && previewInv && previewNo ? (
+        <Modal
+          title="Issue invoice"
+          onClose={() => setIssueOpen(false)}
+          width={420}
+          footer={
+            <>
+              <button type="button" className="b ol" onClick={() => setIssueOpen(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="b bl"
+                disabled={previewSaving}
+                onClick={async () => {
+                  if (!isDueDateAfter(previewInv.issue_date, issueDue)) {
+                    showToast('Choose a due date after the invoice date');
+                    return;
+                  }
+                  setPreviewSaving(true);
+                  try {
+                    const res = await window.api.invoices.markIssued(
+                      previewNo,
+                      activeBusinessId,
+                      issueDue
+                    );
+                    if (!res.ok) {
+                      showToast(res.error || 'Could not issue invoice');
+                      return;
+                    }
+                    setIssueOpen(false);
+                    bumpRefresh();
+                    await refreshPreview(previewNo);
+                    showToast(`Invoice ${previewNo} issued`);
+                  } finally {
+                    setPreviewSaving(false);
+                  }
+                }}
+              >
+                Issue invoice
+              </button>
+            </>
+          }
+        >
+          <p>
+            Issue invoice {previewNo}? A due date after {formatDateAU(previewInv.issue_date)} is
+            required.
+          </p>
+          <FieldRow label="Due date">
+            <input
+              className="in"
+              type="date"
+              value={issueDue}
+              onChange={(e) => setIssueDue(e.target.value)}
+            />
+          </FieldRow>
         </Modal>
       ) : null}
 
@@ -1200,7 +1281,7 @@ function InvoicesView() {
                     />,
                     inv.number,
                     inv.client_name || '–',
-                    formatDateAU(inv.due_date),
+                    formatDueDate(inv.due_date),
                     formatMoney(inv.total_cents),
                     formatMoney(invoiceBalanceCents(inv)),
                   ],
@@ -1308,6 +1389,7 @@ function AddInvoiceForm({
   const [nextInvoiceNo, setNextInvoiceNo] = useState('');
   const [propertyId, setPropertyId] = useState<number | null>(null);
   const [date, setDate] = useState(getTodayISO());
+  const [dueDate, setDueDate] = useState('');
   const [details, setDetails] = useState('');
   const [reference, setReference] = useState('');
   const [taxInc, setTaxInc] = useState(settings?.default_price_mode !== 'exclusive');
@@ -1364,6 +1446,7 @@ function AddInvoiceForm({
           setClientLabel(inv.client_name || '');
           setPropertyId(inv.property_id);
           setDate(inv.issue_date);
+          setDueDate(inv.due_date || '');
           setReference(inv.reference || '');
           setTaxInc(inv.price_mode !== 'exclusive');
           if (inv.chart_account_id) {
@@ -1437,6 +1520,14 @@ function AddInvoiceForm({
       showToast('Choose a chart of accounts category');
       return;
     }
+    if (!dueDate) {
+      showToast('Choose a due date after the invoice date');
+      return;
+    }
+    if (!isDueDateAfter(date, dueDate)) {
+      showToast('Due date must be after the invoice date');
+      return;
+    }
     const payloadLines = computed
       .filter((l) => l.description.trim())
       .map((l) => ({
@@ -1453,6 +1544,7 @@ function AddInvoiceForm({
             client_id: clientId,
             property_id: propertyId,
             issue_date: date,
+            due_date: dueDate,
             price_mode: priceMode,
             chart_account_id: chartAccountId,
             reference,
@@ -1463,6 +1555,7 @@ function AddInvoiceForm({
             client_id: clientId,
             property_id: propertyId,
             issue_date: date,
+            due_date: dueDate,
             price_mode: priceMode,
             is_draft: true,
             chart_account_id: chartAccountId,
@@ -1504,6 +1597,14 @@ function AddInvoiceForm({
       <div className="form-wide inv-form">
         <FieldRow label="Date">
           <input className="in" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </FieldRow>
+        <FieldRow label="Due date">
+          <input
+            className="in"
+            type="date"
+            value={dueDate}
+            onChange={(e) => setDueDate(e.target.value)}
+          />
         </FieldRow>
         <FieldRow label="Contact">
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', width: '100%' }}>
@@ -1953,7 +2054,7 @@ function BillsView() {
           '>Amount',
         ]}
         rows={rows.map((b) => {
-          const st = b.paid_date ? 'Paid' : b.due_date < today ? 'Overdue' : 'Due';
+          const st = b.paid_date ? 'Paid' : isOverdueDueDate(b.due_date, today) ? 'Overdue' : 'Due';
           return {
             key: b.bill_no,
             onClick: async () => {
@@ -1981,7 +2082,7 @@ function BillsView() {
               b.property_address?.split(',')[0] || '–',
               b.reference,
               <Pill key="p" label={b.priority || 'Normal'} />,
-              formatDateAU(b.due_date),
+              formatDueDate(b.due_date),
               b.details,
               <Pill key="s" label={st} />,
               <b key="a" className={b.paid_date ? 'gn' : st === 'Overdue' ? 'rt' : ''}>
@@ -2121,7 +2222,7 @@ function BillsView() {
               </tr>
               <tr>
                 <td>Due</td>
-                <td>{formatDateAU(detailBill.due_date)}</td>
+                <td>{formatDueDate(detailBill.due_date)}</td>
               </tr>
               <tr>
                 <td>Reference</td>
@@ -2132,7 +2233,7 @@ function BillsView() {
                 <td>
                   {detailBill.paid_date
                     ? `Paid ${formatDateAU(detailBill.paid_date)}`
-                    : detailBill.due_date < today
+                    : isOverdueDueDate(detailBill.due_date, today)
                       ? 'Overdue'
                       : 'Due'}
                 </td>
@@ -2197,6 +2298,7 @@ function AddBillForm({
   const [accounts, setAccounts] = useState<Array<{ id: number; name: string }>>([]);
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
   const [date, setDate] = useState(getTodayISO());
+  const [dueDate, setDueDate] = useState('');
   const [supplierId, setSupplierId] = useState(0);
   const [supplierLabel, setSupplierLabel] = useState('');
   const [account, setAccount] = useState('');
@@ -2222,6 +2324,7 @@ function AddBillForm({
       const b = await window.api.bills.get(prefillNo);
       if (!b) return;
       setDate(b.created_date);
+      setDueDate(b.due_date || '');
       setSupplierId(b.supplier_id);
       setAccount(b.chart_account);
       setPriority(b.priority || 'Normal');
@@ -2278,12 +2381,21 @@ function AddBillForm({
     setDetails('');
     setAmount('');
     setRef('');
+    setDueDate('');
   };
 
   const save = async (): Promise<boolean> => {
     const cents = Math.round(Number(amount || 0) * 100);
     if (!(cents > 0)) {
       showToast('Enter an amount above 0');
+      return false;
+    }
+    if (!dueDate) {
+      showToast('Choose a due date after the bill date');
+      return false;
+    }
+    if (!isDueDateAfter(date, dueDate)) {
+      showToast('Due date must be after the bill date');
       return false;
     }
     const res = await window.api.bills.create({
@@ -2293,6 +2405,7 @@ function AddBillForm({
       property_id: propertyId,
       reference: ref,
       created_date: date,
+      due_date: dueDate,
       details,
       priority,
       chart_account: account,
@@ -2329,10 +2442,11 @@ function AddBillForm({
     }
     if (accView.copyBillNo) {
       showToast(`Bill copied as new bill.${where}`);
-      setAccView({ kind: 'addBill' });
+        setAccView({ kind: 'addBill' });
       setDetails('');
       setAmount('');
       setRef('');
+      setDueDate('');
       return false;
     }
     showToast(`Bill saved. Ready for the next one.${where}`);
@@ -2360,6 +2474,14 @@ function AddBillForm({
       <div style={{ flex: '1 1 420px', minWidth: 280, maxWidth: 640 }}>
         <FieldRow label="Date">
           <input className="in" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </FieldRow>
+        <FieldRow label="Due date">
+          <input
+            className="in"
+            type="date"
+            value={dueDate}
+            onChange={(e) => setDueDate(e.target.value)}
+          />
         </FieldRow>
         <FieldRow label="Supplier">
           <AsyncSelect
@@ -2535,6 +2657,7 @@ function PayrollView() {
   const [genPaid, setGenPaid] = useState('');
   const [hoursByItem, setHoursByItem] = useState<Record<number, number>>({});
   const [genPayg, setGenPayg] = useState('');
+  const [paygEdited, setPaygEdited] = useState(false);
   const [genPreview, setGenPreview] = useState<Payslip | null>(null);
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [previewSlip, setPreviewSlip] = useState<Payslip | null>(null);
@@ -2543,6 +2666,7 @@ function PayrollView() {
   const [payslipSearch, setPayslipSearch] = useState('');
 
   const superPct = Number(settings?.super_pct ?? 12);
+  const paygFallbackPct = Number(settings?.payg_fallback_pct ?? 20);
 
   const resetHoursForEmployee = useCallback(
     async (employeeId: number, items: ListItem[]) => {
@@ -2561,15 +2685,16 @@ function PayrollView() {
 
   const previewOptions = useMemo(() => {
     const paygTrim = genPayg.trim();
+    const useEstimate = paygFallbackPct > 0 && !paygEdited;
     return {
       period_start: genStart,
       period_end: genEnd,
       date_paid: genPaid,
       template_name: genTemplate || undefined,
       hours_by_pay_item_id: hoursByItem,
-      payg_override_dollars: paygTrim === '' ? null : Number(paygTrim),
+      payg_override_dollars: useEstimate || paygTrim === '' ? null : Number(paygTrim),
     };
-  }, [genStart, genEnd, genPaid, genTemplate, hoursByItem, genPayg]);
+  }, [genStart, genEnd, genPaid, genTemplate, hoursByItem, genPayg, paygEdited, paygFallbackPct]);
 
   const loadPayrollEmployees = useMemo(() => {
     return async ({ q, cursor }: { q: string; cursor: string | null }) => {
@@ -2628,10 +2753,15 @@ function PayrollView() {
   useEffect(() => {
     if (!genOpen || !genEmp) return;
     const t = window.setTimeout(() => {
-      void window.api.payroll.previewPayslip(genEmp, previewOptions).then(setGenPreview);
+      void window.api.payroll.previewPayslip(genEmp, previewOptions).then((slip) => {
+        setGenPreview(slip);
+        if (paygFallbackPct > 0 && !paygEdited) {
+          setGenPayg((slip.tax_cents / 100).toFixed(2));
+        }
+      });
     }, 250);
     return () => window.clearTimeout(t);
-  }, [genOpen, genEmp, previewOptions]);
+  }, [genOpen, genEmp, previewOptions, paygFallbackPct, paygEdited]);
 
   return (
     <>
@@ -2641,7 +2771,15 @@ function PayrollView() {
         </h1>
       </div>
       <div className="row">
-        <button type="button" className="b pl" onClick={() => setGenOpen(true)}>
+        <button
+          type="button"
+          className="b pl"
+          onClick={() => {
+            setPaygEdited(false);
+            setGenPayg('');
+            setGenOpen(true);
+          }}
+        >
           + Generate Payslip
         </button>
       </div>
@@ -2706,6 +2844,10 @@ function PayrollView() {
                 onClick={async () => {
                   if (!genStart || !genEnd || !genPaid) {
                     showToast('Check the period and payment dates');
+                    return;
+                  }
+                  if (!(paygFallbackPct > 0) && genPayg.trim() === '') {
+                    showToast('Enter the tax amount');
                     return;
                   }
                   const res = await window.api.payroll.generatePayslip(genEmp, previewOptions);
@@ -2796,14 +2938,17 @@ function PayrollView() {
                 />
               </FieldRow>
             ))}
-          <FieldRow label="PAYG tax (leave empty to calculate)">
+          <FieldRow label={paygFallbackPct > 0 ? 'PAYG tax (estimate)' : 'Tax'}>
             <input
               className="in"
               type="number"
               step="0.01"
               placeholder=""
               value={genPayg}
-              onChange={(e) => setGenPayg(e.target.value)}
+              onChange={(e) => {
+                setPaygEdited(true);
+                setGenPayg(e.target.value);
+              }}
             />
           </FieldRow>
           {genPreview ? (

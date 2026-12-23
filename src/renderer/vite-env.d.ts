@@ -192,6 +192,8 @@ interface WindowApi {
       property_id?: number | null;
       reference?: string;
       issue_date?: string;
+      due_date?: string;
+      allow_unset_due_date?: boolean;
       price_mode?: PriceMode;
       is_draft?: boolean;
       job_no?: number | null;
@@ -212,6 +214,7 @@ interface WindowApi {
         property_id?: number | null;
         reference?: string;
         issue_date?: string;
+        due_date?: string;
         price_mode?: PriceMode;
         chart_account_id?: number | null;
         lines: Array<{
@@ -233,7 +236,11 @@ interface WindowApi {
       account_number?: number;
       account_name?: string;
     }>;
-    markIssued: (number: string, businessId: number) => Promise<OkResult>;
+    markIssued: (
+      number: string,
+      businessId: number,
+      dueDate?: string | null
+    ) => Promise<OkResult>;
     receivePayment: (
       number: string,
       businessId: number,

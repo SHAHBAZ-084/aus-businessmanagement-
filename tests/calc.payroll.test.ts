@@ -70,29 +70,28 @@ describe('R-11 payslip (Ava, 76h + 4h OT, no PAYG table)', () => {
   });
 });
 
-describe('R-12 PAYG table (Test scale on Ava)', () => {
+describe('PAYG ignores tax scales and extra withholding', () => {
   const testScale: TaxScaleRow[] = [
     { less_than: 500, a: 0, b: 0 },
     { less_than: 2000, a: 0.2, b: 100 },
     { less_than: null, a: 0.3, b: 300 },
   ];
 
-  it('x = 1,332.99 → weekly tax $167, fortnight PAYG $334, net $2,331', () => {
+  it('uses the Admin fallback percent even when scale rows are supplied', () => {
     const payg = calcPayg({
       grossCents: 266_500,
       periodDays: 14,
       scaleRows: testScale,
-      extraWithholdingCents: 0,
+      extraWithholdingCents: 5_000,
       fallbackPct: 20,
     });
-    expect(payg.method).toBe('table');
-    expect(payg.taxCents).toBe(33_400);
+    expect(payg.method).toBe('fallback');
+    expect(payg.taxCents).toBe(53_300);
 
     const slip = avaPayslip(testScale);
-    expect(slip.taxMethod).toBe('table');
-    expect(slip.taxCents).toBe(33_400);
-    expect(slip.netCents).toBe(233_100);
-    expect(formatMoney(slip.netCents)).toBe('$2,331.00');
+    expect(slip.taxMethod).toBe('fallback');
+    expect(slip.taxCents).toBe(53_300);
+    expect(slip.netCents).toBe(213_200);
   });
 });
 

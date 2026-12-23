@@ -28,6 +28,7 @@ describe('text→id rename everywhere (R.2)', () => {
         business_id: 1,
         supplier_id: 1,
         chart_account_id: accId,
+        due_date: '2099-01-15',
         lines: [{ description: 'Fix', quantity: 1, unit_price_cents: 1000, tax_code_id: 1 }],
       },
       db

@@ -125,6 +125,8 @@ const api = {
       property_id?: number | null;
       reference?: string;
       issue_date?: string;
+      due_date?: string;
+      allow_unset_due_date?: boolean;
       price_mode?: PriceMode;
       is_draft?: boolean;
       job_no?: number | null;
@@ -145,6 +147,7 @@ const api = {
         property_id?: number | null;
         reference?: string;
         issue_date?: string;
+        due_date?: string;
         price_mode?: PriceMode;
         chart_account_id?: number | null;
         lines: Array<{
@@ -158,8 +161,8 @@ const api = {
     ) => ipcRenderer.invoke('invoices:update', number, businessId, draft),
     previewCategoryNumber: (businessId: number, chartAccountId: number) =>
       ipcRenderer.invoke('invoices:previewCategoryNumber', businessId, chartAccountId),
-    markIssued: (number: string, businessId: number) =>
-      ipcRenderer.invoke('invoices:markIssued', number, businessId),
+    markIssued: (number: string, businessId: number, dueDate?: string | null) =>
+      ipcRenderer.invoke('invoices:markIssued', number, businessId, dueDate),
     receivePayment: (
       number: string,
       businessId: number,

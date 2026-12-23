@@ -4,7 +4,7 @@ import Database from 'better-sqlite3';
 import { getDb, getSubFilesDir } from '../db';
 import { Job, PriceMode, Task } from '../../shared/types';
 import { JOB_STATUSES } from '../../shared/constants';
-import { addDaysISO, calcDocumentLine, getTodayISO } from '../../shared/calc';
+import { calcDocumentLine, getTodayISO } from '../../shared/calc';
 import {
   decodeCursor,
   encodeCursor,
@@ -310,11 +310,7 @@ export function advanceJob(
       .prepare('SELECT next_invoice_no FROM businesses WHERE id = ?')
       .get(job.business_id) as { next_invoice_no: number };
     const invNum = String(biz.next_invoice_no).padStart(7, '0');
-    const client = db
-      .prepare('SELECT payment_terms_days FROM contacts WHERE id = ?')
-      .get(job.client_id) as { payment_terms_days: number | null } | undefined;
-    const termsDays = client?.payment_terms_days ?? Number(settings.payment_terms_days || 14);
-    const dueDate = addDaysISO(today, termsDays);
+    const dueDate = '';
 
     const gstCode = db
       .prepare("SELECT id FROM tax_codes WHERE name = 'GST' LIMIT 1")

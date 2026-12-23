@@ -53,6 +53,7 @@ describe('transaction reverse confirmation data', () => {
         chart_account_id: incomeAccountId,
         is_draft: true,
         price_mode: 'inclusive',
+        due_date: '2099-01-15',
         lines: [
           {
             description: 'Work',
@@ -82,6 +83,7 @@ describe('transaction reverse confirmation data', () => {
         business_id: 1,
         supplier_id: supplierId,
         created_date: TODAY,
+        due_date: '2027-01-15',
         details,
         lines: [{ description: details, quantity: 1, unit_price_cents: 2500 }],
       },

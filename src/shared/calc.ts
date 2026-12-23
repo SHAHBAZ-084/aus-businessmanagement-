@@ -40,6 +40,23 @@ export function formatDateAU(iso: string | null | undefined): string {
   return `${m[3]}/${m[2]}/${m[1]}`;
 }
 
+/** Invoice and bill due dates. Empty means the date has not been set yet. */
+export function formatDueDate(iso: string | null | undefined): string {
+  if (!iso) return 'Not set';
+  return formatDateAU(iso);
+}
+
+export function isDueDateAfter(docDate: string, dueDate: string | null | undefined): boolean {
+  return Boolean(docDate && dueDate && dueDate > docDate);
+}
+
+export function isOverdueDueDate(
+  dueDate: string | null | undefined,
+  today = getTodayISO()
+): boolean {
+  return Boolean(dueDate && dueDate < today);
+}
+
 export function getTodayISO(): string {
   if (typeof process !== 'undefined' && process.env && process.env.CN_TODAY) {
     return process.env.CN_TODAY;
@@ -178,31 +195,9 @@ export function calcPayg(params: {
       method: 'override',
     };
   }
-  if (!params.scaleRows || params.scaleRows.length === 0) {
-    return {
-      taxCents: roundHalfUp((params.grossCents * params.fallbackPct) / 100),
-      method: 'fallback',
-    };
-  }
-  const f = params.periodDays / 7;
-  const grossDollars = params.grossCents / 100;
-  const weeklyFloor = Math.floor(grossDollars / f);
-  const x = weeklyFloor + 0.99;
-  const sorted = [...params.scaleRows].sort((r1, r2) => {
-    if (r1.less_than == null && r2.less_than == null) return 0;
-    if (r1.less_than == null) return 1;
-    if (r2.less_than == null) return -1;
-    return r1.less_than - r2.less_than;
-  });
-  const row = sorted.find((r) => r.less_than == null || x < r.less_than) || sorted[sorted.length - 1];
-  let w = row.a * x - row.b;
-  if (w < 0) w = 0;
-  const wRounded = roundToDollarHalfUp(w);
-  const periodTaxDollars = roundToDollarHalfUp(wRounded * f);
-  const taxCents = periodTaxDollars * 100 + (params.extraWithholdingCents || 0);
   return {
-    taxCents: Math.max(0, taxCents),
-    method: 'table',
+    taxCents: roundHalfUp((params.grossCents * (params.fallbackPct || 0)) / 100),
+    method: 'fallback',
   };
 }
 

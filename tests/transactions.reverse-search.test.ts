@@ -51,6 +51,7 @@ describe('reverse transaction search', () => {
         chart_account_id: incomeAccountId,
         is_draft: true,
         price_mode: 'inclusive',
+        due_date: '2099-01-15',
         lines: [
           {
             description: 'Harbour search invoice',
@@ -78,6 +79,7 @@ describe('reverse transaction search', () => {
         business_id: 1,
         supplier_id: supplierId,
         created_date: TODAY,
+        due_date: '2027-01-15',
         details: 'Unique boiler repair',
         lines: [{ description: 'Boiler', quantity: 1, unit_price_cents: 8765 }],
       },
@@ -99,6 +101,7 @@ describe('reverse transaction search', () => {
           business_id: 1,
           supplier_id: supplierId,
           created_date: TODAY,
+          due_date: '2027-01-15',
           details: `Filler search bill ${i}`,
           lines: [{ description: `Filler ${i}`, quantity: 1, unit_price_cents: 1000 + i }],
         },

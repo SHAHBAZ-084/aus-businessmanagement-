@@ -748,12 +748,6 @@ export function saveContact(
     if (abnDigits && !ABN_RE.test(abnDigits)) {
       return { ok: false, error: 'ABN must be 11 digits' };
     }
-    if (input.payment_terms_days != null && input.payment_terms_days !== ('' as unknown)) {
-      const pt = Number(input.payment_terms_days);
-      if (!Number.isFinite(pt) || pt < 0 || !Number.isInteger(pt)) {
-        return { ok: false, error: 'Payment terms must be a whole number of days' };
-      }
-    }
   }
 
   if (input.type === 'Contractor') {
@@ -785,16 +779,6 @@ export function saveContact(
       if (!emp.role_item_id) return { ok: false, error: 'Choose a role' };
       if (!emp.pay_type_item_id) return { ok: false, error: 'Choose a pay type' };
       if (!(Number(emp.rate_cents || 0) > 0)) return { ok: false, error: 'Enter the rate' };
-    }
-    if (emp.tax_scale_id) {
-      const scale = db
-        .prepare('SELECT tax_free_threshold FROM tax_scales WHERE id = ?')
-        .get(emp.tax_scale_id) as { tax_free_threshold: number } | undefined;
-      if (!scale) return { ok: false, error: 'Choose a tax scale' };
-    }
-    const superMem = (emp.super_member_no || '').trim();
-    if (superMem && !/^[A-Za-z0-9][A-Za-z0-9\s-]{1,30}$/.test(superMem)) {
-      return { ok: false, error: 'Super member number is invalid' };
     }
   }
 
@@ -829,8 +813,8 @@ export function saveContact(
         `UPDATE contacts SET
            business_id = ?, name = ?, first_name = ?, last_name = ?, salutation = ?,
            company = ?, mobile = ?, work_phone = ?, home_phone = ?, email = ?,
-           additional_email = ?, abn = ?, billing_address = ?, payment_terms_days = ?,
-           price_mode_default = ?, gst_registered = ?, website = ?, trade_item_id = ?,
+           additional_email = ?, abn = ?, billing_address = ?,
+           gst_registered = ?, website = ?, trade_item_id = ?,
            bill_account = ?, bill_priority = ?, label_item_ids = ?, notes = ?,
            payee = ?, pay_bsb = ?, pay_account = ?
          WHERE id = ?`
@@ -848,8 +832,6 @@ export function saveContact(
         input.additional_email || '',
         input.abn || '',
         input.billing_address || '',
-        input.payment_terms_days ?? null,
-        input.price_mode_default ?? null,
         input.gst_registered ?? 1,
         input.website || '',
         input.trade_item_id ?? null,
@@ -891,9 +873,9 @@ export function saveContact(
           `INSERT INTO contacts
            (folio_code, business_id, type, name, first_name, last_name, salutation, company,
             mobile, work_phone, home_phone, email, additional_email, abn, billing_address,
-            payment_terms_days, price_mode_default, gst_registered, website, trade_item_id,
+            gst_registered, website, trade_item_id,
             bill_account, bill_priority, label_item_ids, notes, payee, pay_bsb, pay_account)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           folioCode,
@@ -911,8 +893,6 @@ export function saveContact(
           input.additional_email || '',
           input.abn || '',
           input.billing_address || '',
-          input.payment_terms_days ?? null,
-          input.price_mode_default ?? null,
           input.gst_registered ?? 1,
           input.website || '',
           input.trade_item_id ?? null,
@@ -934,10 +914,9 @@ export function saveContact(
       db.prepare(
         `INSERT INTO employee_profiles
          (contact_id, employee_no, role_item_id, pay_type_item_id, rate_cents, default_hours,
-          start_date, address1, address2, tax_free_threshold, tax_scale_id,
-          extra_withholding_cents, super_fund, super_member_no, opening_date,
+          start_date, address1, address2, opening_date,
           opening_ytd_gross_cents, opening_ytd_tax_cents, opening_ytd_super_cents)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(contact_id) DO UPDATE SET
            employee_no = excluded.employee_no,
            role_item_id = excluded.role_item_id,
@@ -947,11 +926,6 @@ export function saveContact(
            start_date = excluded.start_date,
            address1 = excluded.address1,
            address2 = excluded.address2,
-           tax_free_threshold = excluded.tax_free_threshold,
-           tax_scale_id = excluded.tax_scale_id,
-           extra_withholding_cents = excluded.extra_withholding_cents,
-           super_fund = excluded.super_fund,
-           super_member_no = excluded.super_member_no,
            opening_date = excluded.opening_date,
            opening_ytd_gross_cents = excluded.opening_ytd_gross_cents,
            opening_ytd_tax_cents = excluded.opening_ytd_tax_cents,
@@ -966,11 +940,6 @@ export function saveContact(
         emp.start_date || getTodayISO(),
         emp.address1 || '',
         emp.address2 || '',
-        emp.tax_free_threshold ?? 1,
-        emp.tax_scale_id ?? null,
-        Number(emp.extra_withholding_cents || 0),
-        emp.super_fund || '',
-        emp.super_member_no || '',
         emp.opening_date || emp.start_date || getTodayISO(),
         Number(emp.opening_ytd_gross_cents || 0),
         Number(emp.opening_ytd_tax_cents || 0),

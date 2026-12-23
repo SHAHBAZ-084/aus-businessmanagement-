@@ -199,8 +199,10 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
     (_e, businessId: number, chartAccountId: number) =>
       accSvc.previewCategoryInvoiceNumber(businessId, chartAccountId)
   );
-  handle('invoices:markIssued', (_e, number: string, businessId: number) =>
-    accSvc.markInvoiceIssued(number, businessId)
+  handle(
+    'invoices:markIssued',
+    (_e, number: string, businessId: number, dueDate?: string | null) =>
+      accSvc.markInvoiceIssued(number, businessId, dueDate)
   );
   handle(
     'invoices:receivePayment',

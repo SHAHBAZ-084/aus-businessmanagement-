@@ -5,7 +5,7 @@ import Database from 'better-sqlite3';
 import { getDb, getSubFilesDir } from '../db';
 import { Business, Contact, Invoice, Payslip } from '../../shared/types';
 // Invoice used when overlaying snapshot party/property onto the live row
-import { formatDateAU, formatMoney } from '../../shared/calc';
+import { formatDateAU, formatDueDate, formatMoney } from '../../shared/calc';
 import { getBusiness } from './businesses';
 import { getAllSettings } from './settings';
 import { getInvoiceByNumber, getBill } from './accounts';
@@ -193,7 +193,7 @@ export function renderInvoiceHtml(
           'doc.number': inv.number,
           'doc.reference': invoiceRefCode || inv.reference,
           'doc.date': formatDateAU(inv.issue_date),
-          'doc.due_date': formatDateAU(inv.due_date),
+          'doc.due_date': formatDueDate(inv.due_date),
           'contact.name': inv.client_name || '',
           'property.address': inv.property_address || '',
           'property.building': inv.property_building || '',
@@ -325,7 +325,7 @@ export function renderInvoiceHtml(
     </table>
     ${gstFreeNote}
     ${totalsHtml}
-    <p><b>Due Date: ${formatDateAU(inv.due_date)}</b></p>
+    <p><b>Due Date: ${formatDueDate(inv.due_date)}</b></p>
     <p>Thank you for choosing ${escapeHtml(biz.name)}. We appreciate your business.</p>
     ${eftBlock}
     ${instrBlock}
@@ -340,6 +340,21 @@ export function renderPayslipHtml(
   const biz = getBusiness(payslip.business_id, db)!;
   const contact = getContact(payslip.employee_id, db);
   const emp = contact?.employee;
+  const snapRow =
+    payslip.id > 0
+      ? (db
+          .prepare('SELECT doc_snapshot_json FROM payslips WHERE id = ?')
+          .get(payslip.id) as { doc_snapshot_json: string | null } | undefined)
+      : undefined;
+  const snap = snapRow?.doc_snapshot_json
+    ? (JSON.parse(snapRow.doc_snapshot_json) as {
+        party?: { super_fund?: string | null; member_number?: string | null };
+        hide_empty_super?: boolean;
+      })
+    : null;
+  const superFund = snap ? String(snap.party?.super_fund || '') : emp?.super_fund || '';
+  const superMember = snap ? String(snap.party?.member_number || '') : emp?.super_member_no || '';
+  const hideEmptySuper = payslip.id <= 0 || Boolean(snap?.hide_empty_super);
 
   const tplToUse = templateName || payslip.template_name;
   const tplRow = db
@@ -386,8 +401,9 @@ export function renderPayslipHtml(
           ytd_tax: formatMoney(payslip.ytd_tax_cents),
           ytd_super: formatMoney(payslip.ytd_super_cents),
           'bank.masked': bankMasked,
-          'super.fund': emp?.super_fund || 'NO FUND SUPPLIED',
-          'super.member': emp?.super_member_no || '',
+          'super.fund':
+            superFund || (hideEmptySuper ? '' : 'NO FUND SUPPLIED'),
+          'super.member': superMember,
           'leave.annual.accrued': annualRow ? `${annualRow.accrued.toFixed(2)} hours` : '0.00 hours',
           'leave.annual.taken': annualRow ? `${annualRow.taken} hours` : '0 hours',
           'leave.annual.remaining': annualRow
@@ -412,7 +428,7 @@ export function renderPayslipHtml(
   // Built-in Standard payslip (Section 12.3 + R.8)
   const legalUpper = (biz.legal_name || biz.name).toUpperCase();
   const empUpper = (contact?.name || '').toUpperCase();
-  const fund = emp?.super_fund ? emp.super_fund : 'NO FUND SUPPLIED';
+  const fund = superFund || (hideEmptySuper ? '' : 'NO FUND SUPPLIED');
   const baseRate = payslip.base_rate_cents || payslip.lines[0]?.rate_cents || 0;
 
   const leaveRowsHtml = payslip.leave
@@ -482,11 +498,19 @@ export function renderPayslipHtml(
       <tr class="bar"><td colspan="3" style="padding:3px"></td></tr>
       <tr><td>${escapeHtml(empUpper)}</td><td>${escapeHtml(bankMasked)}</td><td>${formatMoney(payslip.net_cents)}</td></tr>
     </table>
-    <table class="pt3" style="margin-top:20px">
+    ${
+      hideEmptySuper && !fund && !superMember
+        ? `<table class="pt3" style="margin-top:20px">
+      <tr><th class="h" style="width:55%">Super Contributions</th><th></th><th>This Pay</th></tr>
+      <tr class="bar"><td colspan="3" style="padding:3px"></td></tr>
+      <tr><td>Super Guarantee</td><td></td><td>${formatMoney(payslip.super_cents)}</td></tr>
+    </table>`
+        : `<table class="pt3" style="margin-top:20px">
       <tr><th class="h" style="width:55%">Super Contributions</th><th>Member Number</th><th>This Pay</th></tr>
       <tr class="bar"><td colspan="3" style="padding:3px"></td></tr>
-      <tr><td>${escapeHtml(fund)} &nbsp;&nbsp;&nbsp;&nbsp;&nbsp; Super Guarantee</td><td>${escapeHtml(emp?.super_member_no || '')}</td><td>${formatMoney(payslip.super_cents)}</td></tr>
-    </table>
+      <tr><td>${escapeHtml(fund)}${fund ? ' &nbsp;&nbsp;&nbsp;&nbsp;&nbsp; ' : ''}Super Guarantee</td><td>${escapeHtml(superMember)}</td><td>${formatMoney(payslip.super_cents)}</td></tr>
+    </table>`
+    }
     <table class="pt3" style="margin-top:20px">
       <tr><th class="h" style="width:45%">Leave Details</th><th>Accrued</th><th>Taken</th><th>Remaining</th></tr>
       <tr class="bar"><td colspan="4" style="padding:3px"></td></tr>
@@ -532,7 +556,7 @@ export function renderDocumentByKind(
       <div class="sb">${escapeHtml(biz.name)}</div>
       <p><b>Supplier:</b> ${escapeHtml(b.supplier_name || '')}<br>
       <b>Reference:</b> ${escapeHtml(b.reference)}<br>
-      <b>Created:</b> ${formatDateAU(b.created_date)} &nbsp; <b>Due:</b> ${formatDateAU(b.due_date)}</p>
+      <b>Created:</b> ${formatDateAU(b.created_date)} &nbsp; <b>Due:</b> ${formatDueDate(b.due_date)}</p>
       <table>
         <tr><th>Contact</th><th>Chart Account</th><th>Detail</th><th class="r">Net</th>${isTaxInc ? '<th class="r">Tax</th>' : ''}<th class="r">Amount</th></tr>
         ${rows}

@@ -171,6 +171,7 @@ export function generateDueRepeatingInvoices(
             reference: 'Recurring',
             issue_date: next,
             is_draft: true,
+            allow_unset_due_date: true,
             lines: [
               {
                 description: r.description,

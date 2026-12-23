@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { BUSINESS_COLOUR_NAMES } from '../../shared/constants';
-import { formatDateAU, getTodayISO } from '../../shared/calc';
+import { formatDateAU } from '../../shared/calc';
 import { TABLE_PAGE_SIZE } from '../../shared/paging';
 import {
   BackupRow,
@@ -9,8 +9,6 @@ import {
   PublicHoliday,
   SettingsMap,
   TaxCode,
-  TaxScale,
-  TaxScaleRow,
 } from '../../shared/types';
 import { DataTable } from '../components/DataTable';
 import { TablePager } from '../components/TablePager';
@@ -751,20 +749,10 @@ function TaxAdmin() {
   const [mode, setMode] = useState(settings?.default_price_mode || 'inclusive');
   const [fallback, setFallback] = useState(settings?.payg_fallback_pct ?? 20);
   const [codes, setCodes] = useState<TaxCode[]>([]);
-  const [scales, setScales] = useState<TaxScale[]>([]);
   const [codeEdit, setCodeEdit] = useState<Partial<TaxCode> | null>(null);
-  const [scaleEdit, setScaleEdit] = useState<{
-    id?: number;
-    name: string;
-    tax_free_threshold: number;
-    valid_from: string;
-    active: number;
-    rows: TaxScaleRow[];
-  } | null>(null);
 
   const loadTax = async () => {
     setCodes(await window.api.tax.listCodes());
-    setScales(await window.api.tax.listScales());
   };
 
   useEffect(() => {
@@ -783,22 +771,10 @@ function TaxAdmin() {
     showToast('Tax code saved');
   };
 
-  const saveScale = async () => {
-    if (!scaleEdit) return;
-    const res = await window.api.tax.saveScale(scaleEdit);
-    if (!res.ok) {
-      showToast(res.error || 'Could not save');
-      return;
-    }
-    setScaleEdit(null);
-    await loadTax();
-    showToast('PAYG table saved');
-  };
-
   return (
     <>
       <h1 className="ti">Tax (GST and PAYG)</h1>
-      <Tabs items={['GST', 'Tax codes', 'PAYG tables']} active={tab} onChange={setTab} />
+      <Tabs items={['GST', 'Tax codes']} active={tab} onChange={setTab} />
       {tab === 'GST' ? (
         <>
           <FieldRow label="GST %">
@@ -879,56 +855,6 @@ function TaxAdmin() {
           />
         </>
       ) : null}
-      {tab === 'PAYG tables' ? (
-        <>
-          <div className="row">
-            <button
-              type="button"
-              className="b pl"
-              onClick={() =>
-                setScaleEdit({
-                  name: '',
-                  tax_free_threshold: 1,
-                  valid_from: getTodayISO(),
-                  active: 1,
-                  rows: [{ less_than: 100000, a: 0, b: 0 }],
-                })
-              }
-            >
-              + Add PAYG table
-            </button>
-          </div>
-          <DataTable
-            headers={['Name', 'Tax-free threshold', 'Valid from', 'Active', 'Rows', '']}
-            rows={scales.map((s) => ({
-              key: s.id,
-              cells: [
-                s.name,
-                s.tax_free_threshold ? 'Yes' : 'No',
-                formatDateAU(s.valid_from),
-                s.active ? <Pill label="On" /> : <Pill label="Off" />,
-                s.rows?.length || 0,
-                <span key="a">
-                  <button type="button" className="b ol" onClick={() => setScaleEdit({ ...s, rows: s.rows || [] })}>
-                    Edit
-                  </button>{' '}
-                  <button
-                    type="button"
-                    className="b ol"
-                    onClick={async () => {
-                      await window.api.tax.deleteScale(s.id);
-                      await loadTax();
-                    }}
-                  >
-                    Delete
-                  </button>
-                </span>,
-              ],
-            }))}
-          />
-        </>
-      ) : null}
-
       {codeEdit ? (
         <Modal
           title={codeEdit.id ? 'Edit tax code' : 'Add tax code'}
@@ -986,131 +912,6 @@ function TaxAdmin() {
           </FieldRow>
         </Modal>
       ) : null}
-
-      {scaleEdit ? (
-        <Modal
-          title={scaleEdit.id ? 'Edit PAYG table' : 'Add PAYG table'}
-          onClose={() => setScaleEdit(null)}
-          width={640}
-          footer={
-            <>
-              <button type="button" className="b ol" onClick={() => setScaleEdit(null)}>
-                Cancel
-              </button>
-              <button type="button" className="b bl" onClick={() => void saveScale()}>
-                Save
-              </button>
-            </>
-          }
-        >
-          <FieldRow label="Name">
-            <input
-              className="in"
-              value={scaleEdit.name}
-              onChange={(e) => setScaleEdit({ ...scaleEdit, name: e.target.value })}
-            />
-          </FieldRow>
-          <FieldRow label="Tax-free threshold">
-            <Segmented
-              options={['Yes', 'No']}
-              value={scaleEdit.tax_free_threshold ? 'Yes' : 'No'}
-              onChange={(v) =>
-                setScaleEdit({ ...scaleEdit, tax_free_threshold: v === 'Yes' ? 1 : 0 })
-              }
-              width={140}
-            />
-          </FieldRow>
-          <FieldRow label="Valid from">
-            <input
-              className="in"
-              type="date"
-              value={scaleEdit.valid_from}
-              onChange={(e) => setScaleEdit({ ...scaleEdit, valid_from: e.target.value })}
-            />
-          </FieldRow>
-          <FieldRow label="Active">
-            <Segmented
-              options={['Yes', 'No']}
-              value={scaleEdit.active ? 'Yes' : 'No'}
-              onChange={(v) => setScaleEdit({ ...scaleEdit, active: v === 'Yes' ? 1 : 0 })}
-              width={140}
-            />
-          </FieldRow>
-          <h2 className="sc">Scale rows</h2>
-          <DataTable
-            headers={['Less than ($ weekly)', 'a', 'b', '']}
-            rows={scaleEdit.rows.map((r, i) => ({
-              key: i,
-              cells: [
-                <input
-                  key="l"
-                  className="in"
-                  type="number"
-                  placeholder="No limit"
-                  value={r.less_than ?? ''}
-                  onChange={(e) => {
-                    const rows = [...scaleEdit.rows];
-                    rows[i] = {
-                      ...r,
-                      less_than: e.target.value === '' ? null : Number(e.target.value),
-                    };
-                    setScaleEdit({ ...scaleEdit, rows });
-                  }}
-                />,
-                <input
-                  key="a"
-                  className="in"
-                  type="number"
-                  step="0.0001"
-                  value={r.a}
-                  onChange={(e) => {
-                    const rows = [...scaleEdit.rows];
-                    rows[i] = { ...r, a: Number(e.target.value) };
-                    setScaleEdit({ ...scaleEdit, rows });
-                  }}
-                />,
-                <input
-                  key="b"
-                  className="in"
-                  type="number"
-                  step="0.0001"
-                  value={r.b}
-                  onChange={(e) => {
-                    const rows = [...scaleEdit.rows];
-                    rows[i] = { ...r, b: Number(e.target.value) };
-                    setScaleEdit({ ...scaleEdit, rows });
-                  }}
-                />,
-                <button
-                  key="d"
-                  type="button"
-                  className="b ol"
-                  onClick={() =>
-                    setScaleEdit({
-                      ...scaleEdit,
-                      rows: scaleEdit.rows.filter((_, j) => j !== i),
-                    })
-                  }
-                >
-                  ✕
-                </button>,
-              ],
-            }))}
-          />
-          <button
-            type="button"
-            className="b ol"
-            onClick={() =>
-              setScaleEdit({
-                ...scaleEdit,
-                rows: [...scaleEdit.rows, { less_than: null, a: 0, b: 0 }],
-              })
-            }
-          >
-            Add row
-          </button>
-        </Modal>
-      ) : null}
     </>
   );
 }
@@ -1140,8 +941,6 @@ function WorkAlertsAdmin() {
     <SettingForm
       title="Work and alerts"
       keys={[
-        { key: 'payment_terms_days', label: 'Payment terms days', type: 'number' },
-        { key: 'bill_default_due_days', label: 'Bill default due days', type: 'number' },
         { key: 'bill_due_window_days', label: 'Bill due window days', type: 'number' },
         { key: 'notify_soon_days', label: 'Notify soon days', type: 'number' },
         { key: 'notify_payrun_days', label: 'Notify pay run days', type: 'number' },

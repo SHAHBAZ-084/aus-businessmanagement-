@@ -1,4 +1,4 @@
-import { formatDateAU, formatMoney, getTodayISO } from './calc';
+import { formatDateAU, formatDueDate, formatMoney, getTodayISO, isOverdueDueDate } from './calc';
 import {
   buildListReportCsv,
   buildListReportHtml,
@@ -41,7 +41,7 @@ export function invoiceReportStatus(inv: InvoiceReportRow, today = getTodayISO()
   if (inv.is_draft) return 'Draft';
   if (reportBalanceCents(inv) <= 0 && (inv.total_cents || 0) > 0) return 'Paid';
   if ((inv.amount_paid_cents || 0) > 0) return 'Partially paid';
-  return inv.due_date < today ? 'Overdue' : 'Due';
+  return isOverdueDueDate(inv.due_date, today) ? 'Overdue' : 'Due';
 }
 
 export function invoiceReportTotals(rows: InvoiceReportRow[]): {
@@ -66,7 +66,7 @@ export function buildInvoiceReportCsv(
       row.property_address || '',
       row.reference || '',
       formatDateAU(row.issue_date),
-      formatDateAU(row.due_date),
+      formatDueDate(row.due_date),
       row.paid_date ? formatDateAU(row.paid_date) : '',
       invoiceReportStatus(row),
       reportDollars(row.total_cents),
@@ -103,7 +103,7 @@ export function buildInvoiceReportHtml(input: {
       escapeReportHtml(row.property_address || ''),
       escapeReportHtml(row.reference || ''),
       escapeReportHtml(formatDateAU(row.issue_date)),
-      escapeReportHtml(formatDateAU(row.due_date)),
+      escapeReportHtml(formatDueDate(row.due_date)),
       escapeReportHtml(row.paid_date ? formatDateAU(row.paid_date) : ''),
       escapeReportHtml(invoiceReportStatus(row)),
       escapeReportHtml(formatMoney(row.total_cents)),

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { formatDateAU, formatMoney, getTodayISO } from '../../shared/calc';
+import { formatDateAU, formatMoney, getTodayISO, isOverdueDueDate } from '../../shared/calc';
 import { TABLE_PAGE_SIZE } from '../../shared/paging';
 import {
   Contact,
@@ -30,7 +30,7 @@ function invoiceStatus(inv: {
   if (total > 0 && paid >= total) return 'Paid';
   if (paid > 0) return 'Partially paid';
   if (inv.paid_date) return 'Paid';
-  return inv.due_date < getTodayISO() ? 'Overdue' : 'Due';
+  return isOverdueDueDate(inv.due_date) ? 'Overdue' : 'Due';
 }
 
 type DocFormRow = ContactDocument & {
@@ -62,7 +62,6 @@ export function ContactsPage() {
   const setTab = useAppStore((s) => s.setTab);
   const showToast = useAppStore((s) => s.showToast);
   const bumpRefresh = useAppStore((s) => s.bumpRefresh);
-  const settings = useAppStore((s) => s.settings);
 
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [filter, setFilter] = useState('');
@@ -489,17 +488,6 @@ export function ContactsPage() {
                         {(detail.properties || []).length ? null : '–'}
                       </td>
                     </tr>
-                    <tr>
-                      <td>Payment terms</td>
-                      <td>
-                        {(detail.payment_terms_days ?? settings?.payment_terms_days ?? 14) +
-                          ' days'}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td>Prices include GST</td>
-                      <td>{detail.price_mode_default === 'exclusive' ? 'No' : 'Yes'}</td>
-                    </tr>
                   </>
                 ) : null}
                 {detail.type === 'Contractor' ? (
@@ -531,13 +519,6 @@ export function ContactsPage() {
                     <tr>
                       <td>Website</td>
                       <td>{detail.website || '–'}</td>
-                    </tr>
-                    <tr>
-                      <td>Payment terms</td>
-                      <td>
-                        {(detail.payment_terms_days ?? settings?.payment_terms_days ?? 14) +
-                          ' days'}
-                      </td>
                     </tr>
                     {detail.docs_expiring ? (
                       <tr>
@@ -576,34 +557,6 @@ export function ContactsPage() {
                       <td>{formatDateAU(emp.start_date)}</td>
                     </tr>
                     <tr>
-                      <td>Documents</td>
-                      <td>
-                        {detail.docs_expiring ? (
-                          <>
-                            <Pill label="Expiring" /> {detail.expiring_text}
-                          </>
-                        ) : (
-                          <Pill label="Up to date" />
-                        )}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td>Tax-free threshold</td>
-                      <td>{emp.tax_free_threshold ? 'Yes' : 'No'}</td>
-                    </tr>
-                    <tr>
-                      <td>Tax scale</td>
-                      <td>{emp.tax_scale_name || '–'}</td>
-                    </tr>
-                    <tr>
-                      <td>Super fund</td>
-                      <td>{emp.super_fund || '–'}</td>
-                    </tr>
-                    <tr>
-                      <td>Super member number</td>
-                      <td>{emp.super_member_no || '–'}</td>
-                    </tr>
-                    <tr>
                       <td>Hours per period</td>
                       <td>{emp.default_hours || 0}</td>
                     </tr>
@@ -611,14 +564,6 @@ export function ContactsPage() {
                       <td>Address</td>
                       <td>
                         {[emp.address1, emp.address2].filter(Boolean).join(', ') || '–'}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td>Extra tax withheld</td>
-                      <td>
-                        {emp.extra_withholding_cents
-                          ? formatMoney(emp.extra_withholding_cents)
-                          : '–'}
                       </td>
                     </tr>
                     {balances.map((b) => (
@@ -1211,7 +1156,6 @@ function ContactEditForm({
 }) {
   const activeBusinessId = useAppStore((s) => s.activeBusinessId);
   const businesses = useAppStore((s) => s.businesses);
-  const settings = useAppStore((s) => s.settings);
   const showToast = useAppStore((s) => s.showToast);
   const tab = useAppStore((s) => s.tabs.ed || initialTab || 'Contact');
   const setTab = useAppStore((s) => s.setTab);
@@ -1238,10 +1182,6 @@ function ContactEditForm({
   const [tradeId, setTradeId] = useState<number | null>(null);
   const [billAccount, setBillAccount] = useState('');
   const [billPriority, setBillPriority] = useState('Normal');
-  const [paymentTerms, setPaymentTerms] = useState(settings?.payment_terms_days ?? 14);
-  const [priceMode, setPriceMode] = useState<'inclusive' | 'exclusive'>(
-    settings?.default_price_mode || 'inclusive'
-  );
   const [website, setWebsite] = useState('');
   const [gstRegistered, setGstRegistered] = useState(1);
   const [employeeNo, setEmployeeNo] = useState('');
@@ -1252,34 +1192,26 @@ function ContactEditForm({
   const [startDate, setStartDate] = useState(getTodayISO());
   const [address1, setAddress1] = useState('');
   const [address2, setAddress2] = useState('');
-  const [taxFree, setTaxFree] = useState(1);
-  const [taxScaleId, setTaxScaleId] = useState<number | null>(null);
-  const [extraTax, setExtraTax] = useState('');
-  const [superFund, setSuperFund] = useState('');
-  const [superMem, setSuperMem] = useState('');
   const [openingGross, setOpeningGross] = useState('');
   const [openingTax, setOpeningTax] = useState('');
   const [openingSuper, setOpeningSuper] = useState('');
   const [leaveOpeningHours, setLeaveOpeningHours] = useState<Record<number, string>>({});
   const [documents, setDocuments] = useState<DocFormRow[]>([]);
-  const [docsExpiring, setDocsExpiring] = useState(false);
   const [roles, setRoles] = useState<ListItem[]>([]);
   const [payTypes, setPayTypes] = useState<ListItem[]>([]);
   const [trades, setTrades] = useState<ListItem[]>([]);
   const [labelOptions, setLabelOptions] = useState<ListItem[]>([]);
   const [docTypes, setDocTypes] = useState<ListItem[]>([]);
   const [balanceLeaveTypes, setBalanceLeaveTypes] = useState<ListItem[]>([]);
-  const [scales, setScales] = useState<Array<{ id: number; name: string }>>([]);
   const [accounts, setAccounts] = useState<Array<{ name: string }>>([]);
   const [saveError, setSaveError] = useState('');
 
   useEffect(() => {
     void (async () => {
-      const [r, p, t, sc, ac, next, labels, docT, leaveT] = await Promise.all([
+      const [r, p, t, ac, next, labels, docT, leaveT] = await Promise.all([
         window.api.lists.list('roles', false),
         window.api.lists.list('pay_types', false),
         window.api.lists.list('trades', false),
-        window.api.tax.listScales(),
         window.api.portfolio.listAccounts(activeBusinessId),
         window.api.contacts.nextEmployeeNo(),
         window.api.lists.list('labels', false),
@@ -1292,13 +1224,11 @@ function ContactEditForm({
       setLabelOptions(labels);
       setDocTypes(docT);
       setBalanceLeaveTypes(leaveT.filter((lt) => leaveTypeMeta(lt).has_balance));
-      setScales(sc.filter((s: { active: number }) => s.active));
       setAccounts(ac.filter((a: { type: string }) => a.type === 'Expense'));
       if (!contactId) setEmployeeNo(next);
       if (r[0]) setRoleId(r[0].id);
       if (p[0]) setPayTypeId(p[0].id);
       if (t[0]) setTradeId(t[0].id);
-      if (sc[0]) setTaxScaleId(sc[0].id);
     })();
   }, [activeBusinessId, contactId]);
 
@@ -1321,7 +1251,6 @@ function ContactEditForm({
       setBillingAddress(c.billing_address || '');
       setBusinessId(c.business_id);
       setAbn(c.abn || '');
-      setDocsExpiring(!!c.docs_expiring);
       setDocuments((c.documents || []).map((d) => ({ ...d })));
       setNotes(c.notes || '');
       setPayee(c.payee || '');
@@ -1330,8 +1259,6 @@ function ContactEditForm({
       setTradeId(c.trade_item_id);
       setBillAccount(c.bill_account || '');
       setBillPriority(c.bill_priority || 'Normal');
-      setPaymentTerms(c.payment_terms_days ?? settings?.payment_terms_days ?? 14);
-      setPriceMode(c.price_mode_default || settings?.default_price_mode || 'inclusive');
       setWebsite(c.website || '');
       setGstRegistered(c.gst_registered);
       if (c.employee) {
@@ -1343,15 +1270,6 @@ function ContactEditForm({
         setStartDate(c.employee.start_date || getTodayISO());
         setAddress1(c.employee.address1 || '');
         setAddress2(c.employee.address2 || '');
-        setTaxFree(c.employee.tax_free_threshold);
-        setTaxScaleId(c.employee.tax_scale_id);
-        setExtraTax(
-          c.employee.extra_withholding_cents
-            ? String(c.employee.extra_withholding_cents / 100)
-            : ''
-        );
-        setSuperFund(c.employee.super_fund || '');
-        setSuperMem(c.employee.super_member_no || '');
         setOpeningGross(
           c.employee.opening_ytd_gross_cents
             ? String(c.employee.opening_ytd_gross_cents / 100)
@@ -1372,7 +1290,7 @@ function ContactEditForm({
       }
       setLeaveOpeningHours(loMap);
     });
-  }, [contactId, settings]);
+  }, [contactId]);
 
   useEffect(() => {
     if (initialTab) setTab('ed', initialTab);
@@ -1407,8 +1325,6 @@ function ContactEditForm({
     trade_item_id: type === 'Contractor' ? tradeId : null,
     bill_account: billAccount,
     bill_priority: billPriority,
-    payment_terms_days: type === 'Client' || type === 'Contractor' ? paymentTerms : null,
-    price_mode_default: type === 'Client' ? priceMode : null,
     website,
     gst_registered: gstRegistered,
     leave_openings:
@@ -1430,11 +1346,6 @@ function ContactEditForm({
             opening_date: startDate,
             address1,
             address2,
-            tax_free_threshold: taxFree,
-            tax_scale_id: taxScaleId,
-            extra_withholding_cents: Math.round(Number(extraTax || 0) * 100),
-            super_fund: superFund,
-            super_member_no: superMem,
             opening_ytd_gross_cents: Math.round(Number(openingGross || 0) * 100),
             opening_ytd_tax_cents: Math.round(Number(openingTax || 0) * 100),
             opening_ytd_super_cents: Math.round(Number(openingSuper || 0) * 100),
@@ -1514,12 +1425,6 @@ function ContactEditForm({
     if (type === 'Client' || type === 'Contractor') {
       const abnDigits = digitsOnly(abn);
       if (abnDigits && !/^\d{11}$/.test(abnDigits)) return 'ABN must be 11 digits';
-      if (paymentTerms != null && String(paymentTerms).trim() !== '') {
-        const pt = Number(paymentTerms);
-        if (!Number.isInteger(pt) || pt < 0) {
-          return 'Payment terms must be a whole number of days';
-        }
-      }
     }
     if (type === 'Contractor' && website.trim() && !websiteRe.test(website.trim())) {
       return 'Website must be a valid URL or domain';
@@ -1829,44 +1734,6 @@ function ContactEditForm({
               <FieldRow label="Address line 2">
                 <input className="in" value={address2} onChange={(e) => setAddress2(e.target.value)} />
               </FieldRow>
-              <FieldRow label="Tax-free threshold claimed">
-                <Segmented
-                  options={['Yes', 'No']}
-                  value={taxFree ? 'Yes' : 'No'}
-                  onChange={(v) => setTaxFree(v === 'Yes' ? 1 : 0)}
-                  width={140}
-                />
-              </FieldRow>
-              <FieldRow label="Tax scale">
-                <select
-                  className="in"
-                  value={taxScaleId || ''}
-                  onChange={(e) => setTaxScaleId(Number(e.target.value))}
-                >
-                  {scales.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </FieldRow>
-              <FieldRow label="Extra tax withheld per pay">
-                <input
-                  className="in"
-                  type="number"
-                  value={extraTax}
-                  onChange={(e) => setExtraTax(e.target.value)}
-                />
-              </FieldRow>
-              <FieldRow label="Super fund name">
-                <input className="in" value={superFund} onChange={(e) => setSuperFund(e.target.value)} />
-              </FieldRow>
-              <FieldRow label="Super member number">
-                <input className="in" value={superMem} onChange={(e) => setSuperMem(e.target.value)} />
-              </FieldRow>
-              <FieldRow label="Documents status">
-                {docsExpiring ? <Pill label="Expiring" /> : <Pill label="Up to date" />}
-              </FieldRow>
             </>
           ) : null}
 
@@ -1892,25 +1759,6 @@ function ContactEditForm({
                   value={billingAddress}
                   onChange={(e) => setBillingAddress(e.target.value)}
                   required
-                />
-              </FieldRow>
-              <FieldRow label="Payment terms (days)">
-                <input
-                  className="in"
-                  type="number"
-                  min={0}
-                  step={1}
-                  value={paymentTerms}
-                  onChange={(e) => setPaymentTerms(Number(e.target.value))}
-                  required
-                />
-              </FieldRow>
-              <FieldRow label="Prices include GST">
-                <Segmented
-                  options={['Yes', 'No']}
-                  value={priceMode === 'inclusive' ? 'Yes' : 'No'}
-                  onChange={(v) => setPriceMode(v === 'Yes' ? 'inclusive' : 'exclusive')}
-                  width={140}
                 />
               </FieldRow>
               <p className="mu" style={{ marginTop: 8 }}>
@@ -1988,17 +1836,6 @@ function ContactEditForm({
                   value={website}
                   onChange={(e) => setWebsite(e.target.value)}
                   placeholder="example.com"
-                  required
-                />
-              </FieldRow>
-              <FieldRow label="Payment terms (days)">
-                <input
-                  className="in"
-                  type="number"
-                  min={0}
-                  step={1}
-                  value={paymentTerms}
-                  onChange={(e) => setPaymentTerms(Number(e.target.value))}
                   required
                 />
               </FieldRow>
