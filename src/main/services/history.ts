@@ -246,7 +246,13 @@ export function getWorkload(
 ): {
   week_start: string;
   week_end: string;
-  people: Array<{ person_id: number; person_name: string; jobs: number }>;
+  people: Array<{
+    person_id: number;
+    person_name: string;
+    jobs: number;
+    inspections: number;
+    total: number;
+  }>;
   unassigned: number;
   overdue: number;
   unassigned_rows: HistoryRow[];
@@ -256,17 +262,62 @@ export function getWorkload(
   const start = weekStartMonday(weekStart || today);
   const end = addDaysISO(start, 6);
   const counts = getWorkloadCounts(businessId, db, today);
-  const people = db
+  const jobPeople = db
     .prepare(
       `SELECT j.assigned_contact_id AS person_id, IFNULL(a.name, 'Unknown') AS person_name, COUNT(*) AS jobs
        FROM jobs j
        LEFT JOIN contacts a ON a.id = j.assigned_contact_id
        WHERE j.business_id = ? AND j.assigned_contact_id IS NOT NULL
+         AND j.status NOT IN (6, 7)
          AND ${JOB_DATE} >= ? AND ${JOB_DATE} <= ?
-       GROUP BY j.assigned_contact_id
-       ORDER BY person_name ASC`
+       GROUP BY j.assigned_contact_id`
     )
     .all(businessId, start, end) as Array<{ person_id: number; person_name: string; jobs: number }>;
+  const inspectionPeople = db
+    .prepare(
+      `SELECT t.assignee_contact_id AS person_id, IFNULL(a.name, 'Unknown') AS person_name, COUNT(*) AS inspections
+       FROM tasks t
+       LEFT JOIN contacts a ON a.id = t.assignee_contact_id
+       WHERE t.business_id = ? AND t.kind = 'inspection' AND t.assignee_contact_id IS NOT NULL
+         AND t.status <> 4
+         AND ${INSPECTION_DATE} >= ? AND ${INSPECTION_DATE} <= ?
+       GROUP BY t.assignee_contact_id`
+    )
+    .all(businessId, start, end) as Array<{
+    person_id: number;
+    person_name: string;
+    inspections: number;
+  }>;
+  const peopleMap = new Map<
+    number,
+    { person_id: number; person_name: string; jobs: number; inspections: number; total: number }
+  >();
+  for (const row of jobPeople) {
+    peopleMap.set(Number(row.person_id), {
+      person_id: Number(row.person_id),
+      person_name: String(row.person_name),
+      jobs: Number(row.jobs) || 0,
+      inspections: 0,
+      total: Number(row.jobs) || 0,
+    });
+  }
+  for (const row of inspectionPeople) {
+    const id = Number(row.person_id);
+    const current = peopleMap.get(id) || {
+      person_id: id,
+      person_name: String(row.person_name),
+      jobs: 0,
+      inspections: 0,
+      total: 0,
+    };
+    current.inspections = Number(row.inspections) || 0;
+    current.total = current.jobs + current.inspections;
+    if (!current.person_name || current.person_name === 'Unknown') {
+      current.person_name = String(row.person_name);
+    }
+    peopleMap.set(id, current);
+  }
+  const people = [...peopleMap.values()].sort((a, b) => a.person_name.localeCompare(b.person_name));
   const unassignedRows = listHistory(
     businessId,
     { type: 'job', status: 'open', exportAll: true },
@@ -291,11 +342,7 @@ export function getWorkload(
   return {
     week_start: start,
     week_end: end,
-    people: people.map((row) => ({
-      person_id: Number(row.person_id),
-      person_name: String(row.person_name),
-      jobs: Number(row.jobs) || 0,
-    })),
+    people,
     unassigned: counts.unassigned,
     overdue: counts.overdue,
     unassigned_rows: unassignedRows,

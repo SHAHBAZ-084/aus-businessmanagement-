@@ -23,7 +23,13 @@ export function WorkloadView({
   const [data, setData] = useState<{
     week_start: string;
     week_end: string;
-    people: Array<{ person_id: number; person_name: string; jobs: number }>;
+    people: Array<{
+      person_id: number;
+      person_name: string;
+      jobs: number;
+      inspections: number;
+      total: number;
+    }>;
     unassigned: number;
     overdue: number;
     unassigned_rows: WorkloadRow[];
@@ -85,17 +91,17 @@ export function WorkloadView({
           <b>{data.overdue}</b> overdue
         </span>
       </div>
-      <h2 className="sc">Jobs per person this week</h2>
+      <h2 className="sc">Workload per person this week</h2>
       {data.people.length ? (
         <DataTable
-          headers={['Person', 'Jobs']}
+          headers={['Person', 'Jobs', 'Inspections', 'Total']}
           rows={data.people.map((person) => ({
             key: person.person_id,
-            cells: [person.person_name, person.jobs],
+            cells: [person.person_name, person.jobs, person.inspections, person.total],
           }))}
         />
       ) : (
-        <p className="mu">No assigned jobs this week.</p>
+        <p className="mu">No assigned jobs or inspections this week.</p>
       )}
       <h2 className="sc">Unassigned</h2>
       {data.unassigned_rows.length ? (

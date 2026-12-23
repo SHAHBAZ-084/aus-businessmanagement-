@@ -484,7 +484,13 @@ interface WindowApi {
     ) => Promise<{
       week_start: string;
       week_end: string;
-      people: Array<{ person_id: number; person_name: string; jobs: number }>;
+      people: Array<{
+        person_id: number;
+        person_name: string;
+        jobs: number;
+        inspections: number;
+        total: number;
+      }>;
       unassigned: number;
       overdue: number;
       unassigned_rows: Array<{
