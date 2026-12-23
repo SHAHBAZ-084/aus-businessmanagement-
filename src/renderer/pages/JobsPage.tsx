@@ -799,6 +799,11 @@ export function JobsPage() {
               </tr>
             </tbody>
           </table>
+          {activeJob.work_order_notes?.trim() ? (
+            <p>
+              <b>Job notes:</b> {activeJob.work_order_notes}
+            </p>
+          ) : null}
           {customFields.length ? (
             <>
               <h2 className="sc">Template fields</h2>

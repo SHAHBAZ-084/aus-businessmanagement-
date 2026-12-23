@@ -68,7 +68,6 @@ const PORT_GROUPS: Array<[string, Array<[PortfolioSub, string]>]> = [
       ['tp', 'Payslip templates'],
     ],
   ],
-  ['Team', [['ur', 'User roles']]],
 ];
 
 export function Sidebar() {

@@ -417,7 +417,7 @@ export async function restoreBackupFromZip(
 export function saveBackupSettings(
   input: {
     backup_folder: string;
-    backup_drive_link: string;
+    backup_drive_link?: string;
     backup_auto: boolean;
     backup_freq: 'Daily' | 'Weekly' | 'Every 6 hours';
     backup_time: string;

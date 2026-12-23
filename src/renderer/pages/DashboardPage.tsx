@@ -288,13 +288,6 @@ export function DashboardPage() {
                 Last backup {data.backup.lastAt || '–'}
                 <br />
                 Next: {data.backup.nextText}
-                <br />
-                Google Drive:{' '}
-                {data.backup.driveLinked ? (
-                  <b className="gn">Linked</b>
-                ) : (
-                  <b className="rt">Not set</b>
-                )}
               </span>
             </p>
           </div>

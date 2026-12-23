@@ -252,9 +252,6 @@ export function buildNotificationsForBusiness(
     } else if (bk.status === 'Off' && (settings.backup_folder || '').trim()) {
       push('System', 'Info', `Backup: ${bk.text}`, 'admin:backup');
     }
-    if ((settings.backup_folder || '').trim() && !bk.driveLinked) {
-      push('System', 'Soon', 'Google Drive backup link is not set', 'admin:backup');
-    }
   }
 
   const dismissed = new Set(

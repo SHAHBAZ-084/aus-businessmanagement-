@@ -943,7 +943,7 @@ function WorkAlertsAdmin() {
       keys={[
         { key: 'bill_due_window_days', label: 'Bill due window days', type: 'number' },
         { key: 'notify_soon_days', label: 'Notify soon days', type: 'number' },
-        { key: 'notify_payrun_days', label: 'Notify pay run days', type: 'number' },
+        { key: 'notify_payrun_days', label: 'Payslip reminder days', type: 'number' },
         { key: 'doc_expiry_alert_days', label: 'Document expiry alert days', type: 'number' },
         { key: 'calendar_first_hour', label: 'Calendar first hour', type: 'number' },
         { key: 'calendar_last_hour', label: 'Calendar last hour', type: 'number' },
@@ -1185,7 +1185,6 @@ function BackupAdmin() {
   const [hist, setHist] = useState<BackupRow[]>([]);
   const [form, setForm] = useState({
     backup_folder: '',
-    backup_drive_link: '',
     backup_auto: true,
     backup_freq: 'Daily' as 'Daily' | 'Weekly' | 'Every 6 hours',
     backup_time: '18:00',
@@ -1203,7 +1202,6 @@ function BackupAdmin() {
     if (!settings) return;
     setForm({
       backup_folder: settings.backup_folder || '',
-      backup_drive_link: settings.backup_drive_link || '',
       backup_auto: Boolean(settings.backup_auto),
       backup_freq: settings.backup_freq || 'Daily',
       backup_time: settings.backup_time || '18:00',
@@ -1246,13 +1244,7 @@ function BackupAdmin() {
           </button>
         </div>
       </FieldRow>
-      <FieldRow label="Google Drive link">
-        <input
-          className="in"
-          value={form.backup_drive_link}
-          onChange={(e) => setForm({ ...form, backup_drive_link: e.target.value })}
-        />
-      </FieldRow>
+      <p className="mu">To keep a copy online, choose a folder that syncs to the cloud.</p>
       <FieldRow label="Automatic backup">
         <Segmented
           options={['Yes', 'No']}
@@ -1319,15 +1311,6 @@ function BackupAdmin() {
         >
           Back up now
         </button>
-        {form.backup_drive_link ? (
-          <button
-            type="button"
-            className="b ol"
-            onClick={() => void window.api.backup.openDriveLink(form.backup_drive_link)}
-          >
-            Open Drive link
-          </button>
-        ) : null}
         <button
           type="button"
           className="b ol"

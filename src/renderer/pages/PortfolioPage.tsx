@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { formatMoney } from '../../shared/calc';
-import { Business } from '../../shared/types';
 import { DataTable } from '../components/DataTable';
 import { FieldRow, Modal, Pill, Segmented } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
@@ -22,7 +21,6 @@ export function PortfolioPage() {
       {portSub === 'ti' ? <TemplateView kind="invoice" /> : null}
       {portSub === 'tb' ? <TemplateView kind="bill" /> : null}
       {portSub === 'tp' ? <PayslipTemplatesView /> : null}
-      {portSub === 'ur' ? <UserRolesView biz={biz} /> : null}
     </>
   );
 }
@@ -623,44 +621,6 @@ function PayslipTemplatesView() {
         Layout fields: company box (name, ABN, period, date paid, employee id), pay summary, wages,
         taxes, super, bank payments, super contributions and leave details.
       </p>
-    </>
-  );
-}
-
-function UserRolesView({ biz }: { biz?: Business }) {
-  const showToast = useAppStore((s) => s.showToast);
-  return (
-    <>
-      <h1 className="ti">User roles</h1>
-      <p>
-        Right now only you (Admin) use the software, with full access. Roles let you later give each
-        person only what they need for <b>{biz?.name}</b>. These examples are switched off.
-      </p>
-      <DataTable
-        headers={['Example role', `Could do in ${biz?.name || 'business'}`, 'Status']}
-        rows={[
-          {
-            cells: ['Operator', 'Jobs, tasks, invoices', <Pill key="s" label="Off" />],
-          },
-          {
-            cells: ['Supervisor', 'Jobs and tasks only', <Pill key="s" label="Off" />],
-          },
-          {
-            cells: ['Accountant', 'View reports only', <Pill key="s" label="Off" />],
-          },
-        ]}
-      />
-      <button
-        type="button"
-        className="b ol"
-        onClick={() =>
-          showToast(
-            'Switched off for now. Admin can turn this on later without losing data.'
-          )
-        }
-      >
-        Add a user
-      </button>
     </>
   );
 }

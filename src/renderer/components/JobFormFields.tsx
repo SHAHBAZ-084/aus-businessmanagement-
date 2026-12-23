@@ -181,7 +181,7 @@ export function JobFormFields({
           onChange={(e) => setForm({ ...form, estimated_hours: e.target.value })}
         />
       </FieldRow>
-      <b>Work order notes</b>
+      <b>Job notes</b>
       <textarea
         className="in"
         placeholder="Contractor instructions"
