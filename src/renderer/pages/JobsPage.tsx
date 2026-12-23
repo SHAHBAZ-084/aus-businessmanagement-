@@ -65,8 +65,8 @@ export function JobsPage() {
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
   const [checklist, setChecklist] = useState<JobChecklistItem[]>([]);
   const [templatesOpen, setTemplatesOpen] = useState(false);
-  const [templateName, setTemplateName] = useState('');
   const [selectedPreset, setSelectedPreset] = useState(0);
+  const [templateFilled, setTemplateFilled] = useState<Partial<JobFormState>>({});
   const [pendingPhotos, setPendingPhotos] = useState<PendingJobPhoto[]>([]);
   const emptyForm = (): JobFormState => ({
     property_id: 0,
@@ -76,8 +76,8 @@ export function JobsPage() {
     priority: settings?.default_job_priority || 'Medium',
     summary: '',
     description: '',
-    reported_by: 'Client',
-    access: 'Client',
+    reported_by: '',
+    access: '',
     work_order_notes: '',
     quote_needed: true,
     estimated_hours: '',
@@ -198,6 +198,10 @@ export function JobsPage() {
     if (!activeJob) return;
     if (!form.summary.trim() || !form.property_id) {
       showToast('Choose a property and type a summary');
+      return;
+    }
+    if (!form.access.trim() || !form.reported_by.trim()) {
+      showToast('Choose access and who reported the job');
       return;
     }
     const requiredError = missingRequiredFields(customFields, fieldValues);
@@ -326,6 +330,10 @@ export function JobsPage() {
       showToast('Choose a property and type a summary');
       return;
     }
+    if (!form.access.trim() || !form.reported_by.trim()) {
+      showToast('Choose access and who reported the job');
+      return;
+    }
     const requiredError = missingRequiredFields(customFields, fieldValues);
     if (requiredError) {
       showToast(requiredError);
@@ -390,6 +398,72 @@ export function JobsPage() {
       );
       if (!ok) return;
     }
+    const defaults = emptyForm();
+    const resetKeys: Array<keyof JobFormState> = [
+      'priority',
+      'summary',
+      'description',
+      'access',
+      'reported_by',
+      'work_order_notes',
+      'quote_needed',
+      'estimated_hours',
+    ];
+    const next = { ...form };
+    for (const key of resetKeys) {
+      if (templateFilled[key] !== undefined && form[key] === templateFilled[key]) {
+        (next[key] as JobFormState[typeof key]) = defaults[key];
+      }
+    }
+    const filled: Partial<JobFormState> = {};
+    if (presetId) {
+      const p = presets.find((x) => x.id === presetId);
+      if (p) {
+        const pl = p.payload;
+        const templateSummary = String(pl.summary || '').trim();
+        if (!next.summary.trim() && templateSummary && templateSummary !== p.name) {
+          next.summary = templateSummary;
+          filled.summary = templateSummary;
+        }
+        const priority = String(p.default_priority || pl.priority || '');
+        if (priority && next.priority === defaults.priority) {
+          next.priority = priority;
+          filled.priority = priority;
+        }
+        const description = String(pl.description || '');
+        if (description && !next.description.trim()) {
+          next.description = description;
+          filled.description = description;
+        }
+        const access = String(pl.access || '');
+        if (access && !next.access) {
+          next.access = access;
+          filled.access = access;
+        }
+        const reportedBy = String(pl.reported_by || '');
+        if (reportedBy && !next.reported_by) {
+          next.reported_by = reportedBy;
+          filled.reported_by = reportedBy;
+        }
+        const notes = String(pl.work_order_notes || '');
+        if (notes && !next.work_order_notes.trim()) {
+          next.work_order_notes = notes;
+          filled.work_order_notes = notes;
+        }
+        const quoteNeeded = p.quote_needed == null ? true : Number(p.quote_needed) === 1;
+        if (next.quote_needed === defaults.quote_needed) {
+          next.quote_needed = quoteNeeded;
+          filled.quote_needed = quoteNeeded;
+        }
+        const hours = p.estimated_hours ? String(p.estimated_hours) : '';
+        if (hours && !next.estimated_hours) {
+          next.estimated_hours = hours;
+          filled.estimated_hours = hours;
+        }
+      }
+    }
+    setForm(next);
+    setTemplateFilled(filled);
     setSelectedPreset(presetId);
     if (!presetId) {
       setCustomFields([]);
@@ -399,54 +473,11 @@ export function JobsPage() {
     }
     const p = presets.find((x) => x.id === presetId);
     if (!p) return;
-    const pl = p.payload;
     const fields = normalizeCustomFields(p.custom_fields);
     const items = normalizeChecklist(p.checklist);
     setCustomFields(fields);
     setFieldValues(emptyFieldValues(fields));
     setChecklist(items.map((item) => ({ ...item, done: false })));
-    setForm((f) => ({
-      ...f,
-      priority: String(p.default_priority || pl.priority || f.priority),
-      summary: String(pl.summary || p.name || f.summary),
-      description: String(pl.description || f.description),
-      reported_by: String(pl.reported_by || f.reported_by),
-      access: String(pl.access || f.access),
-      work_order_notes: String(pl.work_order_notes || f.work_order_notes),
-      quote_needed: p.quote_needed == null ? true : Number(p.quote_needed) === 1,
-      estimated_hours: p.estimated_hours ? String(p.estimated_hours) : f.estimated_hours,
-    }));
-  };
-
-  const saveAsTemplate = async () => {
-    if (!templateName.trim()) {
-      showToast('Type a template name');
-      return;
-    }
-    const res = await window.api.jobs.saveTemplate({
-      business_id: activeBusinessId,
-      name: templateName.trim(),
-      default_priority: form.priority,
-      estimated_hours: Number(form.estimated_hours || 0),
-      quote_needed: form.quote_needed ? 1 : 0,
-      custom_fields: customFields,
-      checklist: checklist.map((item) => ({ id: item.id, text: item.text })),
-      payload: {
-        summary: form.summary,
-        description: form.description,
-        priority: form.priority,
-        reported_by: form.reported_by,
-        access: form.access,
-        work_order_notes: form.work_order_notes,
-      },
-    });
-    if (!res.ok) {
-      showToast(res.error || 'Could not save template');
-      return;
-    }
-    setTemplateName('');
-    setPresets((await window.api.jobs.listPresets(activeBusinessId)) as JobTemplateRow[]);
-    showToast('Template saved');
   };
 
   return (
@@ -498,6 +529,7 @@ export function JobsPage() {
             setForm(emptyForm());
             setFormAssignLabel('');
             setSelectedPreset(0);
+            setTemplateFilled({});
             setCustomFields([]);
             setFieldValues({});
             setChecklist([]);
@@ -623,18 +655,6 @@ export function JobsPage() {
               </FieldRow>
             }
           />
-          <div className="row">
-            <input
-              className="in"
-              style={{ flex: 1 }}
-              placeholder="Save current as template…"
-              value={templateName}
-              onChange={(e) => setTemplateName(e.target.value)}
-            />
-            <button type="button" className="b ol" onClick={() => void saveAsTemplate()}>
-              Save template
-            </button>
-          </div>
         </Modal>
       ) : null}
 

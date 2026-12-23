@@ -224,7 +224,7 @@ export function Modal({
             ×
           </button>
         </div>
-        {children}
+        <div className="mbd">{children}</div>
         {footer ? <div className="mf">{footer}</div> : null}
       </div>
     </div>

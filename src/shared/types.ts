@@ -211,6 +211,7 @@ export interface Property {
   business_id: number;
   owner_contact_id: number;
   owner_name?: string;
+  owner_phone?: string;
   address: string;
   building_name: string;
   notes: string;

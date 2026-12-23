@@ -1053,7 +1053,8 @@ export function listContactAttachments(
 export function listProperties(businessId: number, db: Database.Database = getDb()): Property[] {
   return db
     .prepare(
-      `SELECT p.*, c.name AS owner_name
+      `SELECT p.*, c.name AS owner_name,
+              COALESCE(NULLIF(c.mobile, ''), NULLIF(c.work_phone, ''), NULLIF(c.home_phone, ''), '') AS owner_phone
        FROM properties p
        LEFT JOIN contacts c ON c.id = p.owner_contact_id
        WHERE p.business_id = ?

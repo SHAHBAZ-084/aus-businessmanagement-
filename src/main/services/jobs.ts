@@ -408,6 +408,15 @@ export function createJob(
   if (!input.property_id || !summary) {
     return { ok: false, error: 'Choose a property and type a summary' };
   }
+  const access =
+    input.access === undefined || input.access === null ? 'Client' : String(input.access).trim();
+  const reportedBy =
+    input.reported_by === undefined || input.reported_by === null
+      ? 'Client'
+      : String(input.reported_by).trim();
+  if (!access || !reportedBy) {
+    return { ok: false, error: 'Choose access and who reported the job' };
+  }
   const prop = db
     .prepare('SELECT id, business_id, owner_contact_id FROM properties WHERE id = ?')
     .get(input.property_id) as
@@ -482,8 +491,8 @@ export function createJob(
       priority,
       status,
       settings.default_price_mode || 'inclusive',
-      input.reported_by || 'Client',
-      input.access || 'Client',
+      reportedBy,
+      access,
       input.work_order_notes || '',
       templateName,
       input.start_date || null,
@@ -1134,6 +1143,9 @@ export function updateJob(
   if (job.status === 5 || job.status === 7) return { ok: false, error: 'This job is closed' };
   const summary = (input.summary ?? job.summary).trim();
   if (!summary) return { ok: false, error: 'Type a summary' };
+  const access = (input.access ?? job.access).trim();
+  const reportedBy = (input.reported_by ?? job.reported_by).trim();
+  if (!access || !reportedBy) return { ok: false, error: 'Choose access and who reported the job' };
   const propertyId = input.property_id ?? job.property_id;
   const prop = db
     .prepare('SELECT id, owner_contact_id FROM properties WHERE id = ?')
@@ -1154,8 +1166,8 @@ export function updateJob(
       prop.id,
       prop.owner_contact_id,
       input.priority || job.priority,
-      input.reported_by ?? job.reported_by,
-      input.access ?? job.access,
+      reportedBy,
+      access,
       input.work_order_notes ?? job.work_order_notes,
       assigned || null,
       input.start_date === undefined ? job.start_date || null : input.start_date,

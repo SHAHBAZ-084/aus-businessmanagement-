@@ -131,12 +131,25 @@ export function JobFormFields({
           ))}
         </select>
       </FieldRow>
+      {form.property_id ? (
+        (() => {
+          const property = properties.find((p) => p.id === form.property_id);
+          return property ? (
+            <div className="mu" style={{ marginBottom: 10 }}>
+              <div>Address: {property.address}</div>
+              <div>Owner: {property.owner_name || '–'}</div>
+              <div>Phone: {property.owner_phone || '–'}</div>
+            </div>
+          ) : null;
+        })()
+      ) : null}
       <FieldRow label="Access *">
         <select
           className="in"
           value={form.access}
           onChange={(e) => setForm({ ...form, access: e.target.value })}
         >
+          <option value="">Select...</option>
           <option>Client</option>
           <option>Key held</option>
           <option>Tenant</option>
@@ -148,6 +161,7 @@ export function JobFormFields({
           value={form.reported_by}
           onChange={(e) => setForm({ ...form, reported_by: e.target.value })}
         >
+          <option value="">Select...</option>
           <option>Client</option>
           <option>Owner</option>
           <option>Staff</option>
