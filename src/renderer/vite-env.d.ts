@@ -143,8 +143,11 @@ interface WindowApi {
       query?: Record<string, unknown>
     ) => Promise<ListPageResult<Job>>;
     get: (no: number) => Promise<Job | null>;
-    create: (job: Record<string, unknown>) => Promise<OkResult<{ job?: Job }>>;
-    advance: (no: number, payload: Record<string, unknown>) => Promise<OkResult>;
+    create: (job: Record<string, unknown>) => Promise<OkResult<{ job?: Job; warnings?: string[] }>>;
+    advance: (
+      no: number,
+      payload: Record<string, unknown>
+    ) => Promise<OkResult<{ job?: Job; warnings?: string[]; createdInvoiceNumber?: string }>>;
     listPresets: (businessId: number) => Promise<unknown[]>;
     savePreset: (
       businessId: number,
@@ -152,7 +155,10 @@ interface WindowApi {
       payload: Record<string, unknown>
     ) => Promise<OkResult>;
     deletePreset: (id: number) => Promise<OkResult>;
-    update: (no: number, input: Record<string, unknown>) => Promise<OkResult<{ job?: Job }>>;
+    update: (
+      no: number,
+      input: Record<string, unknown>
+    ) => Promise<OkResult<{ job?: Job; warnings?: string[] }>>;
     hold: (no: number) => Promise<OkResult<{ job?: Job }>>;
     resume: (no: number) => Promise<OkResult<{ job?: Job }>>;
     cancel: (no: number, reason: string) => Promise<OkResult<{ job?: Job; warning?: string }>>;
@@ -164,6 +170,8 @@ interface WindowApi {
       photos: Array<{ fileName: string; fileBytes: Uint8Array; kind?: string }>
     ) => Promise<OkResult<{ job?: Job }>>;
     openPhoto: (id: number) => Promise<OkResult<{ path?: string }>>;
+    quoteHtml: (no: number) => Promise<string>;
+    workOrderHtml: (no: number) => Promise<string>;
   };
   tasks: {
     listPage: (
@@ -456,7 +464,7 @@ interface WindowApi {
       html: string,
       suggestedName: string,
       options?: { landscape?: boolean }
-    ) => Promise<OkResult>;
+    ) => Promise<OkResult<{ canceled?: boolean }>>;
   };
   templates: {
     list: (businessId: number) => Promise<TemplateRecord[]>;

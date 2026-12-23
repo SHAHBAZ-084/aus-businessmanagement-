@@ -36,6 +36,8 @@ export function JobsPage() {
   const showToast = useAppStore((s) => s.showToast);
   const bumpRefresh = useAppStore((s) => s.bumpRefresh);
   const businesses = useAppStore((s) => s.businesses);
+  const setAccSub = useAppStore((s) => s.setAccSub);
+  const setAccView = useAppStore((s) => s.setAccView);
 
   const [jobs, setJobs] = useState<Job[]>([]);
   const [page, setPage] = useState(1);
@@ -56,6 +58,8 @@ export function JobsPage() {
   const [jobDate, setJobDate] = useState(getTodayISO());
   const [report, setReport] = useState('');
   const [cost, setCost] = useState('');
+  const [invoiceAmount, setInvoiceAmount] = useState('');
+  const [noCharge, setNoCharge] = useState(false);
   const [presets, setPresets] = useState<JobTemplateRow[]>([]);
   const [customFields, setCustomFields] = useState<JobCustomField[]>([]);
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
@@ -159,6 +163,8 @@ export function JobsPage() {
     setFieldValues(snap.values);
     setChecklist(snap.checklist);
     setCancelReason('');
+    setInvoiceAmount('');
+    setNoCharge(false);
   };
 
   const startEdit = async () => {
@@ -221,6 +227,7 @@ export function JobsPage() {
       showToast(res.error || 'Could not save job');
       return;
     }
+    if (res.warnings?.length) showToast(res.warnings.join(' '));
     if (pendingPhotos.length) {
       const photos = await window.api.jobs.addPhotos(activeJob.job_no, pendingPhotos);
       if (!photos.ok) {
@@ -285,14 +292,33 @@ export function JobsPage() {
         payload.cost_cents = cents;
       }
     }
+    if (s === 4 && Number(activeJob.quote_needed ?? 1) === 0) {
+      if (noCharge) payload.no_charge = true;
+      else {
+        const cents = Math.round(Number(invoiceAmount || 0) * 100);
+        if (!(cents > 0)) {
+          showToast('Type the invoice amount or choose No charge');
+          return;
+        }
+        payload.invoice_amount_cents = cents;
+        payload.quote_price_mode = taxInc ? 'inclusive' : 'exclusive';
+      }
+    }
     const res = await window.api.jobs.advance(activeJob.job_no, payload);
     if (!res.ok) {
       showToast(res.error || 'Could not advance');
       return;
     }
+    if (res.warnings?.length) showToast(res.warnings.join(' '));
     setActiveJob(null);
     bumpRefresh();
-    showToast(s === 4 ? 'Draft invoice created in Accounts' : 'Step updated');
+    showToast(
+      s === 4
+        ? noCharge && Number(activeJob.quote_needed ?? 1) === 0
+          ? 'Job closed with no charge'
+          : 'Draft invoice created in Accounts'
+        : 'Step updated'
+    );
   };
 
   const createJob = async (andOpen = false) => {
@@ -333,6 +359,7 @@ export function JobsPage() {
       showToast(res.error || 'Could not create');
       return;
     }
+    if (res.warnings?.length) showToast(res.warnings.join(' '));
     setNewOpen(false);
     setPendingPhotos([]);
     setSelectedPreset(0);
@@ -959,14 +986,128 @@ export function JobsPage() {
             </>
           ) : null}
           {activeJob.status === 4 ? (
+            Number(activeJob.quote_needed ?? 1) === 0 ? (
+              <>
+                <p>Finished. Ask for the invoice amount, or close with no charge.</p>
+                <p>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={noCharge}
+                      onChange={(e) => setNoCharge(e.target.checked)}
+                    />{' '}
+                    No charge
+                  </label>
+                </p>
+                {noCharge ? null : (
+                  <>
+                    <FieldRow label="Invoice amount">
+                      <input
+                        className="in"
+                        type="number"
+                        value={invoiceAmount}
+                        onChange={(e) => setInvoiceAmount(e.target.value)}
+                      />
+                    </FieldRow>
+                    <p>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={taxInc}
+                          onChange={(e) => setTaxInc(e.target.checked)}
+                        />{' '}
+                        GST included
+                      </label>
+                    </p>
+                  </>
+                )}
+                <button type="button" className="b bl" onClick={() => void advance()}>
+                  {noCharge ? 'Close with no charge' : 'Close and create invoice'}
+                </button>
+              </>
+            ) : (
+              <>
+                <p>Finished. Ready to invoice {formatMoney(activeJob.quote_total_cents)}.</p>
+                <button type="button" className="b bl" onClick={() => void advance()}>
+                  Close and create invoice
+                </button>
+              </>
+            )
+          ) : null}
+          <div className="row" style={{ marginBottom: 8 }}>
+            <button
+              type="button"
+              className="b ol"
+              onClick={async () => {
+                const html = await window.api.jobs.quoteHtml(activeJob.job_no);
+                const res = await window.api.documents.savePdf(html, `job-${activeJob.job_no}-quote.pdf`);
+                if (!res.ok && !res.canceled) showToast(res.error || 'Could not save quote PDF');
+              }}
+            >
+              Quote PDF
+            </button>
+            <button
+              type="button"
+              className="b ol"
+              onClick={async () => {
+                const html = await window.api.jobs.workOrderHtml(activeJob.job_no);
+                const res = await window.api.documents.savePdf(
+                  html,
+                  `job-${activeJob.job_no}-work-order.pdf`
+                );
+                if (!res.ok && !res.canceled) showToast(res.error || 'Could not save work order PDF');
+              }}
+            >
+              Work order PDF
+            </button>
+          </div>
+          {(activeJob as Job & { warnings?: string[] }).warnings?.length ? (
+            <p className="mu">{(activeJob as Job & { warnings: string[] }).warnings.join(' ')}</p>
+          ) : null}
+          {activeJob.status === 5 ? (
             <>
-              <p>Finished. Ready to invoice {formatMoney(activeJob.quote_total_cents)}.</p>
-              <button type="button" className="b bl" onClick={() => void advance()}>
-                Close and create invoice
-              </button>
+              <p className="mu">This job is closed.</p>
+              {(activeJob as Job & { linked_invoice?: { number: string } | null }).linked_invoice ? (
+                <p>
+                  <button
+                    type="button"
+                    className="b ol"
+                    onClick={() => {
+                      const number = (
+                        activeJob as Job & { linked_invoice: { number: string } }
+                      ).linked_invoice.number;
+                      setAccSub('inv');
+                      setAccView({ kind: 'addInvoice', editInvoiceNumber: number });
+                    }}
+                  >
+                    Invoice{' '}
+                    {
+                      (activeJob as Job & { linked_invoice: { number: string } }).linked_invoice
+                        .number
+                    }
+                  </button>
+                </p>
+              ) : null}
+              {(
+                activeJob as Job & {
+                  linked_bills?: Array<{ bill_no: number }>;
+                }
+              ).linked_bills?.map((bill) => (
+                <p key={bill.bill_no}>
+                  <button
+                    type="button"
+                    className="b ol"
+                    onClick={() => {
+                      setAccSub('bl');
+                      setAccView({ kind: 'addBill', replaceBillNo: bill.bill_no });
+                    }}
+                  >
+                    Bill #{bill.bill_no}
+                  </button>
+                </p>
+              ))}
             </>
           ) : null}
-          {activeJob.status === 5 ? <p className="mu">This job is closed.</p> : null}
           {activeJob.status === 6 ? <p className="mu">This job is on hold.</p> : null}
           {activeJob.status === 7 ? (
             <p className="mu">

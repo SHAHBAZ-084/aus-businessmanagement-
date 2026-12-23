@@ -109,6 +109,8 @@ const api = {
     addPhotos: (no: number, photos: Array<{ fileName: string; fileBytes: Uint8Array; kind?: string }>) =>
       ipcRenderer.invoke('jobs:addPhotos', no, photos),
     openPhoto: (id: number) => ipcRenderer.invoke('jobs:openPhoto', id),
+    quoteHtml: (no: number) => ipcRenderer.invoke('jobs:quoteHtml', no),
+    workOrderHtml: (no: number) => ipcRenderer.invoke('jobs:workOrderHtml', no),
   },
   tasks: {
     listPage: (businessId: number, query?: Record<string, unknown>) =>

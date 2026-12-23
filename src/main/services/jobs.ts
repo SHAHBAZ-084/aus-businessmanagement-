@@ -108,6 +108,7 @@ export function getJob(
   linked_bills_total_cents: number;
   linked_bills: Array<{ bill_no: number; total_cents: number; paid_date: string | null }>;
   linked_invoice: { number: string; is_draft: number; total_cents: number } | null;
+  warnings: string[];
 }) | null {
   const row = db
     .prepare(
@@ -152,7 +153,56 @@ export function getJob(
     linked_bills_total_cents: billSum,
     linked_bills: linkedBills,
     linked_invoice: linkedInvoice,
+    warnings: jobAssignmentWarnings(
+      row.assigned_contact_id,
+      row.start_date || row.due_date,
+      db
+    ),
   };
+}
+
+export function jobAssignmentWarnings(
+  contactId: number | null | undefined,
+  day: string | null | undefined,
+  db: Database.Database = getDb()
+): string[] {
+  if (!contactId) return [];
+  const person = db
+    .prepare('SELECT id, name, type FROM contacts WHERE id = ?')
+    .get(contactId) as { id: number; name: string; type: string } | undefined;
+  if (!person) return [];
+  const onDay = day || getTodayISO();
+  const warnings: string[] = [];
+  if (person.type === 'Employee') {
+    const leave = db
+      .prepare(
+        `SELECT first_day, last_day FROM leave_entries
+         WHERE contact_id = ? AND first_day <= ? AND last_day >= ?
+         LIMIT 1`
+      )
+      .get(contactId, onDay, onDay) as { first_day: string; last_day: string } | undefined;
+    if (leave) {
+      warnings.push(`${person.name} is on leave on ${onDay}`);
+    }
+  }
+  if (person.type === 'Contractor') {
+    const docs = db
+      .prepare(
+        `SELECT d.expires, li.name AS doc_type_name
+         FROM contact_documents d
+         JOIN list_items li ON li.id = d.doc_type_item_id
+         WHERE d.contact_id = ? AND d.expires != ''`
+      )
+      .all(contactId) as Array<{ expires: string; doc_type_name: string }>;
+    for (const doc of docs) {
+      const label = (doc.doc_type_name || '').toLowerCase();
+      if (!/(licen[cs]e|insurance)/.test(label)) continue;
+      if (doc.expires < onDay) {
+        warnings.push(`${person.name}: ${doc.doc_type_name} expired on ${doc.expires}`);
+      }
+    }
+  }
+  return warnings;
 }
 
 type JobTemplateRecord = {
@@ -353,7 +403,7 @@ export function createJob(
     photos?: Array<{ fileName: string; fileBytes: Uint8Array; kind?: string }>;
   },
   db: Database.Database = getDb()
-): { ok: boolean; error?: string; job?: Job } {
+): { ok: boolean; error?: string; job?: Job; warnings?: string[] } {
   const summary = (input.summary || '').trim();
   if (!input.property_id || !summary) {
     return { ok: false, error: 'Choose a property and type a summary' };
@@ -469,7 +519,8 @@ export function createJob(
     return no;
   }).immediate();
 
-  return { ok: true, job: getJob(jobNo, db)! };
+  const job = getJob(jobNo, db)!;
+  return { ok: true, job, warnings: job.warnings };
 }
 
 export function advanceJob(
@@ -485,7 +536,7 @@ export function advanceJob(
     invoice_amount_cents?: number;
   },
   db: Database.Database = getDb()
-): { ok: boolean; error?: string; job?: Job; createdInvoiceNumber?: string } {
+): { ok: boolean; error?: string; job?: Job; createdInvoiceNumber?: string; warnings?: string[] } {
   const job = getJob(jobNo, db);
   if (!job) return { ok: false, error: 'Job not found' };
   if (job.status === 6) return { ok: false, error: 'Resume the job before moving it on' };
@@ -554,7 +605,8 @@ export function advanceJob(
       addAudit(`Job "${job.summary}": ${fromStatus} -> ${JOB_STATUSES[3]}`, job.business_id, db);
     });
     tx();
-    return { ok: true, job: getJob(jobNo, db)! };
+    const assigned = getJob(jobNo, db)!;
+    return { ok: true, job: assigned, warnings: assigned.warnings };
   }
 
   if (job.status === 3) {
@@ -1076,7 +1128,7 @@ export function updateJob(
     template_snapshot_json?: string;
   },
   db: Database.Database = getDb()
-): { ok: boolean; error?: string; job?: Job } {
+): { ok: boolean; error?: string; job?: Job; warnings?: string[] } {
   const job = getJob(jobNo, db);
   if (!job) return { ok: false, error: 'Job not found' };
   if (job.status === 5 || job.status === 7) return { ok: false, error: 'This job is closed' };
@@ -1121,7 +1173,8 @@ export function updateJob(
     syncLinkedTask(jobNo, db);
     addAudit(`Admin updated job #${jobNo}`, job.business_id, db);
   })();
-  return { ok: true, job: getJob(jobNo, db)! };
+  const updated = getJob(jobNo, db)!;
+  return { ok: true, job: updated, warnings: updated.warnings };
 }
 
 export function holdJob(jobNo: number, db: Database.Database = getDb()): { ok: boolean; error?: string; job?: Job } {
