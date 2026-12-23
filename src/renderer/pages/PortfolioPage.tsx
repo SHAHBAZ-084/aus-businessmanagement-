@@ -528,7 +528,6 @@ function TemplateView({ kind }: { kind: 'invoice' | 'bill' }) {
 
 function PayslipTemplatesView() {
   const activeBusinessId = useAppStore((s) => s.activeBusinessId);
-  const setAccSub = useAppStore((s) => s.setAccSub);
   const showToast = useAppStore((s) => s.showToast);
   const bumpRefresh = useAppStore((s) => s.bumpRefresh);
   const [templates, setTemplates] = useState<
@@ -580,12 +579,9 @@ function PayslipTemplatesView() {
         >
           Upload new template
         </button>
-        <button type="button" className="b st" onClick={() => setAccSub('pay')}>
-          Generate Payslip
-        </button>
       </div>
       <DataTable
-        headers={['Template', 'File', 'Updated', '', '']}
+        headers={['Template', 'File', 'Updated', '']}
         rows={templates.map((x, i) => ({
           key: x.id,
           cells: [
@@ -600,9 +596,6 @@ function PayslipTemplatesView() {
             </>,
             x.file_name,
             x.updated_on || '–',
-            <button key="p" type="button" className="b ol" onClick={() => setAccSub('pay')}>
-              Preview
-            </button>,
             i ? (
               <button
                 key="r"
