@@ -137,7 +137,8 @@ export function runMigrations(db: Database.Database): void {
   for (const file of files) {
     if (applied.has(file)) continue;
 
-    // Safety copy of data.db before applying a pending migration
+    // Safety copy of data.db before applying a pending migration.
+    // A failed copy stops the migration so the database is not changed without a backup.
     const dbPath = getDbPath();
     if (fs.existsSync(dbPath)) {
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -149,14 +150,25 @@ export function runMigrations(db: Database.Database): void {
       try {
         db.pragma('wal_checkpoint(TRUNCATE)');
         fs.copyFileSync(dbPath, backupPath);
+        if (!fs.existsSync(backupPath) || fs.statSync(backupPath).size <= 0) {
+          throw new Error('Migration backup was not written');
+        }
       } catch (err) {
         logDbError(`migration-backup:${file}`, err);
+        throw new Error(`Migration ${file} stopped because the database backup failed`);
       }
     }
 
     const sql = fs.readFileSync(path.join(migDir, file), 'utf-8');
+    // PRAGMA foreign_keys cannot change inside a transaction. Rebuilds that DROP a
+    // parent table must run with foreign keys off, or child rows are deleted.
+    db.pragma('foreign_keys = OFF');
     const apply = db.transaction(() => {
       db.exec(sql);
+      const broken = db.pragma('foreign_key_check') as unknown[];
+      if (broken.length) {
+        throw new Error(`Foreign key check failed after ${file}`);
+      }
       db.prepare('INSERT INTO _migrations (name) VALUES (?)').run(file);
     });
     try {
@@ -164,6 +176,8 @@ export function runMigrations(db: Database.Database): void {
     } catch (err) {
       logDbError(`migration:${file}`, err);
       throw new Error(`Migration ${file} failed: ${mapSqliteError(err)}`);
+    } finally {
+      db.pragma('foreign_keys = ON');
     }
   }
 }

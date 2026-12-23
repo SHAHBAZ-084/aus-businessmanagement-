@@ -37,10 +37,20 @@ export function createTestDb(label = 'pbm'): {
     .sort();
   for (const file of files) {
     const sql = fs.readFileSync(path.join(migDir, file), 'utf-8');
-    db.transaction(() => {
-      db.exec(sql);
-      db.prepare('INSERT INTO _migrations (name) VALUES (?)').run(file);
-    }).immediate();
+    // Match production: foreign keys stay off while a migration rebuilds a table.
+    db.pragma('foreign_keys = OFF');
+    try {
+      db.transaction(() => {
+        db.exec(sql);
+        const broken = db.pragma('foreign_key_check') as unknown[];
+        if (broken.length) {
+          throw new Error(`Foreign key check failed after ${file}`);
+        }
+        db.prepare('INSERT INTO _migrations (name) VALUES (?)').run(file);
+      }).immediate();
+    } finally {
+      db.pragma('foreign_keys = ON');
+    }
   }
 
   // Minimal seed so FK parents exist

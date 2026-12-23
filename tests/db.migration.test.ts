@@ -31,6 +31,7 @@ describe('migrations', () => {
     expect(names[0]).toBe('001_init.sql');
     expect(names).toContain('005_invoice_category.sql');
     expect(names).toContain('006_fk_indexes.sql');
+    expect(names).toContain('015_jobs_workflow.sql');
     expect(names[names.length - 1].localeCompare('006_fk_indexes.sql')).toBeGreaterThanOrEqual(0);
 
     const idx = db
