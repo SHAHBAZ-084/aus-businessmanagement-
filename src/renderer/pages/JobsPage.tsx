@@ -9,7 +9,6 @@ import { DataTable } from '../components/DataTable';
 import { TablePager } from '../components/TablePager';
 import { FieldRow, Modal, Pill, StatBoxes, Tabs } from '../components/UI';
 import { JobTemplateRow, JobTemplatesModal } from '../components/JobTemplatesModal';
-import { WorkloadView } from '../components/WorkloadView';
 import {
   JobFormFields,
   type JobFormState,
@@ -61,7 +60,6 @@ export function JobsPage() {
   const [cost, setCost] = useState('');
   const [invoiceAmount, setInvoiceAmount] = useState('');
   const [noCharge, setNoCharge] = useState(false);
-  const [jobView, setJobView] = useState<'list' | 'workload'>('list');
   const [presets, setPresets] = useState<JobTemplateRow[]>([]);
   const [customFields, setCustomFields] = useState<JobCustomField[]>([]);
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
@@ -551,37 +549,16 @@ export function JobsPage() {
         onChange={(v) => setTab('jb', v)}
       />
       <div className="row">
-        <div className="sg" style={{ width: 230, margin: 0 }}>
-          {(
-            [
-              ['list', 'List'],
-              ['workload', 'Workload'],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              className={jobView === key ? 'on' : ''}
-              onClick={() => setJobView(key)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
         <span className="sp" />
-        {jobView === 'list' ? (
-          <input
-            className="in"
-            style={{ width: 200 }}
-            placeholder="Search jobs..."
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          />
-        ) : null}
+        <input
+          className="in"
+          style={{ width: 200 }}
+          placeholder="Search jobs..."
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
       </div>
-      {jobView === 'workload' ? (
-        <WorkloadView businessId={activeBusinessId} refreshTick={refreshTick} />
-      ) : filtered.length ? (
+      {filtered.length ? (
         <>
           <DataTable
             headers={[
@@ -619,13 +596,13 @@ export function JobsPage() {
             onChange={setPage}
           />
         </>
-      ) : jobView === 'list' ? (
+      ) : (
         <div className="em">
           No {tab} jobs
           <br />
           <small>Select a different filter or reset your filters to see your {tab} jobs</small>
         </div>
-      ) : null}
+      )}
 
       {newOpen ? (
         <Modal

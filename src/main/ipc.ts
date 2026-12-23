@@ -366,9 +366,6 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   handle('reports:historyHtml', (_e, businessId: number, filters?, title?: string) =>
     historySvc.historyHtml(businessId, filters || {}, title)
   );
-  handle('reports:workload', (_e, businessId: number, weekStart?: string) =>
-    historySvc.getWorkload(businessId, weekStart)
-  );
   handle('reports:exportCsv', async (_e, reportKey: string, businessId: number, filters) =>
     await new Promise<string>((resolve, reject) => {
       setImmediate(() => {

@@ -478,40 +478,6 @@ interface WindowApi {
       filters?: Record<string, unknown>,
       title?: string
     ) => Promise<string>;
-    workload: (
-      businessId: number,
-      weekStart?: string
-    ) => Promise<{
-      week_start: string;
-      week_end: string;
-      people: Array<{
-        person_id: number;
-        person_name: string;
-        jobs: number;
-        inspections: number;
-        total: number;
-      }>;
-      unassigned: number;
-      overdue: number;
-      unassigned_rows: Array<{
-        kind: 'job' | 'inspection';
-        no: number;
-        date: string;
-        summary: string;
-        property_address: string;
-        person_name: string;
-        status_label: string;
-      }>;
-      overdue_rows: Array<{
-        kind: 'job' | 'inspection';
-        no: number;
-        date: string;
-        summary: string;
-        property_address: string;
-        person_name: string;
-        status_label: string;
-      }>;
-    }>;
     listSaved: () => Promise<unknown[]>;
     saveCustom: (name: string, def: Record<string, unknown>) => Promise<OkResult>;
     runCustom: (

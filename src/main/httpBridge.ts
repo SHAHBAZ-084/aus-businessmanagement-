@@ -158,7 +158,6 @@ export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
   'reports:history',
   'reports:historyCsv',
   'reports:historyHtml',
-  'reports:workload',
   'notifications:list',
   'notifications:dismiss',
   'notifications:dismissAll',
@@ -344,7 +343,6 @@ const handlers: Record<string, Handler> = {
   'reports:historyCsv': (businessId, filters) => historySvc.historyCsv(businessId, filters || {}),
   'reports:historyHtml': (businessId, filters, title) =>
     historySvc.historyHtml(businessId, filters || {}, title),
-  'reports:workload': (businessId, weekStart) => historySvc.getWorkload(businessId, weekStart),
   'notifications:list': (businessId) => notifSvc.listNotifications(businessId),
   'notifications:dismiss': (key, businessId) => notifSvc.dismissNotification(key, businessId),
   'notifications:dismissAll': (businessId) => notifSvc.dismissAllNotifications(businessId),

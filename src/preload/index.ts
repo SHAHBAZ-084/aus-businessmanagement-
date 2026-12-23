@@ -267,8 +267,6 @@ const api = {
       ipcRenderer.invoke('reports:historyCsv', businessId, filters),
     historyHtml: (businessId: number, filters?: Record<string, unknown>, title?: string) =>
       ipcRenderer.invoke('reports:historyHtml', businessId, filters, title),
-    workload: (businessId: number, weekStart?: string) =>
-      ipcRenderer.invoke('reports:workload', businessId, weekStart),
   },
   notifications: {
     list: (businessId: number) => ipcRenderer.invoke('notifications:list', businessId),
