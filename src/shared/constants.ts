@@ -30,12 +30,28 @@ export function isOpenJobStatus(status: number): boolean {
   return status !== 5 && status !== 7;
 }
 
-export const TASK_STATUSES = [
-  'To Do',
-  'In Progress',
-  'Pending',
-  'Complete',
-] as const;
+/** Simple-task labels. Stored codes stay 0 To Do, 1 In Progress, 3 Complete, 4 Cancelled. */
+export const TASK_STATUSES = ['To Do', 'In Progress', 'Complete'] as const;
+
+export function taskStatusCode(label: string): number {
+  if (label === 'In Progress') return 1;
+  if (label === 'Complete' || label === 'Completed') return 3;
+  if (label === 'Cancelled') return 4;
+  return 0;
+}
+
+export function taskStatusLabel(status: number): string {
+  if (status === 4) return 'Cancelled';
+  if (status === 1 || status === 2) return 'In Progress';
+  if (status === 3) return 'Complete';
+  if (status === 0) return 'To Do';
+  return 'Unknown';
+}
+
+export function inspectionStatusLabel(status: number): string {
+  if (status === 4) return 'Cancelled';
+  return ['To Do', 'In Progress', 'Pending', 'Complete'][status] || 'Unknown';
+}
 
 export const PRIORITIES_JOB = ['Urgent', 'High', 'Medium', 'Low'] as const;
 export const PRIORITIES_TASK = ['High', 'Medium', 'Low'] as const;

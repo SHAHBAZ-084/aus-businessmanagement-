@@ -1,6 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { addDaysISO, formatDateAU, getTodayISO } from '../../shared/calc';
-import { TASK_STATUSES, WEEKDAY_NAMES } from '../../shared/constants';
+import {
+  TASK_STATUSES,
+  WEEKDAY_NAMES,
+  inspectionStatusLabel,
+  taskStatusCode,
+  taskStatusLabel,
+} from '../../shared/constants';
 import { TABLE_PAGE_SIZE } from '../../shared/paging';
 import { LeaveEntry, Property, Task } from '../../shared/types';
 import { AsyncSelect } from '../components/AsyncSelect';
@@ -19,9 +25,9 @@ import {
 import { InspectionSnapshot } from '../../shared/inspections';
 import { useAppStore } from '../store/useAppStore';
 
-function taskStatusLabel(status: number): string {
-  if (status === 4) return 'Cancelled';
-  return TASK_STATUSES[status] || 'Unknown';
+function rowStatusLabel(task: Task): string {
+  if (task.kind === 'inspection') return inspectionStatusLabel(task.status);
+  return taskStatusLabel(task.status);
 }
 
 function leaveFirstName(name: string): string {
@@ -66,20 +72,14 @@ export function TasksPage() {
   const [filter, setFilter] = useState('');
   const [newOpen, setNewOpen] = useState(false);
   const [viewTask, setViewTask] = useState<Task | null>(null);
-  const [statusEdit, setStatusEdit] = useState('To Do');
+  const [editTaskNo, setEditTaskNo] = useState<number | null>(null);
   const [weekStart, setWeekStart] = useState(getTodayISO());
   const [contactLabel, setContactLabel] = useState('');
   const [assigneeContactId, setAssigneeContactId] = useState<number | null>(null);
   const [properties, setProperties] = useState<Property[]>([]);
   const [leaveEntries, setLeaveEntries] = useState<LeaveEntry[]>([]);
   const [holidayDates, setHolidayDates] = useState<Set<string>>(new Set());
-  const [presets, setPresets] = useState<
-    Array<{ id: number; name: string; payload: Record<string, unknown> }>
-  >([]);
-  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [jobTemplatesOpen, setJobTemplatesOpen] = useState(false);
-  const [templateName, setTemplateName] = useState('');
-  const [selectedPreset, setSelectedPreset] = useState(0);
   const [jobTemplates, setJobTemplates] = useState<JobTemplateRow[]>([]);
   const [inspectionOpen, setInspectionOpen] = useState(false);
   const [inspectionEdit, setInspectionEdit] = useState(false);
@@ -105,6 +105,7 @@ export function TasksPage() {
     due_hour: 0,
     status: 'To Do',
     priority: settings?.default_task_priority || 'Medium',
+    notes: '',
   });
 
   const tab = tabs.tk || 'Active';
@@ -113,12 +114,12 @@ export function TasksPage() {
   const lastHour = Number(settings?.calendar_last_hour ?? 16);
 
   const tasksListQuery = (pageNo: number): Record<string, unknown> => {
-    const statusIdx = TASK_STATUSES.indexOf(tab as (typeof TASK_STATUSES)[number]);
     const pageQuery: Record<string, unknown> = { limit: TABLE_PAGE_SIZE, page: pageNo };
     if (tab === 'Active') pageQuery.activeOnly = true;
     else if (tab === 'Completed') pageQuery.status = 3;
     else if (tab === 'Cancelled') pageQuery.status = 4;
-    else if (statusIdx >= 0) pageQuery.status = statusIdx;
+    else if (tab === 'To Do') pageQuery.status = 0;
+    else if (tab === 'In Progress') pageQuery.status = 1;
     if (filter.trim()) pageQuery.q = filter.trim();
     return pageQuery;
   };
@@ -131,13 +132,12 @@ export function TasksPage() {
     void (async () => {
       setLoadingPage(true);
       try {
-        const [pg, dash, p, leave, hols, presetList, jobPresetList] = await Promise.all([
+        const [pg, dash, p, leave, hols, jobPresetList] = await Promise.all([
           window.api.tasks.listPage(activeBusinessId, tasksListQuery(page)),
           window.api.reports.dashboard(activeBusinessId),
           window.api.properties.list(activeBusinessId),
           window.api.leave.list(activeBusinessId),
           window.api.holidays.list(),
-          window.api.tasks.listPresets(activeBusinessId),
           window.api.jobs.listPresets(activeBusinessId),
         ]);
         setTasks(pg.rows);
@@ -152,9 +152,6 @@ export function TasksPage() {
         setProperties(p);
         setLeaveEntries(leave);
         setHolidayDates(new Set((hols as Array<{ date: string }>).map((h) => h.date)));
-        setPresets(
-          presetList as Array<{ id: number; name: string; payload: Record<string, unknown> }>
-        );
         setJobTemplates(jobPresetList as JobTemplateRow[]);
       } finally {
         setLoadingPage(false);
@@ -202,27 +199,70 @@ export function TasksPage() {
   const days = Array.from({ length: 7 }, (_, i) => addDaysISO(weekStart, i));
   const hours = Array.from({ length: lastHour - firstHour + 1 }, (_, i) => firstHour + i);
 
+  const emptyTaskForm = () => ({
+    summary: '',
+    property_id: null as number | null,
+    contact_id: null as number | null,
+    assignee: 'Admin',
+    due_date: getTodayISO(),
+    due_hour: 0,
+    status: 'To Do',
+    priority: settings?.default_task_priority || 'Medium',
+    notes: '',
+  });
+
+  const openNewTask = () => {
+    setEditTaskNo(null);
+    setContactLabel('');
+    setAssigneeContactId(null);
+    setForm(emptyTaskForm());
+    setNewOpen(true);
+  };
+
+  const openEditTask = async (task: Task) => {
+    setEditTaskNo(task.task_no);
+    setContactLabel(task.contact_name || '');
+    setAssigneeContactId(task.assignee_contact_id ?? null);
+    setForm({
+      summary: task.summary,
+      property_id: task.property_id,
+      contact_id: task.contact_id,
+      assignee: task.assignee || 'Admin',
+      due_date: task.due_date || getTodayISO(),
+      due_hour: task.due_hour || 0,
+      status: task.status === 4 ? 'Cancelled' : taskStatusLabel(task.status),
+      priority: task.priority || 'Medium',
+      notes: task.notes || '',
+    });
+    setViewTask(null);
+    setNewOpen(true);
+  };
+
   const saveTask = async (andOpen = false) => {
     if (!form.summary.trim()) {
       showToast('Type a summary');
       return;
     }
     const res = await window.api.tasks.save({
+      task_no: editTaskNo || undefined,
       business_id: activeBusinessId,
       summary: form.summary,
       property_id: form.property_id,
       contact_id: form.contact_id,
       assignee: form.assignee,
+      assignee_contact_id: assigneeContactId,
       due_date: form.due_date,
       due_hour: form.due_hour || null,
-      status: TASK_STATUSES.indexOf(form.status as (typeof TASK_STATUSES)[number]),
+      status: taskStatusCode(form.status),
       priority: form.priority,
+      notes: form.notes,
     });
     if (!res.ok) {
       showToast(res.error || 'Could not save');
       return;
     }
     setNewOpen(false);
+    setEditTaskNo(null);
     bumpRefresh();
     showToast('Task saved');
     if (andOpen && res.task) {
@@ -237,50 +277,23 @@ export function TasksPage() {
         property_address: properties.find((p) => p.id === t.property_id)?.address,
         contact_name,
       });
-      setStatusEdit(TASK_STATUSES[t.status] ?? TASK_STATUSES[0]);
     }
   };
 
-  const applyPreset = (presetId: number) => {
-    setSelectedPreset(presetId);
-    if (!presetId) return;
-    const p = presets.find((x) => x.id === presetId);
-    if (!p) return;
-    const pl = p.payload;
-    setForm((f) => ({
-      ...f,
-      summary: String(pl.summary || f.summary),
-      property_id: pl.property_id != null ? Number(pl.property_id) : f.property_id,
-      contact_id: pl.contact_id != null ? Number(pl.contact_id) : f.contact_id,
-      assignee: String(pl.assignee || f.assignee),
-      due_date: String(pl.due_date || f.due_date),
-      due_hour: pl.due_hour != null ? Number(pl.due_hour) : f.due_hour,
-      status: String(pl.status || f.status),
-      priority: String(pl.priority || f.priority),
-    }));
-  };
-
-  const saveAsTemplate = async () => {
-    if (!templateName.trim()) {
-      showToast('Type a template name');
+  const deleteTask = async (task: Task) => {
+    if (task.job_no) {
+      showToast('Job-linked tasks cannot be deleted');
       return;
     }
-    const res = await window.api.tasks.savePreset(activeBusinessId, templateName.trim(), {
-      ...form,
-    });
+    if (!window.confirm(`Delete task #${task.task_no}?`)) return;
+    const res = await window.api.tasks.delete(task.task_no);
     if (!res.ok) {
-      showToast('Could not save template');
+      showToast(res.error || 'Could not delete');
       return;
     }
-    setTemplateName('');
-    setPresets(
-      (await window.api.tasks.listPresets(activeBusinessId)) as Array<{
-        id: number;
-        name: string;
-        payload: Record<string, unknown>;
-      }>
-    );
-    showToast('Template saved');
+    setViewTask(null);
+    bumpRefresh();
+    showToast('Task deleted');
   };
 
   const openRow = async (t: Task) => {
@@ -295,7 +308,6 @@ export function TasksPage() {
       return;
     }
     setViewTask(t);
-    setStatusEdit(TASK_STATUSES[t.status] ?? TASK_STATUSES[0]);
   };
 
   const saveInspectionForm = async () => {
@@ -390,18 +402,15 @@ export function TasksPage() {
         >
           + New Inspection
         </button>
-        <button type="button" className="b ol" onClick={() => setNewOpen(true)}>
+        <button type="button" className="b ol" onClick={openNewTask}>
           + New Task
         </button>
         <button type="button" className="b ol" onClick={() => setJobTemplatesOpen(true)}>
-          Templates
-        </button>
-        <button type="button" className="b ol" onClick={() => setTemplatesOpen(true)}>
-          Task templates
+          Inspection templates
         </button>
       </div>
       <Tabs
-        items={['Active', 'To Do', 'In Progress', 'Pending', 'Completed', 'Cancelled']}
+        items={['Active', 'To Do', 'In Progress', 'Completed', 'Cancelled']}
         active={tab}
         onChange={(v) => setTab('tk', v)}
       />
@@ -410,7 +419,6 @@ export function TasksPage() {
           {(
             [
               ['list', 'List'],
-              ['board', 'Board'],
               ['cal', 'Calendar'],
             ] as const
           ).map(([k, l]) => (
@@ -434,39 +442,7 @@ export function TasksPage() {
         />
       </div>
 
-      {taskView === 'board' ? (
-        <div className="tw">
-          <div className="bd">
-            {TASK_STATUSES.map((s, i) => (
-              <div className="bc" key={s}>
-                <b>
-                  <Pill label={s} />
-                </b>
-                <br />
-                <br />
-                {tasks
-                  .filter((t) => t.status === i)
-                  .map((t) => (
-                    <div
-                      className="tk"
-                      key={t.task_no}
-                      onClick={() => {
-                        void openRow(t);
-                      }}
-                    >
-                      {t.summary}
-                      <br />
-                      <Pill label={t.priority} />{' '}
-                      <span className="mu">
-                        {t.assignee} · {formatDateAU(t.due_date)}
-                      </span>
-                    </div>
-                  ))}
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : taskView === 'cal' ? (
+      {taskView === 'cal' ? (
         <>
           <div className="row">
             <button
@@ -560,7 +536,7 @@ export function TasksPage() {
             'Task #',
             'Summary',
             'Property',
-            'Contact',
+            'Related client',
             'Assigned',
             'Due',
             'Priority',
@@ -592,7 +568,7 @@ export function TasksPage() {
                 ) : null}
               </>,
               <Pill key="p" label={t.priority} />,
-              <Pill key="s" label={taskStatusLabel(t.status)} />,
+              <Pill key="s" label={rowStatusLabel(t)} />,
             ],
           }))}
         />
@@ -616,12 +592,22 @@ export function TasksPage() {
 
       {newOpen ? (
         <Modal
-          title="New Task"
-          onClose={() => setNewOpen(false)}
+          title={editTaskNo ? `Edit task #${editTaskNo}` : 'New Task'}
+          onClose={() => {
+            setNewOpen(false);
+            setEditTaskNo(null);
+          }}
           width={560}
           footer={
             <>
-              <button type="button" className="b ol" onClick={() => setNewOpen(false)}>
+              <button
+                type="button"
+                className="b ol"
+                onClick={() => {
+                  setNewOpen(false);
+                  setEditTaskNo(null);
+                }}
+              >
                 Don’t Save
               </button>
               <button type="button" className="b ol" onClick={() => void saveTask(true)}>
@@ -633,20 +619,6 @@ export function TasksPage() {
             </>
           }
         >
-          <FieldRow label="Template">
-            <select
-              className="in"
-              value={selectedPreset || ''}
-              onChange={(e) => applyPreset(Number(e.target.value))}
-            >
-              <option value="">None</option>
-              {presets.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </FieldRow>
           <b>Relates to *</b>
           <FieldRow label="Property">
             <select
@@ -667,7 +639,7 @@ export function TasksPage() {
               ))}
             </select>
           </FieldRow>
-          <FieldRow label="Contact">
+          <FieldRow label="Related client">
             <AsyncSelect
               value={form.contact_id}
               selectedLabel={contactLabel}
@@ -711,7 +683,7 @@ export function TasksPage() {
           </FieldRow>
           <b>Status *</b>
           <Segmented
-            options={[...TASK_STATUSES]}
+            options={form.status === 'Cancelled' ? [...TASK_STATUSES, 'Cancelled'] : [...TASK_STATUSES]}
             value={form.status}
             onChange={(v) => setForm({ ...form, status: v })}
           />
@@ -728,59 +700,14 @@ export function TasksPage() {
               onChange={(e) => setForm({ ...form, summary: e.target.value })}
             />
           </FieldRow>
-          <div className="row">
-            <input
+          <FieldRow label="Notes">
+            <textarea
               className="in"
-              style={{ flex: 1 }}
-              placeholder="Save current as template…"
-              value={templateName}
-              onChange={(e) => setTemplateName(e.target.value)}
+              rows={3}
+              value={form.notes}
+              onChange={(e) => setForm({ ...form, notes: e.target.value })}
             />
-            <button type="button" className="b ol" onClick={() => void saveAsTemplate()}>
-              Save template
-            </button>
-          </div>
-        </Modal>
-      ) : null}
-
-      {templatesOpen ? (
-        <Modal
-          title="Task templates"
-          onClose={() => setTemplatesOpen(false)}
-          width={480}
-          footer={
-            <button type="button" className="b ol" onClick={() => setTemplatesOpen(false)}>
-              Close
-            </button>
-          }
-        >
-          {presets.length ? (
-            presets.map((p) => (
-              <div className="row" key={p.id} style={{ marginBottom: 8 }}>
-                <b>{p.name}</b>
-                <span className="sp" />
-                <button
-                  type="button"
-                  className="b ol"
-                  onClick={async () => {
-                    await window.api.tasks.deletePreset(p.id);
-                    setPresets(
-                      (await window.api.tasks.listPresets(activeBusinessId)) as Array<{
-                        id: number;
-                        name: string;
-                        payload: Record<string, unknown>;
-                      }>
-                    );
-                    showToast('Template deleted');
-                  }}
-                >
-                  Delete
-                </button>
-              </div>
-            ))
-          ) : (
-            <p className="mu">No saved templates yet. Use Save template in New Task.</p>
-          )}
+          </FieldRow>
         </Modal>
       ) : null}
 
@@ -794,19 +721,13 @@ export function TasksPage() {
               <button type="button" className="b ol" onClick={() => setViewTask(null)}>
                 Close
               </button>
-              <button
-                type="button"
-                className="b bl"
-                onClick={async () => {
-                  await window.api.tasks.setStatus(
-                    viewTask.task_no,
-                    TASK_STATUSES.indexOf(statusEdit as (typeof TASK_STATUSES)[number])
-                  );
-                  setViewTask(null);
-                  bumpRefresh();
-                }}
-              >
-                Save
+              {viewTask.job_no ? null : (
+                <button type="button" className="b ol" onClick={() => void deleteTask(viewTask)}>
+                  Delete
+                </button>
+              )}
+              <button type="button" className="b bl" onClick={() => void openEditTask(viewTask)}>
+                Edit
               </button>
             </>
           }
@@ -819,12 +740,9 @@ export function TasksPage() {
             {viewTask.priority} priority
             {viewTask.job_no ? ` · Job #${viewTask.job_no}` : ''}
           </p>
-          <b>Status</b>
-          <Segmented
-            options={[...TASK_STATUSES]}
-            value={statusEdit}
-            onChange={setStatusEdit}
-          />
+          <p className="mu">Related client: {viewTask.contact_name || '–'}</p>
+          <p className="mu">Status: {taskStatusLabel(viewTask.status)}</p>
+          {viewTask.notes ? <p>{viewTask.notes}</p> : null}
         </Modal>
       ) : null}
 

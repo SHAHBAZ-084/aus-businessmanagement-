@@ -21,7 +21,7 @@ interface AppState {
   admSub: AdminSub;
   portSub: PortfolioSub;
   tabs: Record<string, string>;
-  taskView: 'list' | 'board' | 'cal';
+  taskView: 'list' | 'cal';
   contactView: { kind: 'list' | 'card' | 'edit' | 'folio'; id?: number; initialTab?: string };
   accView: { kind: 'list' | 'addInvoice' | 'addBill'; editInvoiceNumber?: string; replaceBillNo?: number; copyBillNo?: number };
   reportView: { kind: 'list' | 'standard' | 'custom' | 'builder'; key?: string; customDef?: Record<string, unknown> };
@@ -44,7 +44,7 @@ interface AppState {
   setAdmSub: (s: AdminSub) => void;
   setPortSub: (s: PortfolioSub) => void;
   setTab: (key: string, val: string) => void;
-  setTaskView: (v: 'list' | 'board' | 'cal') => void;
+  setTaskView: (v: 'list' | 'cal') => void;
   setContactView: (v: AppState['contactView']) => void;
   setAccView: (v: AppState['accView']) => void;
   setReportView: (v: AppState['reportView']) => void;

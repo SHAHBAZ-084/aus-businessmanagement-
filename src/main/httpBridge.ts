@@ -98,6 +98,7 @@ export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
   'tasks:listPage',
   'tasks:save',
   'tasks:setStatus',
+  'tasks:delete',
   'tasks:listPresets',
   'tasks:savePreset',
   'tasks:deletePreset',
@@ -262,6 +263,7 @@ const handlers: Record<string, Handler> = {
   'tasks:listPage': (businessId, query) => jobSvc.listTasksPage(businessId, query || {}),
   'tasks:save': (task) => jobSvc.saveTask(task),
   'tasks:setStatus': (no, status) => jobSvc.setTaskStatus(no, status),
+  'tasks:delete': (no) => jobSvc.deleteTask(no),
   'tasks:listPresets': (businessId) => jobSvc.listPresetTemplates(businessId, 'task'),
   'tasks:savePreset': (businessId, name, payload) =>
     jobSvc.savePresetTemplate(businessId, 'task', name, payload),

@@ -182,6 +182,7 @@ interface WindowApi {
     ) => Promise<ListPageResult<Task>>;
     save: (task: Record<string, unknown>) => Promise<OkResult<{ task?: Task }>>;
     setStatus: (no: number, status: number) => Promise<OkResult>;
+    delete: (no: number) => Promise<OkResult>;
     listPresets: (businessId: number) => Promise<unknown[]>;
     savePreset: (
       businessId: number,

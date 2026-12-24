@@ -117,6 +117,7 @@ const api = {
       ipcRenderer.invoke('tasks:listPage', businessId, query),
     save: (task: Record<string, unknown>) => ipcRenderer.invoke('tasks:save', task),
     setStatus: (no: number, status: number) => ipcRenderer.invoke('tasks:setStatus', no, status),
+    delete: (no: number) => ipcRenderer.invoke('tasks:delete', no),
     listPresets: (businessId: number) => ipcRenderer.invoke('tasks:listPresets', businessId),
     savePreset: (businessId: number, name: string, payload: Record<string, unknown>) =>
       ipcRenderer.invoke('tasks:savePreset', businessId, name, payload),

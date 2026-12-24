@@ -740,7 +740,7 @@ export function advanceJob(
 }
 
 const TASK_LIST_COLS = `t.task_no, t.business_id, t.summary, t.property_id, t.contact_id,
-  t.assignee_contact_id, t.due_date, t.due_hour, t.status, t.priority, t.job_no,
+  t.assignee_contact_id, t.due_date, t.due_hour, t.status, t.priority, t.notes, t.job_no,
   t.kind, t.template_id, t.template_name, t.template_snapshot_json, t.repeat_rule,
   t.series_id, t.next_created, t.due_time, t.cancel_reason,
   j.status AS job_status,
@@ -862,12 +862,18 @@ export function saveTask(
     due_hour?: number | null;
     status: number;
     priority: string;
+    notes?: string;
     job_no?: number | null;
   },
   db: Database.Database = getDb()
 ): { ok: boolean; error?: string; task?: Task } {
   const summary = (input.summary || '').trim();
   if (!summary) return { ok: false, error: 'Type a summary' };
+  const notes = String(input.notes || '');
+  const status = Number(input.status ?? 0);
+  if (status !== 0 && status !== 1 && status !== 3 && status !== 4) {
+    return { ok: false, error: 'Choose a task status' };
+  }
   const assigneeContactId = resolveAssigneeContactId(
     input.business_id,
     input.assignee_contact_id,
@@ -886,7 +892,7 @@ export function saveTask(
       `UPDATE tasks
        SET summary = ?, property_id = ?, contact_id = ?, assignee = '',
            assignee_contact_id = ?,
-           due_date = ?, due_hour = ?, status = ?, priority = ?
+           due_date = ?, due_hour = ?, status = ?, priority = ?, notes = ?
        WHERE task_no = ?`
     ).run(
       summary,
@@ -895,8 +901,9 @@ export function saveTask(
       assigneeContactId,
       input.due_date || null,
       input.due_hour || null,
-      input.status ?? 0,
+      status,
       input.priority || 'Medium',
+      notes,
       input.task_no
     );
     addAudit(`Admin updated task #${input.task_no}`, input.business_id, db);
@@ -907,8 +914,8 @@ export function saveTask(
   db.prepare(
     `INSERT INTO tasks
      (task_no, business_id, summary, property_id, contact_id, assignee, assignee_contact_id,
-      due_date, due_hour, status, priority, job_no)
-     VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`
+      due_date, due_hour, status, priority, notes, job_no)
+     VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     taskNo,
     input.business_id,
@@ -918,8 +925,9 @@ export function saveTask(
     assigneeContactId,
     input.due_date || null,
     input.due_hour || null,
-    input.status ?? 0,
+    status,
     input.priority || 'Medium',
+    notes,
     input.job_no || null
   );
   addAudit(`Admin created task: ${summary}`, input.business_id, db);
@@ -940,13 +948,32 @@ export function setTaskStatus(
   if (current.kind === 'inspection') {
     return { ok: false, error: 'Use the inspection actions to complete or cancel this inspection' };
   }
-  if (status < 0 || status > 3) return { ok: false, error: 'Choose a task status' };
+  if (status !== 0 && status !== 1 && status !== 3) {
+    return { ok: false, error: 'Choose a task status' };
+  }
   db.prepare('UPDATE tasks SET status = ? WHERE task_no = ?').run(status, taskNo);
   const t = db.prepare('SELECT * FROM tasks WHERE task_no = ?').get(taskNo) as Task;
   if (t) {
     addAudit(`Admin updated task #${taskNo} status`, t.business_id, db);
   }
   return { ok: true, task: t };
+}
+
+export function deleteTask(
+  taskNo: number,
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string } {
+  const current = db.prepare('SELECT * FROM tasks WHERE task_no = ?').get(taskNo) as Task | undefined;
+  if (!current) return { ok: false, error: 'Task not found' };
+  if (current.kind === 'inspection') {
+    return { ok: false, error: 'Use the inspection actions to cancel this inspection' };
+  }
+  if (current.job_no) {
+    return { ok: false, error: 'Job-linked tasks cannot be deleted' };
+  }
+  db.prepare('DELETE FROM tasks WHERE task_no = ?').run(taskNo);
+  addAudit(`Admin deleted task #${taskNo}`, current.business_id, db);
+  return { ok: true };
 }
 
 function stripTemplatePayload(payload: Record<string, unknown>): Record<string, unknown> {

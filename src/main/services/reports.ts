@@ -9,7 +9,7 @@ import {
   getTodayISO,
   isOverdueDueDate,
 } from '../../shared/calc';
-import { JOB_STATUSES, TASK_STATUSES } from '../../shared/constants';
+import { JOB_STATUSES, inspectionStatusLabel, taskStatusLabel } from '../../shared/constants';
 import { clampLimit, decodeCursor, encodeCursor } from '../../shared/paging';
 import { getAllSettings } from './settings';
 import { listContactsPage, getContactFolio } from './contacts';
@@ -408,7 +408,7 @@ export function runReport(
     ).n;
     const rows = db
       .prepare(
-        `SELECT t.task_no, t.summary, t.assignee, t.due_date, t.priority, t.status
+        `SELECT t.task_no, t.summary, t.assignee, t.due_date, t.priority, t.status, t.kind
          FROM tasks t
          ${where}
          ORDER BY t.task_no ASC
@@ -428,7 +428,9 @@ export function runReport(
           String(t.assignee || 'Admin'),
           formatDateAU(t.due_date as string | null),
           String(t.priority),
-          TASK_STATUSES[Number(t.status)],
+          t.kind === 'inspection'
+            ? inspectionStatusLabel(Number(t.status))
+            : taskStatusLabel(Number(t.status)),
         ],
       })),
       nextCursor:
@@ -1066,12 +1068,17 @@ export function runCustomReport(
     rawRows = db
       .prepare(
         `SELECT task_no AS "Task #", summary AS "Summary", assignee AS "Assigned", due_date AS "Due",
-                priority AS "Priority", status AS "StatusCode"
+                priority AS "Priority", status AS "StatusCode", kind AS "Kind"
          FROM tasks WHERE business_id = ?`
       )
       .all(businessId) as Array<Record<string, unknown>>;
     rawRows.forEach((r) => {
-      r.Status = TASK_STATUSES[Number(r.StatusCode)];
+      r.Status =
+        r.Kind === 'inspection'
+          ? inspectionStatusLabel(Number(r.StatusCode))
+          : taskStatusLabel(Number(r.StatusCode));
+      delete r.StatusCode;
+      delete r.Kind;
     });
   } else if (definition.dataset === 'Invoices') {
     rawRows = db

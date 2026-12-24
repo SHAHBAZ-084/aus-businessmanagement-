@@ -1,4 +1,4 @@
-import { JOB_STATUSES, TASK_STATUSES } from './constants';
+import { JOB_STATUSES, inspectionStatusLabel as inspectionLabel } from './constants';
 
 export type HistoryType = 'all' | 'job' | 'inspection';
 
@@ -33,8 +33,7 @@ export function jobStatusLabel(status: number): string {
 }
 
 export function inspectionStatusLabel(status: number): string {
-  if (status === 4) return 'Cancelled';
-  return TASK_STATUSES[status] || 'Unknown';
+  return inspectionLabel(status);
 }
 
 export function weekStartMonday(iso: string): string {

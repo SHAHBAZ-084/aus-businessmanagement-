@@ -282,6 +282,7 @@ export interface Task {
   due_hour: number | null;
   status: number;
   priority: string;
+  notes?: string;
   job_no: number | null;
   job_status?: number | null;
   created_at?: string;

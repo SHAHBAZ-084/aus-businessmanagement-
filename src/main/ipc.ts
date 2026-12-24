@@ -185,6 +185,7 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   handle('tasks:setStatus', (_e, no: number, status: number) =>
     jobSvc.setTaskStatus(no, status)
   );
+  handle('tasks:delete', (_e, no: number) => jobSvc.deleteTask(no));
   handle('tasks:listPresets', (_e, businessId: number) =>
     jobSvc.listPresetTemplates(businessId, 'task')
   );
