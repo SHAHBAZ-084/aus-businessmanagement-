@@ -109,6 +109,7 @@ export function ContactsPage() {
   const [deleteName, setDeleteName] = useState('');
   const [deleteStep, setDeleteStep] = useState<'admin' | 'name'>('admin');
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const tab = tabs.con || 'All';
   const [page, setPage] = useState(1);
@@ -393,6 +394,7 @@ export function ContactsPage() {
                 setDeletePassword('');
                 setDeleteName('');
                 setDeleteStep('admin');
+                setDeleteError('');
                 setDeleteOpen(true);
               }}
             >
@@ -795,11 +797,14 @@ export function ContactsPage() {
                   onClick={() => {
                     void (async () => {
                       setDeleteBusy(true);
+                      setDeleteError('');
                       try {
                         if (deleteStep === 'admin') {
                           const login = await window.api.auth.adminLogin(deletePassword);
                           if (!login?.ok) {
-                            showToast('Wrong admin password.');
+                            const message = 'Wrong admin password.';
+                            setDeleteError(message);
+                            showToast(message);
                             return;
                           }
                           const check = await window.api.contacts.deletePermanent(detail.id);
@@ -807,14 +812,12 @@ export function ContactsPage() {
                             setDeleteStep('name');
                             return;
                           }
-                          showToast(check.error || 'Could not delete customer');
-                          setDeleteOpen(false);
-                          void window.api.auth.clearAdmin();
+                          setDeleteError(check.error || 'Could not delete customer');
                           return;
                         }
                         const res = await window.api.contacts.deletePermanent(detail.id, deleteName);
                         if (!res.ok) {
-                          showToast(res.error || 'Could not delete customer');
+                          setDeleteError(res.error || 'Could not delete customer');
                           return;
                         }
                         setDeleteOpen(false);
@@ -822,6 +825,9 @@ export function ContactsPage() {
                         bumpRefresh();
                         showToast('Customer deleted');
                         void window.api.auth.clearAdmin();
+                      } catch (err) {
+                        console.error(err);
+                        setDeleteError(err instanceof Error ? err.message : String(err));
                       } finally {
                         setDeleteBusy(false);
                       }
@@ -851,6 +857,7 @@ export function ContactsPage() {
                 />
               </FieldRow>
             )}
+            {deleteError ? <p className="rt">{deleteError}</p> : null}
           </Modal>
         ) : null}
 

@@ -71,6 +71,7 @@ export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
   'contacts:save',
   'contacts:folio',
   'contacts:archive',
+  'contacts:deletePermanent',
   'contacts:leaveBalances',
   'contacts:addAttachment',
   'contacts:listAttachments',
@@ -242,6 +243,8 @@ const handlers: Record<string, Handler> = {
   'contacts:save': (contact) => contactSvc.saveContact(contact),
   'contacts:folio': (id) => contactSvc.getContactFolio(id),
   'contacts:archive': (id, archived = true) => contactSvc.archiveContact(id, archived),
+  'contacts:deletePermanent': (id, confirmName) =>
+    contactSvc.deleteClientPermanently(id, confirmName),
   'contacts:leaveBalances': (id) => contactSvc.computeEmployeeLeaveBalances(id),
   'contacts:addAttachment': (id, fileName, fileBytes) =>
     contactSvc.addContactAttachment(id, fileName, fileBytes),
