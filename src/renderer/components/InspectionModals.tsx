@@ -305,11 +305,23 @@ export function InspectionViewModal({
                     })
                   }
                 />
+              ) : field.type === 'date' ? (
+                <DateField
+                  ariaLabel={field.label}
+                  disabled={!open}
+                  value={snapshot.values[field.id] || ''}
+                  onChange={(value) =>
+                    setSnapshot({
+                      ...snapshot,
+                      values: { ...snapshot.values, [field.id]: value },
+                    })
+                  }
+                />
               ) : (
                 <input
                   className="in"
                   disabled={!open}
-                  type={field.type === 'date' ? 'date' : 'text'}
+                  type="text"
                   value={snapshot.values[field.id] || ''}
                   onChange={(e) =>
                     setSnapshot({

@@ -232,10 +232,16 @@ export function JobFormFields({
                   value={fieldValues[field.id] || ''}
                   onValue={(value) => setFieldValues({ ...fieldValues, [field.id]: value })}
                 />
+              ) : field.type === 'date' ? (
+                <DateField
+                  ariaLabel={field.label}
+                  value={fieldValues[field.id] || ''}
+                  onChange={(value) => setFieldValues({ ...fieldValues, [field.id]: value })}
+                />
               ) : (
                 <input
                   className="in"
-                  type={field.type === 'date' ? 'date' : 'text'}
+                  type="text"
                   value={fieldValues[field.id] || ''}
                   onChange={(e) => setFieldValues({ ...fieldValues, [field.id]: e.target.value })}
                 />

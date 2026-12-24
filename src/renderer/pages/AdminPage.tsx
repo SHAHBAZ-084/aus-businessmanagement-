@@ -355,6 +355,12 @@ function SettingForm({
                 );
               })}
             </div>
+          ) : k.type === 'date' ? (
+            <DateField
+              ariaLabel={k.label}
+              value={String(form[k.key] ?? '')}
+              onChange={(value) => setForm({ ...form, [k.key]: value })}
+            />
           ) : k.type === 'number' &&
             (k.key === 'hours_per_day' ||
               k.key === 'standard_hours_per_week' ||
