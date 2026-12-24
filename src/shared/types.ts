@@ -478,6 +478,12 @@ export interface BackupStatus {
   lastAt: string | null;
   nextText: string;
   driveLinked: boolean;
+  driveStatus: 'Not connected' | 'Connected' | 'Pending' | 'Uploaded' | 'Failed';
+  driveText: string;
+  driveError: string | null;
+  driveFolderUrl: string | null;
+  driveClientId: string;
+  driveHasSecret: boolean;
 }
 
 export interface BackupRow {

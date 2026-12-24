@@ -1190,10 +1190,14 @@ function BackupAdmin() {
     backup_time: '18:00',
     backup_keep: 7,
   });
+  const [driveClientId, setDriveClientId] = useState('');
+  const [driveSecret, setDriveSecret] = useState('');
 
   useEffect(() => {
     void (async () => {
-      setStatus(await window.api.backup.status());
+      const next = await window.api.backup.status();
+      setStatus(next);
+      setDriveClientId(next.driveClientId || '');
       setHist(await window.api.backup.history());
     })();
   }, []);
@@ -1213,12 +1217,32 @@ function BackupAdmin() {
     <>
       <h1 className="ti">Backup and restore</h1>
       {status ? (
-        <div className="row">
-          <Pill label={status.status} colour={status.colour} />
-          <span className="mu">
-            {status.text}. Last backup {status.lastAt || '–'}. Next: {status.nextText}.
-          </span>
-        </div>
+        <>
+          <div className="row">
+            <Pill label={status.status} colour={status.colour} />
+            <span className="mu">
+              Local: {status.text}. Last backup {status.lastAt || '–'}. Next: {status.nextText}.
+            </span>
+          </div>
+          <div className="row">
+            <Pill
+              label={status.driveStatus || 'Not connected'}
+              colour={
+                status.driveStatus === 'Uploaded' || status.driveStatus === 'Connected'
+                  ? 'g'
+                  : status.driveStatus === 'Pending'
+                    ? 'o'
+                    : status.driveStatus === 'Failed'
+                      ? 'r'
+                      : 'n'
+              }
+            />
+            <span className="mu">
+              Google Drive: {status.driveText || 'Google Drive is not connected'}
+              {status.driveError ? `. ${status.driveError}` : ''}
+            </span>
+          </div>
+        </>
       ) : null}
       <p className="mu">
         This backup covers all businesses. The status also shows on the Dashboard and in the
@@ -1244,7 +1268,62 @@ function BackupAdmin() {
           </button>
         </div>
       </FieldRow>
-      <p className="mu">To keep a copy online, choose a folder that syncs to the cloud.</p>
+      <FieldRow label="Google Drive Client ID">
+        <input
+          className="in"
+          value={driveClientId}
+          onChange={(e) => setDriveClientId(e.target.value)}
+        />
+      </FieldRow>
+      <FieldRow label="Google Drive Client secret">
+        <input
+          className="in"
+          type="password"
+          value={driveSecret}
+          placeholder={status?.driveHasSecret ? 'Saved' : ''}
+          onChange={(e) => setDriveSecret(e.target.value)}
+        />
+      </FieldRow>
+      <div className="row">
+        <button
+          type="button"
+          className="b bl"
+          onClick={async () => {
+            try {
+              const next = await window.api.backup.connectDrive(driveClientId, driveSecret);
+              setStatus(next);
+              setDriveSecret('');
+              showToast('Google Drive connected');
+            } catch (err) {
+              showToast((err as Error).message || 'Could not connect Google Drive');
+              setStatus(await window.api.backup.status());
+            }
+          }}
+        >
+          Connect Google Drive
+        </button>
+        <button
+          type="button"
+          className="b ol"
+          onClick={async () => {
+            const next = await window.api.backup.disconnectDrive();
+            setStatus(next);
+            showToast('Google Drive disconnected');
+          }}
+        >
+          Disconnect
+        </button>
+        <button
+          type="button"
+          className="b ol"
+          onClick={async () => {
+            const res = await window.api.backup.openDriveFolder();
+            if (!res.ok) showToast(res.error || 'Could not open Google Drive');
+          }}
+        >
+          Open in Drive
+        </button>
+      </div>
       <FieldRow label="Automatic backup">
         <Segmented
           options={['Yes', 'No']}
@@ -1290,10 +1369,17 @@ function BackupAdmin() {
           type="button"
           className="b bl"
           onClick={async () => {
-            await window.api.backup.saveSettings(form);
-            await refresh();
-            setStatus(await window.api.backup.status());
-            showToast('Backup settings saved');
+            try {
+              await window.api.backup.saveSettings(form);
+              await window.api.backup.saveDriveCredentials(driveClientId, driveSecret);
+              setDriveSecret('');
+              await refresh();
+              setStatus(await window.api.backup.status());
+              showToast('Backup settings saved');
+            } catch (err) {
+              showToast((err as Error).message || 'Could not save backup settings');
+              setStatus(await window.api.backup.status());
+            }
           }}
         >
           Save settings

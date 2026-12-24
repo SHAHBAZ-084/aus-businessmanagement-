@@ -283,6 +283,12 @@ const api = {
     pickFolder: () => ipcRenderer.invoke('backup:pickFolder'),
     pickZip: () => ipcRenderer.invoke('backup:pickZip'),
     openDriveLink: (url: string) => ipcRenderer.invoke('backup:openDriveLink', url),
+    saveDriveCredentials: (clientId: string, clientSecret?: string) =>
+      ipcRenderer.invoke('backup:saveDriveCredentials', clientId, clientSecret),
+    connectDrive: (clientId: string, clientSecret?: string) =>
+      ipcRenderer.invoke('backup:connectDrive', clientId, clientSecret),
+    disconnectDrive: () => ipcRenderer.invoke('backup:disconnectDrive'),
+    openDriveFolder: () => ipcRenderer.invoke('backup:openDriveFolder'),
   },
   documents: {
     render: (

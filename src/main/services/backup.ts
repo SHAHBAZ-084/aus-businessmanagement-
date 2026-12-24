@@ -1,7 +1,5 @@
 import fs from 'fs';
 import path from 'path';
-import { spawn } from 'child_process';
-import AdmZip from 'adm-zip';
 import Database from 'better-sqlite3';
 import {
   closeDb,
@@ -10,13 +8,23 @@ import {
   getDbPath,
   getFilesDir,
   initDatabase,
-  integrityCheck,
 } from '../db';
 import { BackupRow, BackupStatus } from '../../shared/types';
 import { addAudit } from './audit';
 import { getAllSettings, saveSettings } from './settings';
 import { addDaysISO, formatDateAU, getTodayISO } from '../../shared/calc';
 import { clampLimit, decodeCursor, encodeCursor, PageQuery, PageResult } from '../../shared/paging';
+import {
+  extractBackupZip,
+  removeIfExists,
+  verifyBackupZip,
+  writeBackupZip,
+} from './backupZip';
+import {
+  getDrivePublicStatus,
+  retryPendingDriveUpload,
+  uploadBackupToDrive,
+} from './driveBackup';
 
 const INTERVAL_HOURS: Record<string, number> = {
   Daily: 24,
@@ -25,6 +33,8 @@ const INTERVAL_HOURS: Record<string, number> = {
 };
 
 const FAILED_RETRY_HOURS = 1;
+
+let backupRunning = false;
 
 function parseBackupAt(at: string): number {
   return new Date(at.replace(' ', 'T')).getTime();
@@ -59,81 +69,64 @@ function formatStamp(d = new Date()): string {
   return `${y}${m}${day}-${hh}${mm}`;
 }
 
-function admZipFallback(dbFile: string, filesDir: string, zipPath: string): void {
-  const zip = new AdmZip();
-  zip.addLocalFile(dbFile, '', 'data.db');
-  if (filesDir && fs.existsSync(filesDir)) zip.addLocalFolder(filesDir, 'files');
-  zip.writeZip(zipPath);
+function parseTimeParts(value: string): { hours: number; minutes: number } {
+  const match = /^(\d{1,2}):(\d{2})$/.exec((value || '18:00').trim());
+  if (!match) return { hours: 18, minutes: 0 };
+  return {
+    hours: Math.min(23, Number(match[1])),
+    minutes: Math.min(59, Number(match[2])),
+  };
 }
 
-/** Build a zip off-thread via PowerShell (disk-based, not full in-memory AdmZip). */
-async function zipFolderStreaming(
-  dbFile: string,
-  filesDir: string,
-  zipPath: string
-): Promise<void> {
-  const staging = path.join(path.dirname(dbFile), `zip-stage-${Date.now()}`);
-  try {
-    await fs.promises.mkdir(staging, { recursive: true });
-    await fs.promises.copyFile(dbFile, path.join(staging, 'data.db'));
-    if (filesDir && fs.existsSync(filesDir)) {
-      await fs.promises.cp(filesDir, path.join(staging, 'files'), { recursive: true });
-    }
-  } catch (err) {
-    try {
-      await fs.promises.rm(staging, { recursive: true, force: true });
-    } catch {
-      // ignore
-    }
-    throw err;
-  }
+function atLocalTime(day: Date, time: string): Date {
+  const parts = parseTimeParts(time);
+  return new Date(day.getFullYear(), day.getMonth(), day.getDate(), parts.hours, parts.minutes, 0, 0);
+}
 
-  if (fs.existsSync(zipPath)) {
-    try {
-      await fs.promises.unlink(zipPath);
-    } catch {
-      // ignore
-    }
-  }
+function addLocalDays(day: Date, days: number): Date {
+  return new Date(day.getFullYear(), day.getMonth(), day.getDate() + days);
+}
 
-  const esc = (p: string) => p.replace(/'/g, "''");
-  await new Promise<void>((resolve, reject) => {
-    const ps = spawn(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-Command',
-        `Compress-Archive -Path (Join-Path '${esc(staging)}' '*') -DestinationPath '${esc(zipPath)}' -Force`,
-      ],
-      { windowsHide: true }
-    );
-    let err = '';
-    ps.stderr.on('data', (d) => {
-      err += String(d);
-    });
-    ps.on('error', () => {
-      try {
-        admZipFallback(dbFile, filesDir, zipPath);
-        resolve();
-      } catch (fallbackErr) {
-        reject(fallbackErr);
-      }
-    });
-    ps.on('close', (code) => {
-      void fs.promises.rm(staging, { recursive: true, force: true }).finally(() => {
-        if (code === 0 && fs.existsSync(zipPath)) {
-          resolve();
-          return;
-        }
-        try {
-          admZipFallback(dbFile, filesDir, zipPath);
-          resolve();
-        } catch (fallbackErr) {
-          reject(new Error(err || (fallbackErr as Error).message || `zip exit ${code}`));
-        }
-      });
-    });
-  });
+/** Most recent Daily/Weekly slot that should already have run, including a missed slot after restart. */
+export function latestDueSlot(
+  freq: string,
+  backupTime: string,
+  lastSuccessAt: string | null,
+  now = new Date()
+): Date | null {
+  if (freq === 'Every 6 hours') return null;
+  if (freq === 'Weekly') {
+    if (!lastSuccessAt) {
+      const todaySlot = atLocalTime(now, backupTime);
+      if (now >= todaySlot) return todaySlot;
+      return atLocalTime(addLocalDays(now, -1), backupTime);
+    }
+    const last = new Date(parseBackupAt(lastSuccessAt));
+    const due = atLocalTime(addLocalDays(last, 7), backupTime);
+    return now >= due ? due : null;
+  }
+  const todaySlot = atLocalTime(now, backupTime);
+  if (now >= todaySlot) return todaySlot;
+  return atLocalTime(addLocalDays(now, -1), backupTime);
+}
+
+export function scheduledBackupDue(
+  settings: { backup_freq: string; backup_time?: string },
+  lastSuccess: { at: string } | undefined,
+  now = new Date()
+): boolean {
+  if (settings.backup_freq === 'Every 6 hours') {
+    if (!lastSuccess) return true;
+    const hoursSince = Math.max(0, (now.getTime() - parseBackupAt(lastSuccess.at)) / 3600000);
+    return hoursSince >= 6;
+  }
+  const backupTime = settings.backup_time || '18:00';
+  if (!lastSuccess) {
+    return now.getTime() >= atLocalTime(now, backupTime).getTime();
+  }
+  const slot = latestDueSlot(settings.backup_freq, backupTime, lastSuccess.at, now);
+  if (!slot) return false;
+  return parseBackupAt(lastSuccess.at) < slot.getTime();
 }
 
 export function listBackupHistory(db: Database.Database = getDb()): BackupRow[] {
@@ -163,15 +156,39 @@ export function listBackupHistoryPage(
   };
 }
 
+function withDrive(
+  status: Omit<
+    BackupStatus,
+    | 'driveLinked'
+    | 'driveStatus'
+    | 'driveText'
+    | 'driveError'
+    | 'driveFolderUrl'
+    | 'driveClientId'
+    | 'driveHasSecret'
+  >
+): BackupStatus {
+  const drive = getDrivePublicStatus();
+  return {
+    ...status,
+    driveLinked: drive.connected,
+    driveStatus: drive.status,
+    driveText: drive.text,
+    driveError: drive.error,
+    driveFolderUrl: drive.folderUrl,
+    driveClientId: drive.clientId,
+    driveHasSecret: drive.hasSecret,
+  };
+}
+
 export function getBackupStatus(db: Database.Database = getDb()): BackupStatus {
   const settings = getAllSettings(db);
   const last = getLastBackup(db);
   const lastSuccess = getLastSuccessfulBackup(db);
-  const driveLinked = Boolean((settings.backup_drive_link || '').trim());
   const scheduleAt = lastSuccess?.at || null;
 
   if (last && last.result === 'Failed') {
-    return {
+    return withDrive({
       status: 'Failed',
       colour: 'r',
       text: 'The last backup did not finish',
@@ -179,79 +196,75 @@ export function getBackupStatus(db: Database.Database = getDb()): BackupStatus {
       nextText: settings.backup_auto
         ? computeNextText(settings, scheduleAt)
         : 'automatic backup is off',
-      driveLinked,
-    };
+    });
   }
 
   if (!settings.backup_auto) {
-    return {
+    return withDrive({
       status: 'Off',
       colour: 'n',
       text: 'Automatic backup is off',
       lastAt: lastSuccess?.at || last?.at || null,
       nextText: 'automatic backup is off',
-      driveLinked,
-    };
+    });
   }
 
-  const interval = INTERVAL_HOURS[settings.backup_freq] || 24;
   if (!lastSuccess) {
-    return {
+    return withDrive({
       status: 'Due',
       colour: 'o',
       text: 'Backup is due',
       lastAt: null,
       nextText: computeNextText(settings, null),
-      driveLinked,
-    };
+    });
   }
 
-  const lastTimeMs = parseBackupAt(lastSuccess.at);
-  const nowMs = Date.now();
-  const hoursSince = Math.max(0, (nowMs - lastTimeMs) / 3600000);
-
-  if (hoursSince > interval * 1.5) {
-    return {
+  const due = scheduledBackupDue(settings, lastSuccess);
+  const interval = INTERVAL_HOURS[settings.backup_freq] || 24;
+  const hoursSince = Math.max(0, (Date.now() - parseBackupAt(lastSuccess.at)) / 3600000);
+  if (due && hoursSince > interval * 1.5) {
+    return withDrive({
       status: 'Overdue',
       colour: 'r',
       text: 'Backup is overdue',
       lastAt: lastSuccess.at,
       nextText: computeNextText(settings, lastSuccess.at),
-      driveLinked,
-    };
+    });
   }
-  if (hoursSince > interval) {
-    return {
+  if (due) {
+    return withDrive({
       status: 'Due',
       colour: 'o',
       text: 'Backup is due',
       lastAt: lastSuccess.at,
       nextText: computeNextText(settings, lastSuccess.at),
-      driveLinked,
-    };
+    });
   }
 
-  return {
+  return withDrive({
     status: 'Backed up',
     colour: 'g',
     text: 'All up to date',
     lastAt: lastSuccess.at,
     nextText: computeNextText(settings, lastSuccess.at),
-    driveLinked,
-  };
+  });
 }
 
-export function shouldRunScheduledBackup(db: Database.Database = getDb()): boolean {
+export function shouldRunScheduledBackup(
+  db: Database.Database = getDb(),
+  now = new Date()
+): boolean {
   const settings = getAllSettings(db);
   if (!settings.backup_auto || !(settings.backup_folder || '').trim()) return false;
 
-  const status = getBackupStatus(db);
-  if (status.status === 'Due' || status.status === 'Overdue') return true;
-  if (status.status !== 'Failed' || !status.lastAt) return false;
+  const last = getLastBackup(db);
+  if (last && last.result === 'Failed') {
+    const failedAt = parseBackupAt(last.at);
+    if (!Number.isFinite(failedAt)) return true;
+    return now.getTime() - failedAt >= FAILED_RETRY_HOURS * 3600000;
+  }
 
-  const failedAt = parseBackupAt(status.lastAt);
-  if (!Number.isFinite(failedAt)) return true;
-  return Date.now() - failedAt >= FAILED_RETRY_HOURS * 3600000;
+  return scheduledBackupDue(settings, getLastSuccessfulBackup(db), now);
 }
 
 function computeNextText(
@@ -274,35 +287,53 @@ function computeNextText(
   return lastDay < todayStr || t > hhmm ? `today ${t}` : `tomorrow ${t}`;
 }
 
+function pruneLocalBackups(folder: string, keep: number, keepPath: string): void {
+  const existingFiles = fs
+    .readdirSync(folder)
+    .filter((f) => f.startsWith('CityNest-backup-') && f.endsWith('.zip'))
+    .sort()
+    .reverse();
+  for (const name of existingFiles.slice(Math.max(1, keep))) {
+    const full = path.join(folder, name);
+    if (path.resolve(full) === path.resolve(keepPath)) continue;
+    removeIfExists(full);
+  }
+}
+
 export async function runBackupNow(
   manual = true,
   db: Database.Database = getDb()
 ): Promise<{ ok: boolean; error?: string; folder?: string; filePath?: string }> {
+  if (backupRunning) {
+    return { ok: false, error: 'A backup is already running' };
+  }
+  backupRunning = true;
   const settings = getAllSettings(db);
   const folder = (settings.backup_folder || '').trim();
-  if (!folder) {
-    return { ok: false, error: 'Choose a backup folder first' };
-  }
-
   const at = formatNowLocal();
+  const tempDb = path.join(getDataDir(), `backup-tmp-${Date.now()}.db`);
+  const stamp = formatStamp();
+  const partialPath = folder ? path.join(folder, `CityNest-backup-${stamp}.zip.partial`) : '';
+  const zipPath = folder ? path.join(folder, `CityNest-backup-${stamp}.zip`) : '';
+  let markedSuccess = false;
+
   try {
+    if (!folder) {
+      return { ok: false, error: 'Choose a backup folder first' };
+    }
+
     fs.mkdirSync(folder, { recursive: true });
-    // Online backup API (does not block writers for long)
-    const tempDb = path.join(getDataDir(), `backup-tmp-${Date.now()}.db`);
     await db.backup(tempDb);
     db.pragma('wal_checkpoint(PASSIVE)');
 
-    const zipName = `CityNest-backup-${formatStamp()}.zip`;
-    const zipPath = path.join(folder, zipName);
     const filesDir = getFilesDir();
-    // Stream zip off the main thread via PowerShell (avoids AdmZip freezing UI / RAM spike)
-    await zipFolderStreaming(tempDb, filesDir, zipPath);
-
-    try {
-      fs.unlinkSync(tempDb);
-    } catch {
-      // ignore
+    writeBackupZip(tempDb, filesDir, partialPath);
+    const verified = verifyBackupZip(partialPath, filesDir);
+    if (!verified.ok) {
+      throw new Error(verified.error);
     }
+    if (fs.existsSync(zipPath)) removeIfExists(zipPath);
+    fs.renameSync(partialPath, zipPath);
 
     const sizeBytes = fs.statSync(zipPath).size;
     db.transaction(() => {
@@ -311,107 +342,129 @@ export async function runBackupNow(
       ).run(at, sizeBytes, 'Success', zipPath);
       addAudit(manual ? 'Admin made a backup (manual)' : 'Automatic backup made', null, db);
     })();
+    markedSuccess = true;
 
-    // Enforce retention
-    const keep = Math.max(1, Number(settings.backup_keep || 7));
-    const existingFiles = fs
-      .readdirSync(folder)
-      .filter((f) => f.startsWith('CityNest-backup-') && f.endsWith('.zip'))
-      .sort()
-      .reverse();
-    for (let i = keep; i < existingFiles.length; i++) {
-      try {
-        fs.unlinkSync(path.join(folder, existingFiles[i]));
-      } catch {
-        // ignore
-      }
+    try {
+      pruneLocalBackups(folder, Math.max(1, Number(settings.backup_keep || 7)), zipPath);
+    } catch {
+      // keep the verified backup even if an old copy cannot be removed
     }
-
+    await uploadBackupToDrive(zipPath, Math.max(1, Number(settings.backup_keep || 7)));
     return { ok: true, folder, filePath: zipPath };
   } catch (err) {
-    db.prepare('INSERT INTO backups (at, size_bytes, result, file_path) VALUES (?, 0, ?, ?)').run(
-      at,
-      'Failed',
-      ''
-    );
+    removeIfExists(partialPath);
+    removeIfExists(tempDb);
+    if (!markedSuccess && zipPath) removeIfExists(zipPath);
+    if (!markedSuccess) {
+      try {
+        db.prepare('INSERT INTO backups (at, size_bytes, result, file_path) VALUES (?, 0, ?, ?)').run(
+          at,
+          'Failed',
+          ''
+        );
+      } catch {
+        // ignore history write failures
+      }
+    }
     return { ok: false, error: (err as Error).message };
+  } finally {
+    removeIfExists(tempDb);
+    if (!markedSuccess) removeIfExists(partialPath);
+    backupRunning = false;
   }
 }
 
+function copyDir(from: string, to: string): void {
+  fs.mkdirSync(to, { recursive: true });
+  if (!fs.existsSync(from)) return;
+  fs.cpSync(from, to, { recursive: true });
+}
+
 export async function restoreBackupFromZip(
-  zipPath: string
+  zipPath: string,
+  db?: Database.Database
 ): Promise<{ ok: boolean; error?: string }> {
+  const targetDb = db ?? getDb();
   if (!zipPath || !fs.existsSync(zipPath)) {
     return { ok: false, error: 'Backup file not found' };
   }
-  const db = getDb();
+
   const dataDir = getDataDir();
   const dbPath = getDbPath();
   const filesDir = getFilesDir();
+  const stamp = `${Date.now()}`;
+  const extractDir = path.join(dataDir, `restore-check-${stamp}`);
+  const rollbackDir = path.join(dataDir, `restore-rollback-${stamp}`);
 
-  // Safety backup of current data first
-  const safetyDir = path.join(dataDir, 'safety-backups');
-  fs.mkdirSync(safetyDir, { recursive: true });
-  const safetyZip = path.join(safetyDir, `safety-${formatStamp()}.zip`);
-  const safetyTmp = path.join(dataDir, `safety-tmp-${Date.now()}.db`);
-  await db.backup(safetyTmp);
-  const sz = new AdmZip();
-  sz.addLocalFile(safetyTmp, '', 'data.db');
-  if (fs.existsSync(filesDir)) sz.addLocalFolder(filesDir, 'files');
-  sz.writeZip(safetyZip);
+  const extracted = extractBackupZip(zipPath, extractDir);
+  if (!extracted.ok) {
+    removeIfExists(extractDir);
+    return extracted;
+  }
+
+  fs.mkdirSync(rollbackDir, { recursive: true });
   try {
-    fs.unlinkSync(safetyTmp);
+    targetDb.pragma('wal_checkpoint(TRUNCATE)');
   } catch {
     // ignore
   }
 
-  const zip = new AdmZip(zipPath);
-  const dbEntry = zip.getEntry('data.db');
-  if (!dbEntry) {
-    return { ok: false, error: 'Invalid backup archive (missing data.db)' };
-  }
+  const usingGlobal = !db;
+  if (usingGlobal) closeDb();
+  else targetDb.close();
 
   try {
-    db.pragma('wal_checkpoint(TRUNCATE)');
-  } catch {
-    // ignore
-  }
-  closeDb();
-
-  // Remove WAL/SHM files before replacing data.db
-  for (const suffix of ['', '-wal', '-shm']) {
-    if (fs.existsSync(dbPath + suffix)) {
-      try {
-        fs.unlinkSync(dbPath + suffix);
-      } catch {
-        // ignore
+    if (fs.existsSync(dbPath)) fs.copyFileSync(dbPath, path.join(rollbackDir, 'data.db'));
+    for (const suffix of ['-wal', '-shm']) {
+      if (fs.existsSync(dbPath + suffix)) {
+        fs.copyFileSync(dbPath + suffix, path.join(rollbackDir, `data.db${suffix}`));
       }
     }
-  }
+    copyDir(filesDir, path.join(rollbackDir, 'files'));
 
-  fs.writeFileSync(dbPath, dbEntry.getData());
-
-  // Extract files/
-  fs.mkdirSync(filesDir, { recursive: true });
-  for (const entry of zip.getEntries()) {
-    if (entry.entryName.startsWith('files/') && !entry.isDirectory) {
-      const rel = entry.entryName.slice('files/'.length);
-      const dest = path.join(filesDir, rel);
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, entry.getData());
+    for (const suffix of ['', '-wal', '-shm']) {
+      removeIfExists(dbPath + suffix);
     }
-  }
+    fs.copyFileSync(path.join(extractDir, 'data.db'), dbPath);
+    removeIfExists(filesDir);
+    copyDir(path.join(extractDir, 'files'), filesDir);
 
-  const restoredDb = initDatabase();
-  const check = integrityCheck(restoredDb);
-  if (!check.ok) {
-    return {
-      ok: false,
-      error: `Restored database failed integrity check: ${check.detail}`,
-    };
+    const restoredDb = usingGlobal ? initDatabase() : new Database(dbPath);
+    const row = restoredDb.pragma('integrity_check') as Array<{ integrity_check: string }>;
+    const detail = row.map((r) => r.integrity_check).join('; ');
+    if (detail !== 'ok') {
+      throw new Error(`Restored database failed integrity check: ${detail}`);
+    }
+    addAudit('Admin restored a backup', null, restoredDb);
+    if (!usingGlobal) restoredDb.close();
+    removeIfExists(extractDir);
+    removeIfExists(rollbackDir);
+    return { ok: true };
+  } catch (err) {
+    try {
+      if (usingGlobal) closeDb();
+    } catch {
+      // ignore
+    }
+    try {
+      for (const suffix of ['', '-wal', '-shm']) removeIfExists(dbPath + suffix);
+      if (fs.existsSync(path.join(rollbackDir, 'data.db'))) {
+        fs.copyFileSync(path.join(rollbackDir, 'data.db'), dbPath);
+      }
+      for (const suffix of ['-wal', '-shm']) {
+        const saved = path.join(rollbackDir, `data.db${suffix}`);
+        if (fs.existsSync(saved)) fs.copyFileSync(saved, dbPath + suffix);
+      }
+      removeIfExists(filesDir);
+      copyDir(path.join(rollbackDir, 'files'), filesDir);
+      if (usingGlobal) initDatabase();
+    } catch {
+      // rollback best effort
+    }
+    removeIfExists(extractDir);
+    removeIfExists(rollbackDir);
+    return { ok: false, error: (err as Error).message || 'Restore failed' };
   }
-  addAudit('Admin restored a backup', null, restoredDb);
-  return { ok: true };
 }
 
 export function saveBackupSettings(
@@ -437,6 +490,8 @@ export function startBackupScheduler(): void {
   const checkAndRun = () => {
     try {
       const db = getDb();
+      const settings = getAllSettings(db);
+      void retryPendingDriveUpload(Math.max(1, Number(settings.backup_keep || 7)));
       if (shouldRunScheduledBackup(db)) {
         void runBackupNow(false, db);
       }
@@ -453,4 +508,8 @@ export function stopBackupScheduler(): void {
     clearInterval(schedulerTimer);
     schedulerTimer = null;
   }
+}
+
+export function isBackupRunning(): boolean {
+  return backupRunning;
 }

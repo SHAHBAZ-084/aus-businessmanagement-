@@ -509,6 +509,13 @@ interface WindowApi {
     pickFolder: () => Promise<string | null>;
     pickZip: () => Promise<string | null>;
     openDriveLink: (url: string) => Promise<OkResult>;
+    saveDriveCredentials: (
+      clientId: string,
+      clientSecret?: string
+    ) => Promise<BackupStatus>;
+    connectDrive: (clientId: string, clientSecret?: string) => Promise<BackupStatus>;
+    disconnectDrive: () => Promise<BackupStatus>;
+    openDriveFolder: () => Promise<OkResult>;
   };
   documents: {
     render: (

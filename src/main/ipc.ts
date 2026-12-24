@@ -16,6 +16,7 @@ import * as paySvc from './services/payroll';
 import * as reportSvc from './services/reports';
 import * as notifSvc from './services/notifications';
 import * as backupSvc from './services/backup';
+import * as driveSvc from './services/driveBackup';
 import * as docSvc from './services/documents';
 import { openContactFile } from './services/contactFiles';
 import * as auditSvc from './services/audit';
@@ -429,6 +430,19 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
     }
     return false;
   });
+  handle('backup:saveDriveCredentials', (_e, clientId: string, clientSecret?: string) => {
+    driveSvc.saveDriveCredentials(clientId, clientSecret);
+    return backupSvc.getBackupStatus();
+  });
+  handle('backup:connectDrive', async (_e, clientId: string, clientSecret?: string) => {
+    await driveSvc.connectGoogleDrive(clientId, clientSecret);
+    return backupSvc.getBackupStatus();
+  });
+  handle('backup:disconnectDrive', () => {
+    driveSvc.disconnectGoogleDrive();
+    return backupSvc.getBackupStatus();
+  });
+  handle('backup:openDriveFolder', () => driveSvc.openDriveFolder());
 
   // Documents
   handle(
