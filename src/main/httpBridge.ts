@@ -116,8 +116,10 @@ export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
   'tasks:cancelInspection',
   'tasks:addInspectionPhoto',
   'tasks:openInspectionPhoto',
+  'tasks:removeInspectionPhoto',
   'tasks:createJobFromFail',
   'tasks:inspectionReportHtml',
+  'tasks:inspectionChecklistHtml',
   'invoices:listPage',
   'invoices:listUnpaid',
   'invoices:listReport',
@@ -285,13 +287,17 @@ const handlers: Record<string, Handler> = {
     inspectionSvc.rescheduleInspection(no, dueDate, dueTime),
   'tasks:saveInspectionChecklist': (no, snapshot) =>
     inspectionSvc.saveInspectionChecklist(no, snapshot),
-  'tasks:completeInspection': (no, snapshot) => inspectionSvc.completeInspection(no, snapshot),
-  'tasks:cancelInspection': (no, reason) => inspectionSvc.cancelInspection(no, reason),
+  'tasks:completeInspection': (no, snapshot, options) =>
+    inspectionSvc.completeInspection(no, snapshot, options),
+  'tasks:cancelInspection': (no, reason, stopSeries) =>
+    inspectionSvc.cancelInspection(no, reason, Boolean(stopSeries)),
   'tasks:addInspectionPhoto': (no, itemId, fileName, fileBytes) =>
     inspectionSvc.addInspectionPhoto(no, itemId, fileName, fileBytes),
+  'tasks:removeInspectionPhoto': (id) => inspectionSvc.removeInspectionPhoto(id),
   'tasks:openInspectionPhoto': (id) => inspectionSvc.openInspectionPhoto(id),
   'tasks:createJobFromFail': (no, itemId) => inspectionSvc.createJobFromFailedItem(no, itemId),
   'tasks:inspectionReportHtml': (no) => docSvc.renderInspectionReportHtml(no),
+  'tasks:inspectionChecklistHtml': (no) => docSvc.renderInspectionChecklistHtml(no),
   'invoices:listPage': (businessId, query) => accSvc.listInvoicesPage(businessId, query || {}),
   'invoices:listUnpaid': (businessId) => accSvc.listUnpaidInvoices(businessId),
   'invoices:listReport': (businessId, query) => accSvc.listInvoicesReport(businessId, query || {}),

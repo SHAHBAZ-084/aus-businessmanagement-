@@ -214,21 +214,35 @@ interface WindowApi {
     ) => Promise<OkResult<{ task?: Task }>>;
     completeInspection: (
       no: number,
-      snapshot?: Record<string, unknown>
+      snapshot?: Record<string, unknown>,
+      options?: { createJobs?: boolean; skipJobsReason?: string }
+    ) => Promise<
+      OkResult<{
+        task?: Task;
+        next_task_no?: number;
+        needs_job_decision?: boolean;
+        failed_without_jobs?: Array<{ id: string; text: string; note: string }>;
+      }>
+    >;
+    cancelInspection: (
+      no: number,
+      reason: string,
+      stopSeries?: boolean
     ) => Promise<OkResult<{ task?: Task; next_task_no?: number }>>;
-    cancelInspection: (no: number, reason: string) => Promise<OkResult<{ task?: Task }>>;
     addInspectionPhoto: (
       no: number,
       itemId: string,
       fileName: string,
       fileBytes: Uint8Array
     ) => Promise<OkResult<{ photo_id?: number; task?: Task }>>;
+    removeInspectionPhoto: (id: number) => Promise<OkResult<{ task?: Task }>>;
     openInspectionPhoto: (id: number) => Promise<OkResult<{ path?: string }>>;
     createJobFromFail: (
       no: number,
       itemId: string
     ) => Promise<OkResult<{ job_no?: number; task?: Task }>>;
     inspectionReportHtml: (no: number) => Promise<string>;
+    inspectionChecklistHtml: (no: number) => Promise<string>;
   };
   invoices: {
     listPage: (

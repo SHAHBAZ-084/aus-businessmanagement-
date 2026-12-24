@@ -295,6 +295,8 @@ export interface Task {
   next_created?: number;
   due_time?: string;
   cancel_reason?: string;
+  series_stopped?: number;
+  complete_without_jobs_reason?: string;
 }
 
 export type InvoiceLineMode = 'qty' | 'hrs';

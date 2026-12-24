@@ -21,6 +21,7 @@ import {
   emptyInspectionForm,
   snapshotFromInspection,
   type InspectionFormState,
+  type InspectionPhotoView,
 } from '../components/InspectionModals';
 import { InspectionSnapshot } from '../../shared/inspections';
 import { useAppStore } from '../store/useAppStore';
@@ -55,6 +56,12 @@ export function TasksPage() {
   const setTab = useAppStore((s) => s.setTab);
   const taskView = useAppStore((s) => s.taskView);
   const setTaskView = useAppStore((s) => s.setTaskView);
+  const taskDueFilter = useAppStore((s) => s.taskDueFilter);
+  const setTaskDueFilter = useAppStore((s) => s.setTaskDueFilter);
+  const openInspectionNo = useAppStore((s) => s.openInspectionNo);
+  const setOpenInspectionNo = useAppStore((s) => s.setOpenInspectionNo);
+  const setOpenJobNo = useAppStore((s) => s.setOpenJobNo);
+  const navigate = useAppStore((s) => s.navigate);
   const settings = useAppStore((s) => s.settings);
   const showToast = useAppStore((s) => s.showToast);
   const bumpRefresh = useAppStore((s) => s.bumpRefresh);
@@ -87,15 +94,21 @@ export function TasksPage() {
     emptyInspectionForm(getTodayISO())
   );
   const [inspectorLabel, setInspectorLabel] = useState('');
-  const [viewInspection, setViewInspection] = useState<(Task & { snapshot?: InspectionSnapshot }) | null>(
-    null
-  );
+  const [viewInspection, setViewInspection] = useState<
+    (Task & { snapshot?: InspectionSnapshot; photos?: InspectionPhotoView[] }) | null
+  >(null);
   const [inspectionSnapshot, setInspectionSnapshot] = useState<InspectionSnapshot | null>(null);
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [rescheduleDate, setRescheduleDate] = useState('');
   const [rescheduleTime, setRescheduleTime] = useState('');
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
+  const [cancelStopSeries, setCancelStopSeries] = useState(false);
+  const [failJobsOpen, setFailJobsOpen] = useState(false);
+  const [failJobsItems, setFailJobsItems] = useState<Array<{ id: string; text: string; note: string }>>(
+    []
+  );
+  const [skipJobsReason, setSkipJobsReason] = useState('');
   const [form, setForm] = useState({
     summary: '',
     property_id: null as number | null,
@@ -121,12 +134,17 @@ export function TasksPage() {
     else if (tab === 'To Do') pageQuery.status = 0;
     else if (tab === 'In Progress') pageQuery.status = 1;
     if (filter.trim()) pageQuery.q = filter.trim();
+    if (taskDueFilter) {
+      pageQuery.kind = 'inspection';
+      pageQuery.due = taskDueFilter;
+      pageQuery.activeOnly = true;
+    }
     return pageQuery;
   };
 
   useEffect(() => {
     setPage(1);
-  }, [activeBusinessId, tab, filter]);
+  }, [activeBusinessId, tab, filter, taskDueFilter]);
 
   useEffect(() => {
     void (async () => {
@@ -158,7 +176,49 @@ export function TasksPage() {
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reload on tab/filter/tick/page
-  }, [activeBusinessId, refreshTick, tab, filter, page]);
+  }, [activeBusinessId, refreshTick, tab, filter, page, taskDueFilter]);
+
+  useEffect(() => {
+    if (!openInspectionNo) return;
+    void (async () => {
+      const full = await window.api.tasks.getInspection(openInspectionNo);
+      setOpenInspectionNo(null);
+      if (!full) {
+        showToast('Inspection not found');
+        return;
+      }
+      setViewInspection(full as Task & { snapshot?: InspectionSnapshot; photos?: InspectionPhotoView[] });
+      setInspectionSnapshot(snapshotFromInspection(full as Task & { snapshot?: InspectionSnapshot }));
+    })();
+  }, [openInspectionNo, setOpenInspectionNo, showToast]);
+
+  const finishComplete = async (options?: { createJobs?: boolean; skipJobsReason?: string }) => {
+    if (!viewInspection || !inspectionSnapshot) return;
+    const res = await window.api.tasks.completeInspection(
+      viewInspection.task_no,
+      inspectionSnapshot as unknown as Record<string, unknown>,
+      options
+    );
+    if (res.needs_job_decision) {
+      setFailJobsItems(res.failed_without_jobs || []);
+      setSkipJobsReason('');
+      setFailJobsOpen(true);
+      return;
+    }
+    if (!res.ok) {
+      showToast(res.error || 'Could not complete inspection');
+      return;
+    }
+    setFailJobsOpen(false);
+    setViewInspection(null);
+    setInspectionSnapshot(null);
+    bumpRefresh();
+    showToast(
+      res.next_task_no
+        ? `Inspection complete. Next inspection #${res.next_task_no} scheduled`
+        : 'Inspection complete'
+    );
+  };
 
   const loadTaskContacts = useMemo(
     () => makeContactLoadPage(activeBusinessId),
@@ -303,8 +363,8 @@ export function TasksPage() {
         showToast('Inspection not found');
         return;
       }
-      setViewInspection(full);
-      setInspectionSnapshot(snapshotFromInspection(full));
+      setViewInspection(full as Task & { snapshot?: InspectionSnapshot; photos?: InspectionPhotoView[] });
+      setInspectionSnapshot(snapshotFromInspection(full as Task & { snapshot?: InspectionSnapshot }));
       return;
     }
     setViewTask(t);
@@ -440,6 +500,11 @@ export function TasksPage() {
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
+        {taskDueFilter ? (
+          <button type="button" className="b ol" onClick={() => setTaskDueFilter(null)}>
+            Show all tasks
+          </button>
+        ) : null}
       </div>
 
       {taskView === 'cal' ? (
@@ -781,6 +846,7 @@ export function TasksPage() {
         <InspectionViewModal
           inspection={viewInspection}
           snapshot={inspectionSnapshot}
+          photos={viewInspection.photos || []}
           setSnapshot={setInspectionSnapshot}
           showToast={showToast}
           onClose={() => {
@@ -799,24 +865,7 @@ export function TasksPage() {
             showToast('Checklist saved');
             bumpRefresh();
           }}
-          onComplete={async () => {
-            const res = await window.api.tasks.completeInspection(
-              viewInspection.task_no,
-              inspectionSnapshot as unknown as Record<string, unknown>
-            );
-            if (!res.ok) {
-              showToast(res.error || 'Could not complete inspection');
-              return;
-            }
-            setViewInspection(null);
-            setInspectionSnapshot(null);
-            bumpRefresh();
-            showToast(
-              res.next_task_no
-                ? `Inspection complete. Next inspection #${res.next_task_no} scheduled`
-                : 'Inspection complete'
-            );
-          }}
+          onComplete={() => void finishComplete()}
           onEdit={() => {
             setInspectionForm({
               template_id: viewInspection.template_id || 0,
@@ -844,6 +893,7 @@ export function TasksPage() {
           }}
           onCancel={() => {
             setCancelReason('');
+            setCancelStopSeries(false);
             setCancelOpen(true);
           }}
           onReport={async () => {
@@ -853,6 +903,18 @@ export function TasksPage() {
               `inspection-${viewInspection.task_no}.pdf`
             );
             if (!res.ok && !res.canceled) showToast(res.error || 'Could not save inspection PDF');
+          }}
+          onPrintChecklist={async () => {
+            const html = await window.api.tasks.inspectionChecklistHtml(viewInspection.task_no);
+            const res = await window.api.documents.savePdf(
+              html,
+              `inspection-${viewInspection.task_no}-checklist.pdf`
+            );
+            if (!res.ok && !res.canceled) showToast(res.error || 'Could not save checklist PDF');
+          }}
+          onOpenJob={(jobNo) => {
+            setOpenJobNo(jobNo);
+            navigate('job');
           }}
           onCreateJob={async (itemId) => {
             if (viewInspection.status < 3) {
@@ -873,8 +935,8 @@ export function TasksPage() {
             showToast(`Job #${res.job_no} created`);
             const full = await window.api.tasks.getInspection(viewInspection.task_no);
             if (full) {
-              setViewInspection(full);
-              setInspectionSnapshot(snapshotFromInspection(full));
+              setViewInspection(full as Task & { snapshot?: InspectionSnapshot; photos?: InspectionPhotoView[] });
+              setInspectionSnapshot(snapshotFromInspection(full as Task & { snapshot?: InspectionSnapshot }));
             }
             bumpRefresh();
           }}
@@ -892,13 +954,25 @@ export function TasksPage() {
             }
             const full = await window.api.tasks.getInspection(viewInspection.task_no);
             if (full) {
-              setViewInspection(full);
-              setInspectionSnapshot(snapshotFromInspection(full));
+              setViewInspection(full as Task & { snapshot?: InspectionSnapshot; photos?: InspectionPhotoView[] });
+              setInspectionSnapshot(snapshotFromInspection(full as Task & { snapshot?: InspectionSnapshot }));
             }
           }}
           onOpenPhoto={async (photoId) => {
             const res = await window.api.tasks.openInspectionPhoto(photoId);
             if (!res.ok) showToast(res.error || 'Could not open photo');
+          }}
+          onRemovePhoto={async (photoId) => {
+            const res = await window.api.tasks.removeInspectionPhoto(photoId);
+            if (!res.ok) {
+              showToast(res.error || 'Could not remove photo');
+              return;
+            }
+            const full = await window.api.tasks.getInspection(viewInspection.task_no);
+            if (full) {
+              setViewInspection(full as Task & { snapshot?: InspectionSnapshot; photos?: InspectionPhotoView[] });
+              setInspectionSnapshot(snapshotFromInspection(full as Task & { snapshot?: InspectionSnapshot }));
+            }
           }}
         />
       ) : null}
@@ -972,7 +1046,8 @@ export function TasksPage() {
                 onClick={async () => {
                   const res = await window.api.tasks.cancelInspection(
                     viewInspection.task_no,
-                    cancelReason
+                    cancelReason,
+                    cancelStopSeries
                   );
                   if (!res.ok) {
                     showToast(res.error || 'Could not cancel');
@@ -982,7 +1057,11 @@ export function TasksPage() {
                   setViewInspection(null);
                   setInspectionSnapshot(null);
                   bumpRefresh();
-                  showToast('Inspection cancelled');
+                  showToast(
+                    res.next_task_no
+                      ? `Inspection cancelled. Next inspection #${res.next_task_no} scheduled`
+                      : 'Inspection cancelled'
+                  );
                 }}
               >
                 Cancel inspection
@@ -995,6 +1074,77 @@ export function TasksPage() {
               className="in"
               value={cancelReason}
               onChange={(e) => setCancelReason(e.target.value)}
+            />
+          </FieldRow>
+          {viewInspection.repeat_rule && viewInspection.repeat_rule !== 'once' ? (
+            <>
+              <p>This inspection repeats.</p>
+              <label className="row">
+                <input
+                  type="radio"
+                  checked={!cancelStopSeries}
+                  onChange={() => setCancelStopSeries(false)}
+                />
+                Cancel this one only
+              </label>
+              <label className="row">
+                <input
+                  type="radio"
+                  checked={cancelStopSeries}
+                  onChange={() => setCancelStopSeries(true)}
+                />
+                Stop the series
+              </label>
+            </>
+          ) : null}
+        </Modal>
+      ) : null}
+
+      {failJobsOpen && viewInspection ? (
+        <Modal
+          title="Failed items have no job"
+          onClose={() => setFailJobsOpen(false)}
+          width={480}
+          footer={
+            <>
+              <button type="button" className="b ol" onClick={() => setFailJobsOpen(false)}>
+                Don’t Complete
+              </button>
+              <button
+                type="button"
+                className="b ol"
+                onClick={() => {
+                  if (!skipJobsReason.trim()) {
+                    showToast('Type a reason to complete without jobs');
+                    return;
+                  }
+                  void finishComplete({ skipJobsReason: skipJobsReason.trim() });
+                }}
+              >
+                Complete without jobs
+              </button>
+              <button
+                type="button"
+                className="b bl"
+                onClick={() => void finishComplete({ createJobs: true })}
+              >
+                Create jobs
+              </button>
+            </>
+          }
+        >
+          <p>These failed items have no job yet:</p>
+          {failJobsItems.map((item) => (
+            <p key={item.id}>
+              <b>{item.text}</b>
+              {item.note ? ` · ${item.note}` : ''}
+            </p>
+          ))}
+          <FieldRow label="Reason if completing without jobs">
+            <input
+              className="in"
+              value={skipJobsReason}
+              onChange={(e) => setSkipJobsReason(e.target.value)}
             />
           </FieldRow>
         </Modal>

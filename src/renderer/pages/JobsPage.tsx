@@ -34,6 +34,10 @@ export function JobsPage() {
   const businesses = useAppStore((s) => s.businesses);
   const setAccSub = useAppStore((s) => s.setAccSub);
   const setAccView = useAppStore((s) => s.setAccView);
+  const openJobNo = useAppStore((s) => s.openJobNo);
+  const setOpenJobNo = useAppStore((s) => s.setOpenJobNo);
+  const setOpenInspectionNo = useAppStore((s) => s.setOpenInspectionNo);
+  const navigate = useAppStore((s) => s.navigate);
 
   const [jobs, setJobs] = useState<Job[]>([]);
   const [page, setPage] = useState(1);
@@ -164,6 +168,12 @@ export function JobsPage() {
     setInvoiceAmount('');
     setNoCharge(false);
   };
+
+  useEffect(() => {
+    if (!openJobNo) return;
+    void openJob(openJobNo).then(() => setOpenJobNo(null));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- open once from inspection link
+  }, [openJobNo]);
 
   const startEdit = async () => {
     if (!activeJob) return;
@@ -802,6 +812,20 @@ export function JobsPage() {
           {activeJob.work_order_notes?.trim() ? (
             <p>
               <b>Job notes:</b> {activeJob.work_order_notes}
+            </p>
+          ) : null}
+          {activeJob.inspection_task_no ? (
+            <p>
+              <button
+                type="button"
+                className="lk"
+                onClick={() => {
+                  setOpenInspectionNo(activeJob.inspection_task_no || null);
+                  navigate('tsk');
+                }}
+              >
+                Inspection #{activeJob.inspection_task_no}
+              </button>
             </p>
           ) : null}
           {customFields.length ? (

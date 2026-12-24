@@ -12,7 +12,7 @@ import { getInvoiceByNumber, getBill } from './accounts';
 import { invoiceBalanceCents, invoiceIsPartiallyPaid, invoicePaidCents } from '../../shared/invoicePay';
 import { getPayslip } from './payroll';
 import { getContact } from './contacts';
-import { getInspection } from './inspections';
+import { getInspection, resizeInspectionPhoto } from './inspections';
 import { INSPECTION_REPEAT_LABELS, isInspectionRepeat } from '../../shared/inspections';
 
 function escapeHtml(s: string): string {
@@ -649,17 +649,32 @@ export function renderInspectionReportHtml(
   const repeat = isInspectionRepeat(inspection.repeat_rule)
     ? INSPECTION_REPEAT_LABELS[inspection.repeat_rule]
     : 'Once';
-  const rows = snap.checklist
-    .map(
-      (item) =>
-        `<tr><td>${escapeHtml(item.text)}</td><td>${escapeHtml(item.result || '')}</td><td>${escapeHtml(item.note || '')}</td><td>${item.photo_id ? 'Yes' : ''}</td><td>${item.job_no ? `#${item.job_no}` : ''}</td></tr>`
-    )
-    .join('');
   const fields = snap.custom_fields
     .map(
       (field) =>
         `<tr><td>${escapeHtml(field.label)}</td><td>${escapeHtml(snap.values[field.id] || '')}</td></tr>`
     )
+    .join('');
+  const items = snap.checklist
+    .map((item) => {
+      const photos = inspection.photos.filter((photo) => photo.item_id === item.id);
+      const photoHtml = photos.length
+        ? photos
+            .map((photo) => {
+              const resized = resizeInspectionPhoto(photo.file_path, 420, 55);
+              if (resized.missing || !resized.dataUrl) {
+                return `<p class="mu">Photo file missing: ${escapeHtml(photo.file_path.split(/[/\\]/).pop() || 'photo')}</p>`;
+              }
+              return `<img src="${resized.dataUrl}" alt="" style="max-width:220px;max-height:160px;margin:4px 6px 4px 0;object-fit:contain">`;
+            })
+            .join('')
+        : '';
+      return `<div style="margin:0 0 14px;page-break-inside:avoid">
+        <p><b>${escapeHtml(item.text)}</b> · ${escapeHtml(item.result || '')}${item.job_no ? ` · Job #${item.job_no}` : ''}</p>
+        ${item.note ? `<p>${escapeHtml(item.note)}</p>` : ''}
+        ${photoHtml}
+      </div>`;
+    })
     .join('');
   return `<div class="pp">
     <div class="tt">INSPECTION REPORT</div>
@@ -671,7 +686,47 @@ export function renderInspectionReportHtml(
     <b>Date:</b> ${formatDateAU(inspection.due_date)}${inspection.due_time ? ` ${escapeHtml(inspection.due_time)}` : ''}<br>
     <b>Repeat:</b> ${escapeHtml(repeat)}</p>
     ${fields ? `<table><tr><th>Field</th><th>Value</th></tr>${fields}</table>` : ''}
-    ${rows ? `<table><tr><th>Item</th><th>Result</th><th>Note</th><th>Photo</th><th>Job</th></tr>${rows}</table>` : '<p>No checklist items.</p>'}
+    ${items || '<p>No checklist items.</p>'}
+  </div>`;
+}
+
+export function renderInspectionChecklistHtml(
+  taskNo: number,
+  db: Database.Database = getDb()
+): string {
+  const inspection = getInspection(taskNo, db);
+  if (!inspection) return '<div class="pp"><p>Inspection not found.</p></div>';
+  const biz = getBusiness(inspection.business_id, db)!;
+  const snap = inspection.snapshot;
+  const fields = snap.custom_fields
+    .map(
+      (field) =>
+        `<tr><td>${escapeHtml(field.label)}</td><td style="height:22px"></td></tr>`
+    )
+    .join('');
+  const rows = snap.checklist
+    .map(
+      (item) =>
+        `<tr>
+          <td>${escapeHtml(item.text)}</td>
+          <td style="width:46px">☐ Pass</td>
+          <td style="width:46px">☐ Fail</td>
+          <td style="width:46px">☐ N/A</td>
+          <td style="height:36px"></td>
+        </tr>`
+    )
+    .join('');
+  return `<div class="pp">
+    <div class="tt">INSPECTION CHECKLIST</div>
+    <div class="sb">${escapeHtml(biz.name)}</div>
+    <p><b>Inspection #${inspection.task_no}</b></p>
+    <p><b>Template:</b> ${escapeHtml(inspection.template_name || inspection.summary)}<br>
+    <b>Property:</b> ${escapeHtml(inspection.property_address || '')}<br>
+    <b>Inspector:</b> ${escapeHtml(inspection.assignee || '')}<br>
+    <b>Date:</b> ${formatDateAU(inspection.due_date)}${inspection.due_time ? ` ${escapeHtml(inspection.due_time)}` : ''}</p>
+    <p>Fill this sheet on site. Mark Pass, Fail or N/A, write notes, and take photos of failed items.</p>
+    ${fields ? `<table><tr><th>Field</th><th>Value</th></tr>${fields}</table>` : ''}
+    ${rows ? `<table><tr><th>Item</th><th>Pass</th><th>Fail</th><th>N/A</th><th>Note</th></tr>${rows}</table>` : '<p>No checklist items.</p>'}
   </div>`;
 }
 

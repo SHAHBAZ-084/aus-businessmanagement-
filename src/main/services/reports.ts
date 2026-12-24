@@ -115,6 +115,22 @@ export function getDashboardData(
     completed: number;
   };
 
+  const weekEnd = addDaysISO(today, 7);
+  const inspectionAgg = db
+    .prepare(
+      `SELECT
+         COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < ? THEN 1 ELSE 0 END), 0) AS overdue,
+         COALESCE(SUM(CASE WHEN due_date = ? THEN 1 ELSE 0 END), 0) AS due_today,
+         COALESCE(SUM(CASE WHEN due_date > ? AND due_date <= ? THEN 1 ELSE 0 END), 0) AS due_week
+       FROM tasks
+       WHERE business_id = ? AND kind = 'inspection' AND status < 3`
+    )
+    .get(today, today, today, weekEnd, businessId) as {
+    overdue: number;
+    due_today: number;
+    due_week: number;
+  };
+
   const payRun = calculatePayRun(businessId, db);
   const onLeaveToday = (
     db
@@ -246,6 +262,11 @@ export function getDashboardData(
       due_today: Number(taskAgg.due_today) || 0,
       in_progress: Number(taskAgg.in_progress) || 0,
       completed: Number(taskAgg.completed) || 0,
+    },
+    inspections_breakdown: {
+      overdue: Number(inspectionAgg.overdue) || 0,
+      due_today: Number(inspectionAgg.due_today) || 0,
+      due_week: Number(inspectionAgg.due_week) || 0,
     },
   };
 }

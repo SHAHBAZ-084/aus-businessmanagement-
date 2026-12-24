@@ -136,16 +136,22 @@ const api = {
       ipcRenderer.invoke('tasks:rescheduleInspection', no, dueDate, dueTime),
     saveInspectionChecklist: (no: number, snapshot: Record<string, unknown>) =>
       ipcRenderer.invoke('tasks:saveInspectionChecklist', no, snapshot),
-    completeInspection: (no: number, snapshot?: Record<string, unknown>) =>
-      ipcRenderer.invoke('tasks:completeInspection', no, snapshot),
-    cancelInspection: (no: number, reason: string) =>
-      ipcRenderer.invoke('tasks:cancelInspection', no, reason),
+    completeInspection: (
+      no: number,
+      snapshot?: Record<string, unknown>,
+      options?: { createJobs?: boolean; skipJobsReason?: string }
+    ) => ipcRenderer.invoke('tasks:completeInspection', no, snapshot, options),
+    cancelInspection: (no: number, reason: string, stopSeries?: boolean) =>
+      ipcRenderer.invoke('tasks:cancelInspection', no, reason, stopSeries),
     addInspectionPhoto: (no: number, itemId: string, fileName: string, fileBytes: Uint8Array) =>
       ipcRenderer.invoke('tasks:addInspectionPhoto', no, itemId, fileName, fileBytes),
+    removeInspectionPhoto: (id: number) => ipcRenderer.invoke('tasks:removeInspectionPhoto', id),
     openInspectionPhoto: (id: number) => ipcRenderer.invoke('tasks:openInspectionPhoto', id),
     createJobFromFail: (no: number, itemId: string) =>
       ipcRenderer.invoke('tasks:createJobFromFail', no, itemId),
     inspectionReportHtml: (no: number) => ipcRenderer.invoke('tasks:inspectionReportHtml', no),
+    inspectionChecklistHtml: (no: number) =>
+      ipcRenderer.invoke('tasks:inspectionChecklistHtml', no),
   },
   invoices: {
     listPage: (businessId: number, query?: Record<string, unknown>) =>

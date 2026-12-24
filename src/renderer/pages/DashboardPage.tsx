@@ -26,6 +26,7 @@ interface DashData {
   jobs_overdue?: number;
   revenue_bars: Array<{ label: string; amount_cents: number }>;
   tasks_breakdown: { overdue: number; due_today: number };
+  inspections_breakdown?: { overdue: number; due_today: number; due_week: number };
 }
 
 function TileValue({ value, color }: { value: string; color: string }) {
@@ -70,6 +71,7 @@ const DASHBOARD_ITEMS: Array<{ id: string; label: string }> = [
   { id: 'card_active_jobs', label: 'Active Jobs (chart)' },
   { id: 'card_revenue', label: 'Revenue by month' },
   { id: 'card_tasks', label: 'Tasks (chart)' },
+  { id: 'card_inspections', label: 'Inspections' },
 ];
 
 export function DashboardPage() {
@@ -81,6 +83,8 @@ export function DashboardPage() {
   const navigate = useAppStore((s) => s.navigate);
   const setAccSub = useAppStore((s) => s.setAccSub);
   const setTab = useAppStore((s) => s.setTab);
+  const setTaskView = useAppStore((s) => s.setTaskView);
+  const setTaskDueFilter = useAppStore((s) => s.setTaskDueFilter);
   const setAdmSub = useAppStore((s) => s.setAdmSub);
   const showToast = useAppStore((s) => s.showToast);
   const biz = businesses.find((b) => b.id === activeBusinessId);
@@ -330,6 +334,39 @@ export function DashboardPage() {
               Revenue by month ($1,000s)<span className="hp">?</span>
             </div>
             <BarChart values={revVals} labels={revLabels} colour="#2e9e5b" />
+          </div>
+        ) : null}
+
+        {!isHidden('card_inspections') ? (
+          <div className="cd">
+            <div className="ch">
+              Inspections<span className="hp">?</span>
+            </div>
+            {(
+              [
+                ['overdue', data.inspections_breakdown?.overdue || 0, 'overdue', '#d94f5c'],
+                ['today', data.inspections_breakdown?.due_today || 0, 'due today', '#e8870a'],
+                ['week', data.inspections_breakdown?.due_week || 0, 'due in 7 days', '#3b7dc4'],
+              ] as const
+            ).map(([due, count, label, colour]) => (
+              <p key={due}>
+                <button
+                  type="button"
+                  className="lk"
+                  onClick={() => {
+                    setTab('tk', 'Active');
+                    setTaskView('list');
+                    setTaskDueFilter(due);
+                    navigate('tsk');
+                  }}
+                >
+                  <span className="bg" style={{ color: colour }}>
+                    {count}
+                  </span>{' '}
+                  {label}
+                </button>
+              </p>
+            ))}
           </div>
         ) : null}
 

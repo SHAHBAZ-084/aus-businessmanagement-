@@ -22,6 +22,9 @@ interface AppState {
   portSub: PortfolioSub;
   tabs: Record<string, string>;
   taskView: 'list' | 'cal';
+  taskDueFilter: 'overdue' | 'today' | 'week' | null;
+  openInspectionNo: number | null;
+  openJobNo: number | null;
   contactView: { kind: 'list' | 'card' | 'edit' | 'folio'; id?: number; initialTab?: string };
   accView: { kind: 'list' | 'addInvoice' | 'addBill'; editInvoiceNumber?: string; replaceBillNo?: number; copyBillNo?: number };
   reportView: { kind: 'list' | 'standard' | 'custom' | 'builder'; key?: string; customDef?: Record<string, unknown> };
@@ -45,6 +48,9 @@ interface AppState {
   setPortSub: (s: PortfolioSub) => void;
   setTab: (key: string, val: string) => void;
   setTaskView: (v: 'list' | 'cal') => void;
+  setTaskDueFilter: (v: AppState['taskDueFilter']) => void;
+  setOpenInspectionNo: (n: number | null) => void;
+  setOpenJobNo: (n: number | null) => void;
   setContactView: (v: AppState['contactView']) => void;
   setAccView: (v: AppState['accView']) => void;
   setReportView: (v: AppState['reportView']) => void;
@@ -78,6 +84,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   portSub: 'fe',
   tabs: {},
   taskView: 'list',
+  taskDueFilter: null,
+  openInspectionNo: null,
+  openJobNo: null,
   contactView: { kind: 'list' },
   accView: { kind: 'list' },
   reportView: { kind: 'list' },
@@ -178,6 +187,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setTab: (key, val) => set((s) => ({ tabs: { ...s.tabs, [key]: val } })),
   setTaskView: (taskView) => set({ taskView }),
+  setTaskDueFilter: (taskDueFilter) => set({ taskDueFilter }),
+  setOpenInspectionNo: (openInspectionNo) => set({ openInspectionNo }),
+  setOpenJobNo: (openJobNo) => set({ openJobNo }),
   setContactView: (contactView) => set({ contactView }),
   setAccView: (accView) => set({ accView }),
   setReportView: (reportView) => set({ reportView }),

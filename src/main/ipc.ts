@@ -211,14 +211,17 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   handle('tasks:saveInspectionChecklist', (_e, no: number, snapshot) =>
     inspectionSvc.saveInspectionChecklist(no, snapshot)
   );
-  handle('tasks:completeInspection', (_e, no: number, snapshot?) =>
-    inspectionSvc.completeInspection(no, snapshot)
+  handle('tasks:completeInspection', (_e, no: number, snapshot?, options?) =>
+    inspectionSvc.completeInspection(no, snapshot, options)
   );
-  handle('tasks:cancelInspection', (_e, no: number, reason: string) =>
-    inspectionSvc.cancelInspection(no, reason)
+  handle('tasks:cancelInspection', (_e, no: number, reason: string, stopSeries?: boolean) =>
+    inspectionSvc.cancelInspection(no, reason, Boolean(stopSeries))
   );
   handle('tasks:addInspectionPhoto', (_e, no: number, itemId: string, fileName: string, fileBytes: Uint8Array) =>
     inspectionSvc.addInspectionPhoto(no, itemId, fileName, fileBytes)
+  );
+  handle('tasks:removeInspectionPhoto', (_e, id: number) =>
+    inspectionSvc.removeInspectionPhoto(id)
   );
   handle('tasks:openInspectionPhoto', async (_e, id: number) => {
     const checked = inspectionSvc.openInspectionPhoto(id);
@@ -231,6 +234,9 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
     inspectionSvc.createJobFromFailedItem(no, itemId)
   );
   handle('tasks:inspectionReportHtml', (_e, no: number) => docSvc.renderInspectionReportHtml(no));
+  handle('tasks:inspectionChecklistHtml', (_e, no: number) =>
+    docSvc.renderInspectionChecklistHtml(no)
+  );
 
   // Accounts (Invoices, Bills, Transactions) — listPage only
   handle('invoices:listPage', (_e, businessId: number, query?) =>

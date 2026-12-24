@@ -148,9 +148,18 @@ export function InspectionFormModal({
   );
 }
 
+export type InspectionPhotoView = {
+  id: number;
+  item_id: string;
+  created_at?: string;
+  missing?: boolean;
+  thumb_data_url?: string;
+};
+
 export function InspectionViewModal({
   inspection,
   snapshot,
+  photos,
   setSnapshot,
   onClose,
   onSave,
@@ -159,13 +168,17 @@ export function InspectionViewModal({
   onReschedule,
   onCancel,
   onReport,
+  onPrintChecklist,
   onCreateJob,
+  onOpenJob,
   onPhoto,
   onOpenPhoto,
+  onRemovePhoto,
   showToast,
 }: {
   inspection: Task;
   snapshot: InspectionSnapshot;
+  photos: InspectionPhotoView[];
   setSnapshot: (next: InspectionSnapshot) => void;
   onClose: () => void;
   onSave: () => void;
@@ -174,9 +187,12 @@ export function InspectionViewModal({
   onReschedule: () => void;
   onCancel: () => void;
   onReport: () => void;
+  onPrintChecklist: () => void;
   onCreateJob: (itemId: string) => void;
+  onOpenJob: (jobNo: number) => void;
   onPhoto: (itemId: string, file: File) => void;
   onOpenPhoto: (photoId: number) => void;
+  onRemovePhoto: (photoId: number) => void;
   showToast: (msg: string) => void;
 }) {
   const open = inspection.status < 3;
@@ -195,6 +211,9 @@ export function InspectionViewModal({
           </button>
           <button type="button" className="b ol" onClick={onReport}>
             Report PDF
+          </button>
+          <button type="button" className="b ol" onClick={onPrintChecklist}>
+            Print checklist
           </button>
           {open ? (
             <>
@@ -229,6 +248,9 @@ export function InspectionViewModal({
         {inspection.status === 4 ? ' · Cancelled' : ''}
       </p>
       {inspection.cancel_reason ? <p className="mu">{inspection.cancel_reason}</p> : null}
+      {inspection.complete_without_jobs_reason ? (
+        <p className="mu">Completed without jobs: {inspection.complete_without_jobs_reason}</p>
+      ) : null}
 
       {snapshot.custom_fields.length ? (
         <>
@@ -328,28 +350,25 @@ export function InspectionViewModal({
                 <input
                   type="file"
                   accept={SAFE_JOB_PHOTO_ACCEPT}
+                  multiple
                   onChange={(e) => {
-                    const file = e.target.files?.[0];
+                    const files = Array.from(e.target.files || []);
                     e.target.value = '';
-                    if (!file) return;
-                    if (!isSafeJobPhotoFile(file.name)) {
-                      showToast('Only photo files can be attached');
-                      return;
+                    for (const file of files) {
+                      if (!isSafeJobPhotoFile(file.name)) {
+                        showToast('Only photo files can be attached');
+                        continue;
+                      }
+                      onPhoto(item.id, file);
                     }
-                    onPhoto(item.id, file);
                   }}
                 />
               ) : null}
-              {item.photo_id ? (
-                <button type="button" className="b ol" onClick={() => onOpenPhoto(item.photo_id!)}>
-                  Open photo
-                </button>
-              ) : (
-                <span className="mu">No photo</span>
-              )}
               {item.result === 'Fail' ? (
                 item.job_no ? (
-                  <span className="mu">Job #{item.job_no}</span>
+                  <button type="button" className="b ol" onClick={() => onOpenJob(item.job_no!)}>
+                    Job #{item.job_no}
+                  </button>
                 ) : open || inspection.status === 3 ? (
                   <button type="button" className="b ol" onClick={() => onCreateJob(item.id)}>
                     Create job
@@ -357,6 +376,36 @@ export function InspectionViewModal({
                 ) : null
               ) : null}
             </div>
+            {photos.filter((photo) => photo.item_id === item.id).length ? (
+              <div className="row" style={{ flexWrap: 'wrap', marginTop: 8 }}>
+                {photos
+                  .filter((photo) => photo.item_id === item.id)
+                  .map((photo) => (
+                    <div key={photo.id} style={{ width: 110, marginRight: 8, marginBottom: 8 }}>
+                      {photo.thumb_data_url ? (
+                        <img
+                          src={photo.thumb_data_url}
+                          alt=""
+                          style={{ width: 96, height: 72, objectFit: 'cover', display: 'block' }}
+                        />
+                      ) : (
+                        <span className="mu">{photo.missing ? 'Photo missing' : 'Photo'}</span>
+                      )}
+                      <div className="mu">{formatDateAU((photo.created_at || '').slice(0, 10))}</div>
+                      <button type="button" className="b ol" onClick={() => onOpenPhoto(photo.id)}>
+                        Open
+                      </button>{' '}
+                      {open ? (
+                        <button type="button" className="b ol" onClick={() => onRemovePhoto(photo.id)}>
+                          Remove
+                        </button>
+                      ) : null}
+                    </div>
+                  ))}
+              </div>
+            ) : (
+              <p className="mu">No photo</p>
+            )}
           </div>
         ))
       ) : (

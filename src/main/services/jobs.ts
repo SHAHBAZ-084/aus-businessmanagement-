@@ -4,7 +4,7 @@ import Database from 'better-sqlite3';
 import { getDb, getSubFilesDir } from '../db';
 import { Job, PriceMode, Task } from '../../shared/types';
 import { JOB_STATUSES } from '../../shared/constants';
-import { calcDocumentLine, formatMoney, getTodayISO } from '../../shared/calc';
+import { addDaysISO, calcDocumentLine, formatMoney, getTodayISO } from '../../shared/calc';
 import {
   decodeCursor,
   encodeCursor,
@@ -22,7 +22,7 @@ const JOB_LIST_COLS = `j.job_no, j.business_id, j.summary, j.description, j.prop
   j.quote_price_mode, j.quote_net_cents, j.quote_gst_cents, j.quote_total_cents, j.cost_cents,
   j.reported_by, j.access, j.work_order_notes, j.completion_report, j.template_name,
   j.start_date, j.estimated_hours, j.quote_needed, j.template_snapshot_json,
-  j.hold_from_status, j.cancel_reason,
+  j.hold_from_status, j.cancel_reason, j.inspection_task_no, j.inspection_item_id,
   p.address AS property_address,
   p.building_name AS property_building,
   c.name AS client_name,
@@ -743,6 +743,7 @@ const TASK_LIST_COLS = `t.task_no, t.business_id, t.summary, t.property_id, t.co
   t.assignee_contact_id, t.due_date, t.due_hour, t.status, t.priority, t.notes, t.job_no,
   t.kind, t.template_id, t.template_name, t.template_snapshot_json, t.repeat_rule,
   t.series_id, t.next_created, t.due_time, t.cancel_reason,
+  t.series_stopped, t.complete_without_jobs_reason,
   j.status AS job_status,
   COALESCE(ac.name, CASE WHEN t.assignee_contact_id IS NULL THEN 'Admin' ELSE t.assignee END) AS assignee,
   p.address AS property_address,
@@ -755,6 +756,8 @@ export function listTasksPage(
     activeOnly?: boolean;
     contactId?: number;
     q?: string;
+    kind?: string;
+    due?: string;
   } = {},
   db: Database.Database = getDb()
 ): PageResult<Task> {
@@ -772,6 +775,24 @@ export function listTasksPage(
   } else if (query.status != null) {
     where += ' AND t.status = ?';
     whereParams.push(Number(query.status));
+  }
+  if (query.kind === 'inspection' || query.kind === 'task') {
+    where += ' AND t.kind = ?';
+    whereParams.push(query.kind);
+  }
+  if (query.due === 'overdue' || query.due === 'today' || query.due === 'week') {
+    const today = getTodayISO();
+    where += ' AND t.status < 3 AND t.due_date IS NOT NULL';
+    if (query.due === 'overdue') {
+      where += ' AND t.due_date < ?';
+      whereParams.push(today);
+    } else if (query.due === 'today') {
+      where += ' AND t.due_date = ?';
+      whereParams.push(today);
+    } else {
+      where += ' AND t.due_date > ? AND t.due_date <= ?';
+      whereParams.push(today, addDaysISO(today, 7));
+    }
   }
   if (query.q && String(query.q).trim()) {
     const q = `%${String(query.q).trim().toLowerCase()}%`;

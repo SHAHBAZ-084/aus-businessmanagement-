@@ -173,6 +173,27 @@ export function missingInspectionResults(checklist: InspectionChecklistItem[]): 
   return null;
 }
 
+export function failedInspectionItems(
+  checklist: InspectionChecklistItem[]
+): InspectionChecklistItem[] {
+  return checklist.filter((item) => item.result === 'Fail');
+}
+
+export function missingFailedItemProof(
+  checklist: InspectionChecklistItem[],
+  photosByItem: Record<string, number>
+): string | null {
+  for (const item of failedInspectionItems(checklist)) {
+    if (!String(item.note || '').trim()) {
+      return `Add a note for failed item ${item.text}`;
+    }
+    if (!(photosByItem[item.id] > 0)) {
+      return `Add at least one photo for failed item ${item.text}`;
+    }
+  }
+  return null;
+}
+
 export function hourFromDueTime(dueTime: string | null | undefined): number | null {
   const match = /^(\d{1,2}):(\d{2})$/.exec(String(dueTime || '').trim());
   if (!match) return null;
