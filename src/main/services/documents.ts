@@ -5,7 +5,8 @@ import Database from 'better-sqlite3';
 import { getDb, getSubFilesDir } from '../db';
 import { Business, Contact, Invoice, Payslip } from '../../shared/types';
 // Invoice used when overlaying snapshot party/property onto the live row
-import { formatDateAU, formatDueDate, formatMoney } from '../../shared/calc';
+import { formatDateAU, formatDueDate, formatMoney, getTodayISO } from '../../shared/calc';
+import { PRINT_LAYOUT_CSS, renderDocumentHeader } from '../../shared/printLayout';
 import { getBusiness } from './businesses';
 import { getAllSettings } from './settings';
 import { getInvoiceByNumber, getBill } from './accounts';
@@ -38,17 +39,7 @@ function renderLogoHtml(biz: Business, heightPx: number): string {
   if (biz.logo_data_url) {
     return `<img src="${biz.logo_data_url}" alt="${escapeHtml(biz.name)}" style="height:${heightPx}px;max-width:${heightPx * 4}px;object-fit:contain">`;
   }
-  const initials =
-    biz.name.length <= 4
-      ? biz.name
-      : biz.name
-          .split(/\s+/)
-          .filter(Boolean)
-          .map((w) => w[0])
-          .join('')
-          .slice(0, 4)
-          .toUpperCase();
-  return `<span style="display:inline-block;font-weight:800;letter-spacing:2px;color:#1f7f6e;border:3px solid #1f7f6e;border-radius:6px;padding:0 10px;line-height:1.25;font-size:${Math.round(heightPx * 0.6)}px">${escapeHtml(initials || 'BIZ')}</span>`;
+  return `<span style="display:inline-block;font-weight:800;font-size:${Math.round(heightPx * 0.28)}px">${escapeHtml(biz.name || 'Business')}</span>`;
 }
 
 function applyTemplatePlaceholders(
@@ -99,6 +90,8 @@ function businessFromSnapshot(snap: {
     legal_name: String(b.legal_name || ''),
     abn: String(b.abn || ''),
     address: String(b.address || ''),
+    phone: String(b.phone || ''),
+    email: String(b.email || ''),
     licence_no: '',
     bank_account_name: String(b.bank_account_name || ''),
     bank_name: String(b.bank_name || ''),
@@ -181,7 +174,12 @@ export function renderInvoiceHtml(
           : inv.gst_cents === 0 && !isTaxIncluded
             ? 'Excludes taxes'
             : '';
-      return applyTemplatePlaceholders(
+      return `${renderDocumentHeader({
+        branch: biz,
+        title: 'TAX INVOICE',
+        detail: `Invoice ${inv.number}`,
+        generatedDate: getTodayISO(),
+      })}${applyTemplatePlaceholders(
         tplHtml,
         {
           'business.name': biz.name,
@@ -213,7 +211,7 @@ export function renderInvoiceHtml(
             amount: formatMoney(l.net_cents),
           })),
         }
-      );
+      )}`;
     }
   }
 
@@ -298,17 +296,12 @@ export function renderInvoiceHtml(
     settings.show_job_no_on_invoices && inv.job_no ? ` (Job #${inv.job_no})` : '';
 
   return `<div class="pp">
-    <div class="inv-top">
-      <div class="inv-top-left">
-        <div class="tt">TAX INVOICE</div>
-        ${inv.property_building ? `<div class="sb">${escapeHtml(inv.property_building)}</div>` : ''}
-      </div>
-      <div class="ri">
-        <div class="inv-logo">${renderLogoHtml(biz, 96)}</div>
-        <div><b>${escapeHtml(biz.name)}</b></div>
-        <div>${escapeHtml(biz.address)}</div>
-      </div>
-    </div>
+    ${renderDocumentHeader({
+      branch: biz,
+      title: 'TAX INVOICE',
+      detail: `Invoice ${inv.number}${inv.property_building ? ` · ${inv.property_building}` : ''}`,
+      generatedDate: getTodayISO(),
+    })}
     <div class="inv-party">
       <p class="inv-to">To<br><b>${escapeHtml(inv.client_name || '')}${
     shortProp ? ` – ${escapeHtml(shortProp)}` : ''
@@ -379,7 +372,12 @@ export function renderPayslipHtml(
     const abs = path.join(getSubFilesDir('templates'), path.basename(tplRow.file_path));
     if (fs.existsSync(abs)) {
       const tplHtml = fs.readFileSync(abs, 'utf-8');
-      return applyTemplatePlaceholders(
+      return `${renderDocumentHeader({
+        branch: biz,
+        title: 'PAYSLIP',
+        detail: `${formatDateAU(payslip.period_start)} – ${formatDateAU(payslip.period_end)}`,
+        generatedDate: getTodayISO(),
+      })}${applyTemplatePlaceholders(
         tplHtml,
         {
           'business.legal_name': biz.legal_name || biz.name,
@@ -422,7 +420,7 @@ export function renderPayslipHtml(
             ytd: idx === 0 || l.ytd_cents > 0 ? formatMoney(l.ytd_cents) : '',
           })),
         }
-      );
+      )}`;
     }
   }
 
@@ -447,6 +445,12 @@ export function renderPayslipHtml(
     .join('');
 
   return `<div class="pp ps">
+    ${renderDocumentHeader({
+      branch: biz,
+      title: 'PAYSLIP',
+      detail: `${formatDateAU(payslip.period_start)} – ${formatDateAU(payslip.period_end)}`,
+      generatedDate: getTodayISO(),
+    })}
     <div class="pbx">
       <b>${escapeHtml(legalUpper)}</b>
       <div class="r2"><span>ABN:</span><span>${escapeHtml(biz.abn)}</span></div>
@@ -553,8 +557,12 @@ export function renderDocumentByKind(
       )
       .join('');
     return `<div class="pp">
-      <div class="tt">BILL #${b.bill_no}</div>
-      <div class="sb">${escapeHtml(biz.name)}</div>
+    ${renderDocumentHeader({
+      branch: biz,
+      title: `BILL #${b.bill_no}`,
+      detail: b.reference ? `Reference ${b.reference}` : '',
+      generatedDate: getTodayISO(),
+    })}
       <p><b>Supplier:</b> ${escapeHtml(b.supplier_name || '')}<br>
       <b>Reference:</b> ${escapeHtml(b.reference)}<br>
       <b>Created:</b> ${formatDateAU(b.created_date)} &nbsp; <b>Due:</b> ${formatDueDate(b.due_date)}</p>
@@ -569,11 +577,18 @@ export function renderDocumentByKind(
   }
   const c = getContact(Number(idOrNumber), db);
   if (!c) return '<div class="pp"><p>Contact not found.</p></div>';
-  return renderContactCardHtml(c);
+  return renderContactCardHtml(c, db);
 }
 
-function renderContactCardHtml(c: Contact): string {
+function renderContactCardHtml(c: Contact, db: Database.Database): string {
+  const biz = getBusiness(c.business_id, db);
   return `<div class="pp">
+    ${renderDocumentHeader({
+      branch: biz || { name: '' },
+      title: 'CONTACT DETAILS',
+      detail: `${c.name} (${c.folio_code})`,
+      generatedDate: getTodayISO(),
+    })}
     <div class="tt">${escapeHtml(c.name)}</div>
     <div class="sb">${escapeHtml(c.type)} (${escapeHtml(c.folio_code)})</div>
     <table>
@@ -593,7 +608,8 @@ function wrapPrintHtml(innerHtml: string, landscape = false): string {
 <head>
 <meta charset="utf-8">
 <style>
-  @page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: 15mm; }
+  ${PRINT_LAYOUT_CSS}
+  @page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: 14mm 12mm 16mm; }
   body { margin: 0; font-family: "Nunito Sans", "Segoe UI", Arial, sans-serif; color: #111; background: #fff; }
   .pp { background: #fff; color: #111; font-size: 13.5px; }
   .pp .inv-top { display: flex; flex-direction: row; justify-content: space-between; align-items: flex-start; gap: 16px; margin: 6px 0 20px; }
@@ -677,8 +693,12 @@ export function renderInspectionReportHtml(
     })
     .join('');
   return `<div class="pp">
-    <div class="tt">INSPECTION REPORT</div>
-    <div class="sb">${escapeHtml(biz.name)}</div>
+    ${renderDocumentHeader({
+      branch: biz,
+      title: 'INSPECTION REPORT',
+      detail: `Inspection #${inspection.task_no}`,
+      generatedDate: getTodayISO(),
+    })}
     <p><b>Inspection #${inspection.task_no}</b></p>
     <p><b>Template:</b> ${escapeHtml(inspection.template_name || inspection.summary)}<br>
     <b>Property:</b> ${escapeHtml(inspection.property_address || '')}<br>
@@ -717,8 +737,12 @@ export function renderInspectionChecklistHtml(
     )
     .join('');
   return `<div class="pp">
-    <div class="tt">INSPECTION CHECKLIST</div>
-    <div class="sb">${escapeHtml(biz.name)}</div>
+    ${renderDocumentHeader({
+      branch: biz,
+      title: 'INSPECTION CHECKLIST',
+      detail: `Inspection #${inspection.task_no}`,
+      generatedDate: getTodayISO(),
+    })}
     <p><b>Inspection #${inspection.task_no}</b></p>
     <p><b>Template:</b> ${escapeHtml(inspection.template_name || inspection.summary)}<br>
     <b>Property:</b> ${escapeHtml(inspection.property_address || '')}<br>
@@ -750,7 +774,14 @@ async function createHiddenPrintWindow(html: string, landscape = false): Promise
 export async function printDocumentHtml(html: string): Promise<{ ok: boolean }> {
   const win = await createHiddenPrintWindow(html);
   return new Promise((resolve) => {
-    win.webContents.print({ silent: false, printBackground: true }, (success) => {
+    win.webContents.print(
+      {
+        silent: false,
+        printBackground: true,
+        header: '',
+        footer: '',
+      },
+      (success) => {
       win.destroy();
       resolve({ ok: success });
     });
@@ -777,7 +808,11 @@ export async function saveDocumentPdf(
       pageSize: 'A4',
       landscape,
       printBackground: true,
-      margins: { top: 0.59, bottom: 0.59, left: 0.59, right: 0.59 },
+      displayHeaderFooter: true,
+      headerTemplate: '<span></span>',
+      footerTemplate:
+        '<div style="width:100%;font-size:9px;color:#444;text-align:center;padding:0 12mm;"><span class="pageNumber"></span> / <span class="totalPages"></span></div>',
+      margins: { top: 0.55, bottom: 0.7, left: 0.5, right: 0.5 },
     });
     fs.writeFileSync(res.filePath, pdfBuf);
     return { ok: true, filePath: res.filePath };

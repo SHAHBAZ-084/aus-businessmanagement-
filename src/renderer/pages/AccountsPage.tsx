@@ -504,8 +504,10 @@ function TransactionsView() {
 
   const downloadReportPdf = async () => {
     const { report, businessName } = await loadReport();
+    const branch = businesses.find((b) => b.id === activeBusinessId);
     const html = buildTransactionReportHtml({
       businessName,
+      branch,
       periodLabel: reportPeriodLabel(),
       generatedDate: getTodayISO(),
       rows: report.rows,
@@ -869,10 +871,11 @@ function InvoicesView() {
 
   const downloadInvoicePdf = async () => {
     const report = await window.api.invoices.listReport(activeBusinessId, reportQuery());
-    const businessName =
-      businesses.find((b) => b.id === activeBusinessId)?.name || 'Invoices';
+    const branch = businesses.find((b) => b.id === activeBusinessId);
+    const businessName = branch?.name || 'Invoices';
     const html = buildInvoiceReportHtml({
       businessName,
+      branch,
       periodLabel: reportPeriodLabel(),
       generatedDate: getTodayISO(),
       rows: report.rows,

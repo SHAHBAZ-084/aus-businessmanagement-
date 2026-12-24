@@ -62,7 +62,7 @@ export function saveBusiness(
   if (input.id) {
     db.prepare(
       `UPDATE businesses
-       SET name = ?, legal_name = ?, abn = ?, address = ?, licence_no = ?,
+       SET name = ?, legal_name = ?, abn = ?, address = ?, phone = ?, email = ?, licence_no = ?,
            bank_account_name = ?, bank_name = ?, bsb = ?, account_no = ?,
            eft_enabled = ?, color_name = ?
        WHERE id = ?`
@@ -71,6 +71,8 @@ export function saveBusiness(
       legalName,
       input.abn ?? '',
       input.address ?? '',
+      input.phone ?? '',
+      input.email ?? '',
       input.licence_no ?? '',
       input.bank_account_name ?? '',
       input.bank_name ?? '',
@@ -95,14 +97,16 @@ export function saveBusiness(
     const res = db
       .prepare(
         `INSERT INTO businesses
-         (name, legal_name, abn, address, licence_no, bank_account_name, bank_name, bsb, account_no, eft_enabled, logo_path, color_name, next_invoice_no, sort)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 1, ?)`
+         (name, legal_name, abn, address, phone, email, licence_no, bank_account_name, bank_name, bsb, account_no, eft_enabled, logo_path, color_name, next_invoice_no, sort)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 1, ?)`
       )
       .run(
         name,
         legalName,
         input.abn ?? '',
         input.address ?? '',
+        input.phone ?? '',
+        input.email ?? '',
         input.licence_no ?? '',
         input.bank_account_name ?? '',
         input.bank_name ?? '',

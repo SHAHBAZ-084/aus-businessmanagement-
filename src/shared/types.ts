@@ -9,6 +9,8 @@ export interface Business {
   legal_name: string;
   abn: string;
   address: string;
+  phone: string;
+  email: string;
   licence_no: string;
   bank_account_name: string;
   bank_name: string;

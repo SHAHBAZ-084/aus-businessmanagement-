@@ -73,6 +73,8 @@ function BusinessesAdmin() {
               legal_name: '',
               abn: '',
               address: '',
+              phone: '',
+              email: '',
               bank_account_name: '',
               bank_name: '',
               bsb: '',
@@ -175,6 +177,20 @@ function BusinessesAdmin() {
               className="in"
               value={edit.address || ''}
               onChange={(e) => setEdit({ ...edit, address: e.target.value })}
+            />
+          </FieldRow>
+          <FieldRow label="Phone">
+            <input
+              className="in"
+              value={edit.phone || ''}
+              onChange={(e) => setEdit({ ...edit, phone: e.target.value })}
+            />
+          </FieldRow>
+          <FieldRow label="Email">
+            <input
+              className="in"
+              value={edit.email || ''}
+              onChange={(e) => setEdit({ ...edit, email: e.target.value })}
             />
           </FieldRow>
           <h2 className="sc">Bank details</h2>

@@ -5,6 +5,7 @@ import {
   escapeReportHtml,
   reportDollars,
 } from './listReport';
+import type { PrintBranch } from './printLayout';
 
 export type TransactionReportRow = {
   audit_no: number;
@@ -80,10 +81,12 @@ export function buildTransactionReportHtml(input: {
   generatedDate?: string;
   rows: TransactionReportRow[];
   totals?: TransactionReportTotals;
+  branch?: PrintBranch;
 }): string {
   const totals = input.totals || transactionReportTotals(input.rows);
   return buildListReportHtml({
     businessName: input.businessName,
+    branch: input.branch,
     fallbackTitle: 'Transactions',
     periodLabel: input.periodLabel,
     generatedDate: input.generatedDate,

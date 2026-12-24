@@ -13,6 +13,8 @@ export type DocSnapshot = {
     legal_name: string;
     abn: string;
     address: string;
+    phone: string;
+    email: string;
     logo_path: string | null;
     logo_hash: string | null;
     logo_snapshot_path: string | null;
@@ -97,6 +99,8 @@ export function buildInvoiceSnapshot(
       legal_name: biz.legal_name,
       abn: biz.abn,
       address: biz.address,
+      phone: biz.phone || '',
+      email: biz.email || '',
       logo_path: biz.logo_path,
       logo_hash: logo.hash,
       logo_snapshot_path: logo.path,
@@ -146,6 +150,8 @@ export function buildBillSnapshot(billNo: number, db: Database.Database): DocSna
       legal_name: biz.legal_name,
       abn: biz.abn,
       address: biz.address,
+      phone: biz.phone || '',
+      email: biz.email || '',
       logo_path: biz.logo_path,
       logo_hash: logo.hash,
       logo_snapshot_path: logo.path,
@@ -191,6 +197,8 @@ export function buildPayslipSnapshot(
       legal_name: biz.legal_name,
       abn: biz.abn,
       address: biz.address,
+      phone: biz.phone || '',
+      email: biz.email || '',
       logo_path: biz.logo_path,
       logo_hash: logo.hash,
       logo_snapshot_path: logo.path,

@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_PAGE_SIZE, TABLE_PAGE_SIZE } from '../../shared/paging';
+import { getTodayISO } from '../../shared/calc';
+import { buildReportTableHtml, escapePrintHtml } from '../../shared/printLayout';
 import { AsyncSelect } from '../components/AsyncSelect';
 import { DataTable } from '../components/DataTable';
 import { TablePager } from '../components/TablePager';
@@ -265,7 +267,6 @@ export function ReportsPage() {
       showToast('CSV downloaded');
       return;
     }
-    const headers = result.columns.map((c) => c.replace(/^>/, ''));
     let rows = [...result.rows];
     try {
       if (reportView.kind === 'custom' && reportView.customDef) {
@@ -286,18 +287,21 @@ export function ReportsPage() {
           cursor = next.nextCursor || null;
         }
       }
-      const businessName = biz?.name || '';
-      const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
-      <style>body{font-family:Segoe UI,sans-serif;padding:24px}table{border-collapse:collapse;width:100%}
-      th,td{border:1px solid #ccc;padding:6px 8px;text-align:left;font-size:12px}th{background:#f3f3f3}</style></head>
-      <body><h1>${escapeHtml(title)}</h1><p>${escapeHtml(businessName)}</p>
-      <table><thead><tr>${headers.map((h) => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead>
-      <tbody>${rows
-        .map((r) => `<tr>${r.cells.map((c) => `<td>${escapeHtml(c ?? '')}</td>`).join('')}</tr>`)
-        .join('')}</tbody></table></body></html>`;
+      const html = buildReportTableHtml({
+        branch: biz || { name: '' },
+        title,
+        periodLabel: period,
+        generatedDate: getTodayISO(),
+        headers: result.columns.map((c) => ({
+          label: c.replace(/^>/, ''),
+          numeric: c.startsWith('>'),
+        })),
+        rows: rows.map((r) => r.cells.map((c) => escapePrintHtml(String(c ?? '')))),
+        emptyLabel: 'No rows',
+      });
       const res = await window.api.documents.savePdf(
         html,
-        safePdfFileName(businessName || 'Report', title),
+        safePdfFileName(biz?.name || 'Report', title),
         { landscape: result.columns.length > 6 }
       );
       if (res.canceled) return;

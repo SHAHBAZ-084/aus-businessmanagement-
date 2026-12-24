@@ -1,6 +1,8 @@
 import Database from 'better-sqlite3';
 import { getDb } from '../db';
 import { formatDateAU, getTodayISO } from '../../shared/calc';
+import { getBusiness } from './businesses';
+import { renderDocumentHeader } from '../../shared/printLayout';
 import { escapeCsvCell } from '../../shared/csv';
 import {
   HistoryFilters,
@@ -208,9 +210,18 @@ export function historyHtml(
         `<tr><td>${row.kind === 'job' ? 'Job' : 'Inspection'}</td><td>${row.no}</td><td>${formatDateAU(row.date)}</td><td>${escapeHtml(row.summary)}</td><td>${escapeHtml(row.property_address)}</td><td>${escapeHtml(row.person_name)}</td><td>${escapeHtml(row.status_label)}</td></tr>`
     )
     .join('');
-  return `<div class="pp"><div class="tt">${escapeHtml(title)}</div>
-    <p>${total} matching row(s)</p>
-    <table><tr><th>Type</th><th>No</th><th>Date</th><th>Summary</th><th>Property</th><th>Person</th><th>Status</th></tr>${body}</table>
+  const biz = getBusiness(businessId, db);
+  return `<div class="pp">
+    ${renderDocumentHeader({
+      branch: biz || { name: '' },
+      title,
+      detail: `${total} matching row(s)`,
+      generatedDate: getTodayISO(),
+    })}
+    <table>
+      <thead><tr><th>Type</th><th>No</th><th>Date</th><th>Summary</th><th>Property</th><th>Person</th><th>Status</th></tr></thead>
+      <tbody>${body}</tbody>
+    </table>
   </div>`;
 }
 
