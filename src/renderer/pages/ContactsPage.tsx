@@ -1105,10 +1105,24 @@ function PropertiesTab() {
             p.owner_name || '–',
             p.notes || '–',
             <span key="a">
-              <button type="button" className="b ol" onClick={() => openEdit(p)}>
+              <button
+                type="button"
+                className="b ol"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openEdit(p);
+                }}
+              >
                 Edit
               </button>{' '}
-              <button type="button" className="b ol" onClick={() => void remove(p)}>
+              <button
+                type="button"
+                className="b ol"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void remove(p);
+                }}
+              >
                 Delete
               </button>
             </span>,
@@ -1190,6 +1204,7 @@ function ContactEditForm({
   const activeBusinessId = useAppStore((s) => s.activeBusinessId);
   const businesses = useAppStore((s) => s.businesses);
   const showToast = useAppStore((s) => s.showToast);
+  const refreshTick = useAppStore((s) => s.refreshTick);
   const tab = useAppStore((s) => s.tabs.ed || initialTab || 'Contact');
   const setTab = useAppStore((s) => s.setTab);
 
@@ -1257,13 +1272,31 @@ function ContactEditForm({
       setLabelOptions(labels);
       setDocTypes(docT);
       setBalanceLeaveTypes(leaveT.filter((lt) => leaveTypeMeta(lt).has_balance));
-      setAccounts(ac.filter((a: { type: string }) => a.type === 'Expense'));
-      if (!contactId) setEmployeeNo(next);
-      if (r[0]) setRoleId(r[0].id);
-      if (p[0]) setPayTypeId(p[0].id);
-      if (t[0]) setTradeId(t[0].id);
+      const expense = ac.filter((a: { type: string }) => a.type === 'Expense');
+      setAccounts(expense);
+      if (!contactId) {
+        setEmployeeNo(next);
+        setRoleId((current) => current ?? r[0]?.id ?? null);
+        setPayTypeId((current) => current ?? p[0]?.id ?? null);
+        setTradeId((current) => current ?? t[0]?.id ?? null);
+      } else {
+        const contact = await window.api.contacts.get(contactId);
+        if (contact?.employee?.role_item_id && !r.some((item) => item.id === contact.employee?.role_item_id)) {
+          const allRoles = await window.api.lists.list('roles', true);
+          const hidden = allRoles.find((item) => item.id === contact.employee?.role_item_id);
+          if (hidden) setRoles([...r, hidden]);
+        }
+        if (contact?.trade_item_id && !t.some((item) => item.id === contact.trade_item_id)) {
+          const allTrades = await window.api.lists.list('trades', true);
+          const hidden = allTrades.find((item) => item.id === contact.trade_item_id);
+          if (hidden) setTrades([...t, hidden]);
+        }
+        if (contact?.bill_account && !expense.some((item: { name: string }) => item.name === contact.bill_account)) {
+          setAccounts([...expense, { name: contact.bill_account }]);
+        }
+      }
     })();
-  }, [activeBusinessId, contactId]);
+  }, [activeBusinessId, contactId, refreshTick]);
 
   useEffect(() => {
     if (!contactId) return;
@@ -1850,6 +1883,9 @@ function ContactEditForm({
                       {a.name}
                     </option>
                   ))}
+                  {billAccount && !accounts.some((a) => a.name === billAccount) ? (
+                    <option value={billAccount}>{billAccount}</option>
+                  ) : null}
                 </select>
               </FieldRow>
               <FieldRow label="Bill priority">

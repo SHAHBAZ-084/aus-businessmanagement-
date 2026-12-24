@@ -784,17 +784,21 @@ export function ReportsPage() {
     );
   }
 
-  const group = (g: 'o' | 'f' | 'b') =>
-    STANDARD.filter((r) => r.group === g).map((r) => (
-      <div key={r.key} style={{ padding: '10px 8px', borderBottom: '1px solid var(--ln)' }}>
-        <a
-          className="lk"
+  const reportCard = (title: string, g: 'o' | 'f' | 'b') => (
+    <div className="rp-card">
+      <h2>{title}</h2>
+      {STANDARD.filter((r) => r.group === g).map((r) => (
+        <button
+          key={r.key}
+          type="button"
+          className="rp-item"
           onClick={() => setReportView({ kind: 'standard', key: r.key })}
         >
           {r.title}
-        </a>
-      </div>
-    ));
+        </button>
+      ))}
+    </div>
+  );
 
   return (
     <>
@@ -809,28 +813,26 @@ export function ReportsPage() {
           {savedReports.length === 0 ? (
             <p className="mu">No custom reports yet.</p>
           ) : (
-            <div className="cd" style={{ padding: 0, marginBottom: 12 }}>
+            <div className="rp-card" style={{ marginBottom: 12 }}>
+              <h2>Saved reports</h2>
               {savedReports.map((s) => (
-                <div
+                <button
                   key={s.id}
-                  style={{ padding: '10px 8px', borderBottom: '1px solid var(--ln)' }}
+                  type="button"
+                  className="rp-item"
+                  onClick={() => {
+                    try {
+                      const def = JSON.parse(s.definition_json) as CustomDef;
+                      setCustomTitle(s.name);
+                      setGroupByColumn(def.groupByColumn || null);
+                      setReportView({ kind: 'custom', customDef: def });
+                    } catch {
+                      showToast('Could not open saved report');
+                    }
+                  }}
                 >
-                  <a
-                    className="lk"
-                    onClick={() => {
-                      try {
-                        const def = JSON.parse(s.definition_json) as CustomDef;
-                        setCustomTitle(s.name);
-                        setGroupByColumn(def.groupByColumn || null);
-                        setReportView({ kind: 'custom', customDef: def });
-                      } catch {
-                        showToast('Could not open saved report');
-                      }
-                    }}
-                  >
-                    {s.name}
-                  </a>
-                </div>
+                  {s.name}
+                </button>
               ))}
             </div>
           )}
@@ -843,27 +845,10 @@ export function ReportsPage() {
           </button>
         </div>
       ) : (
-        <div
-          className="g4"
-          style={{
-            gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
-            alignItems: 'start',
-          }}
-        >
-          <div className="cd" style={{ padding: 0 }}>
-            <div style={{ padding: 10, background: 'var(--hv)' }}>Job and People Reports</div>
-            {group('o')}
-          </div>
-          <div>
-            <div className="cd" style={{ padding: 0, marginBottom: 12 }}>
-              <div style={{ padding: 10, background: 'var(--hv)' }}>Financial Reports</div>
-              {group('f')}
-            </div>
-            <div className="cd" style={{ padding: 0 }}>
-              <div style={{ padding: 10, background: 'var(--hv)' }}>Business Reports</div>
-              {group('b')}
-            </div>
-          </div>
+        <div className="rp-grid">
+          {reportCard('Job and People Reports', 'o')}
+          {reportCard('Financial Reports', 'f')}
+          {reportCard('Business Reports', 'b')}
         </div>
       )}
     </>

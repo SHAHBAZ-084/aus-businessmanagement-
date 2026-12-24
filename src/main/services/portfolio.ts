@@ -137,6 +137,9 @@ export function saveChartAccount(
       .prepare('SELECT id, system FROM chart_accounts WHERE id = ? AND business_id = ?')
       .get(input.id, input.business_id) as { id: number; system: number } | undefined;
     if (!existing) return { ok: false, error: 'Account not found' };
+    const previous = db
+      .prepare('SELECT name FROM chart_accounts WHERE id = ?')
+      .get(input.id) as { name: string };
     db.prepare(
       `UPDATE chart_accounts
        SET number = ?, name = ?, type = ?, tax_mode = ?, category = ?, hidden = ?, description = ?, mnemonic = ?
@@ -153,6 +156,15 @@ export function saveChartAccount(
       input.id,
       input.business_id
     );
+    if (previous?.name && previous.name !== name) {
+      db.prepare(
+        `UPDATE contacts SET bill_account = ? WHERE business_id = ? AND bill_account = ?`
+      ).run(name, input.business_id, previous.name);
+      db.prepare(
+        `UPDATE bills SET chart_account = ?
+         WHERE business_id = ? AND (chart_account_id = ? OR chart_account = ?)`
+      ).run(name, input.business_id, input.id, previous.name);
+    }
     addAudit(`Admin updated account ${name}`, input.business_id, db);
     const account = db.prepare('SELECT * FROM chart_accounts WHERE id = ?').get(input.id) as ChartAccount;
     return { ok: true, account };
@@ -187,14 +199,35 @@ export function removeChartAccounts(
   if (rows.some((r) => r.system === 1)) {
     return { ok: false, error: 'System accounts cannot be removed' };
   }
-  const del = db.prepare('DELETE FROM chart_accounts WHERE id = ?');
-  const tx = db.transaction(() => {
-    for (const r of rows) {
-      del.run(r.id);
-      addAudit(`Admin removed account ${r.name}`, businessId, db);
+  for (const row of rows) {
+    const bill = db
+      .prepare('SELECT bill_no FROM bills WHERE chart_account_id = ? LIMIT 1')
+      .get(row.id) as { bill_no: number } | undefined;
+    const fee = db
+      .prepare('SELECT id FROM fees WHERE account_id = ? LIMIT 1')
+      .get(row.id) as { id: number } | undefined;
+    const contact = db
+      .prepare('SELECT id FROM contacts WHERE business_id = ? AND bill_account = ? LIMIT 1')
+      .get(businessId, row.name) as { id: number } | undefined;
+    if (bill || fee || contact) {
+      return {
+        ok: false,
+        error: `“${row.name}” is used by a saved contact, bill, or fee and cannot be deleted`,
+      };
     }
-  });
-  tx();
+  }
+  const del = db.prepare('DELETE FROM chart_accounts WHERE id = ?');
+  try {
+    const tx = db.transaction(() => {
+      for (const r of rows) {
+        del.run(r.id);
+        addAudit(`Admin removed account ${r.name}`, businessId, db);
+      }
+    });
+    tx();
+  } catch {
+    return { ok: false, error: 'That account is used and cannot be deleted' };
+  }
   return { ok: true };
 }
 

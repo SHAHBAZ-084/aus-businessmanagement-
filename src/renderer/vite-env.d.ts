@@ -61,6 +61,13 @@ interface WindowApi {
   };
   lists: {
     list: (listKey?: string, includeInactive?: boolean) => Promise<ListItem[]>;
+    adminList: (listKey: string) => Promise<ListItem[]>;
+    save: (item: { id?: number; list_key: string; name: string }) => Promise<
+      OkResult<{ item?: ListItem }>
+    >;
+    remove: (id: number) => Promise<OkResult<{ inUse?: boolean }>>;
+    hide: (id: number) => Promise<OkResult>;
+    restore: (id: number) => Promise<OkResult>;
   };
   tax: {
     listCodes: () => Promise<TaxCode[]>;

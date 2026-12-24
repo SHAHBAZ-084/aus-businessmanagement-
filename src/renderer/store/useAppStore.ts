@@ -5,7 +5,7 @@ import { BUSINESS_COLOURS, TOAST_DURATION_MS } from '../../shared/constants';
 export type ModuleKey = 'dash' | 'con' | 'acc' | 'tsk' | 'job' | 'rep' | 'adm' | 'port';
 export type AccountSub = 'tr' | 'inv' | 'bl' | 'pay';
 export type AdminSub = 'bz' | 'cs' | 'bk' | 'tx' | 'pl' | 'wa' | 'sc' | 'ap' | 'au' | 'bu';
-export type PortfolioSub = 'fe' | 'ca' | 'ti' | 'tb' | 'tp';
+export type PortfolioSub = 'fe' | 'ca' | 'rt' | 'ti' | 'tb' | 'tp';
 export type LockTitle =
   | 'Sign in'
   | 'Screen locked'

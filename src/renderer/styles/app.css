@@ -1428,3 +1428,57 @@ a.lk,
   font-size: 13px;
   color: var(--mu);
 }
+
+.rp-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.rp-card {
+  background: var(--sf);
+  border: 1px solid var(--ln);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+
+.rp-card h2 {
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--hv);
+  color: var(--ti);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.rp-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 11px 14px;
+  border: 0;
+  border-top: 1px solid var(--ln);
+  background: transparent;
+  color: var(--ti);
+  cursor: pointer;
+  font: inherit;
+}
+
+.rp-item:hover,
+.rp-item:focus-visible {
+  background: var(--hv);
+}
+
+@media (max-width: 1100px) {
+  .rp-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .rp-grid {
+    grid-template-columns: 1fr;
+  }
+}

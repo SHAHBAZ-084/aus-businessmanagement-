@@ -45,6 +45,12 @@ const api = {
   lists: {
     list: (listKey?: string, includeInactive = true) =>
       ipcRenderer.invoke('lists:list', listKey, includeInactive),
+    adminList: (listKey: string) => ipcRenderer.invoke('lists:adminList', listKey),
+    save: (item: { id?: number; list_key: string; name: string }) =>
+      ipcRenderer.invoke('lists:save', item),
+    remove: (id: number) => ipcRenderer.invoke('lists:remove', id),
+    hide: (id: number) => ipcRenderer.invoke('lists:hide', id),
+    restore: (id: number) => ipcRenderer.invoke('lists:restore', id),
   },
   tax: {
     listCodes: () => ipcRenderer.invoke('tax:listCodes'),

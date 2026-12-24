@@ -89,6 +89,13 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   handle('lists:list', (_e, listKey?: string, includeInactive = true) =>
     listSvc.listItemsByKey(listKey, includeInactive)
   );
+  handle('lists:adminList', (_e, listKey: string) => listSvc.listManagedItems(listKey));
+  handle('lists:save', (_e, item: { id?: number; list_key: string; name: string }) =>
+    listSvc.saveManagedItem(item)
+  );
+  handle('lists:remove', (_e, id: number) => listSvc.removeManagedItem(id));
+  handle('lists:hide', (_e, id: number) => listSvc.hideManagedItem(id));
+  handle('lists:restore', (_e, id: number) => listSvc.restoreManagedItem(id));
 
   // Tax
   handle('tax:listCodes', () => taxSvc.listTaxCodes());

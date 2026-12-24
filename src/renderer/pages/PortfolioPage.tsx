@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { formatMoney } from '../../shared/calc';
 import { DataTable } from '../components/DataTable';
-import { FieldRow, Modal, Pill, Segmented } from '../components/UI';
+import { FieldRow, Modal, Pill, Segmented, Tabs } from '../components/UI';
+import { ListItem } from '../../shared/types';
 import { useAppStore } from '../store/useAppStore';
 
 export function PortfolioPage() {
@@ -18,6 +19,7 @@ export function PortfolioPage() {
       </p>
       {portSub === 'fe' ? <FeesView /> : null}
       {portSub === 'ca' ? <ChartView /> : null}
+      {portSub === 'rt' ? <RolesTradesView /> : null}
       {portSub === 'ti' ? <TemplateView kind="invoice" /> : null}
       {portSub === 'tb' ? <TemplateView kind="bill" /> : null}
       {portSub === 'tp' ? <PayslipTemplatesView /> : null}
@@ -621,6 +623,141 @@ function PayslipTemplatesView() {
         Layout fields: company box (name, ABN, period, date paid, employee id), pay summary, wages,
         taxes, super, bank payments, super contributions and leave details.
       </p>
+    </>
+  );
+}
+
+function RolesTradesView() {
+  const refreshTick = useAppStore((s) => s.refreshTick);
+  const showToast = useAppStore((s) => s.showToast);
+  const bumpRefresh = useAppStore((s) => s.bumpRefresh);
+  const [tab, setTab] = useState('Roles');
+  const [rows, setRows] = useState<ListItem[]>([]);
+  const [edit, setEdit] = useState<{ id?: number; name: string } | null>(null);
+  const listKey = tab === 'Roles' ? 'roles' : 'trades';
+  const singular = tab === 'Roles' ? 'role' : 'trade';
+
+  const reload = async () => {
+    setRows(await window.api.lists.adminList(listKey));
+  };
+
+  useEffect(() => {
+    void reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listKey, refreshTick]);
+
+  const save = async () => {
+    if (!edit) return;
+    const res = await window.api.lists.save({
+      id: edit.id,
+      list_key: listKey,
+      name: edit.name,
+    });
+    if (!res.ok) {
+      showToast(res.error || 'Could not save');
+      return;
+    }
+    setEdit(null);
+    bumpRefresh();
+    showToast(edit.id ? `${tab.slice(0, -1)} renamed` : `${tab.slice(0, -1)} added`);
+  };
+
+  const remove = async (row: ListItem) => {
+    const res = await window.api.lists.remove(row.id);
+    if (res.inUse) {
+      if (
+        window.confirm(
+          `“${row.name}” is used by existing contacts. Hide it instead? Hidden ${singular}s stay on those contacts and disappear from new forms.`
+        )
+      ) {
+        const hidden = await window.api.lists.hide(row.id);
+        if (!hidden.ok) showToast(hidden.error || 'Could not hide');
+        else {
+          showToast('Hidden');
+          bumpRefresh();
+        }
+      }
+      return;
+    }
+    if (!res.ok) {
+      showToast(res.error || 'Could not remove');
+      return;
+    }
+    showToast('Removed');
+    bumpRefresh();
+  };
+
+  const restore = async (row: ListItem) => {
+    const res = await window.api.lists.restore(row.id);
+    if (!res.ok) showToast(res.error || 'Could not restore');
+    else {
+      showToast('Restored');
+      bumpRefresh();
+    }
+  };
+
+  return (
+    <>
+      <h1 className="ti">Roles and Trades</h1>
+      <p className="mu">Roles and trades are shared by every business.</p>
+      <Tabs items={['Roles', 'Trades']} active={tab} onChange={setTab} />
+      <div className="row">
+        <button type="button" className="b st" onClick={() => setEdit({ name: '' })}>
+          Add
+        </button>
+      </div>
+      <DataTable
+        headers={['Name', 'Status', '']}
+        rows={rows.map((row) => ({
+          key: row.id,
+          cells: [
+            row.name,
+            row.active ? 'Active' : 'Hidden',
+            <span key="a">
+              <button
+                type="button"
+                className="b ol"
+                onClick={() => setEdit({ id: row.id, name: row.name })}
+              >
+                Edit
+              </button>{' '}
+              {row.active ? (
+                <button type="button" className="b ol" onClick={() => void remove(row)}>
+                  Remove
+                </button>
+              ) : (
+                <button type="button" className="b ol" onClick={() => void restore(row)}>
+                  Restore
+                </button>
+              )}
+            </span>,
+          ],
+        }))}
+      />
+      {edit ? (
+        <Modal
+          title={edit.id ? `Edit ${singular}` : `Add ${singular}`}
+          onClose={() => setEdit(null)}
+          footer={
+            <>
+              <button type="button" className="b ol" onClick={() => setEdit(null)}>
+                Cancel
+              </button>
+              <button type="button" className="b st" onClick={() => void save()}>
+                Save
+              </button>
+            </>
+          }
+        >
+          <FieldRow label="Name">
+            <input
+              className="in"
+              value={edit.name}
+              onChange={(e) => setEdit({ ...edit, name: e.target.value })}
+            />
+          </FieldRow>
+        </Modal>
+      ) : null}
     </>
   );
 }

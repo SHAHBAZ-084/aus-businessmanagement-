@@ -58,6 +58,7 @@ const PORT_GROUPS: Array<[string, Array<[PortfolioSub, string]>]> = [
     [
       ['fe', 'Rates & Fees'],
       ['ca', 'Chart of Accounts'],
+      ['rt', 'Roles and Trades'],
     ],
   ],
   [
