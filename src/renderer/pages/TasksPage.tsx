@@ -192,6 +192,40 @@ export function TasksPage() {
     })();
   }, [openInspectionNo, setOpenInspectionNo, showToast]);
 
+  const applyInspectionReload = (
+    full: Task & { snapshot?: InspectionSnapshot; photos?: InspectionPhotoView[] },
+    keep?: InspectionSnapshot | null
+  ) => {
+    setViewInspection(full);
+    const loaded = snapshotFromInspection(full);
+    if (!keep) {
+      setInspectionSnapshot(loaded);
+      return;
+    }
+    setInspectionSnapshot({
+      ...loaded,
+      values: keep.values,
+      checklist: loaded.checklist.map((item) => {
+        const local = keep.checklist.find((row) => row.id === item.id);
+        if (!local) return item;
+        return { ...item, result: local.result, note: local.note };
+      }),
+    });
+  };
+
+  const persistOpenChecklist = async () => {
+    if (!viewInspection || !inspectionSnapshot || viewInspection.status >= 3) return true;
+    const saved = await window.api.tasks.saveInspectionChecklist(
+      viewInspection.task_no,
+      inspectionSnapshot as unknown as Record<string, unknown>
+    );
+    if (!saved.ok) {
+      showToast(saved.error || 'Could not save checklist');
+      return false;
+    }
+    return true;
+  };
+
   const finishComplete = async (options?: { createJobs?: boolean; skipJobsReason?: string }) => {
     if (!viewInspection || !inspectionSnapshot) return;
     const res = await window.api.tasks.completeInspection(
@@ -941,6 +975,7 @@ export function TasksPage() {
             bumpRefresh();
           }}
           onPhoto={async (itemId, file) => {
+            if (!(await persistOpenChecklist())) return;
             const bytes = new Uint8Array(await file.arrayBuffer());
             const res = await window.api.tasks.addInspectionPhoto(
               viewInspection.task_no,
@@ -954,8 +989,10 @@ export function TasksPage() {
             }
             const full = await window.api.tasks.getInspection(viewInspection.task_no);
             if (full) {
-              setViewInspection(full as Task & { snapshot?: InspectionSnapshot; photos?: InspectionPhotoView[] });
-              setInspectionSnapshot(snapshotFromInspection(full as Task & { snapshot?: InspectionSnapshot }));
+              applyInspectionReload(
+                full as Task & { snapshot?: InspectionSnapshot; photos?: InspectionPhotoView[] },
+                inspectionSnapshot
+              );
             }
           }}
           onOpenPhoto={async (photoId) => {
@@ -963,6 +1000,7 @@ export function TasksPage() {
             if (!res.ok) showToast(res.error || 'Could not open photo');
           }}
           onRemovePhoto={async (photoId) => {
+            if (!(await persistOpenChecklist())) return;
             const res = await window.api.tasks.removeInspectionPhoto(photoId);
             if (!res.ok) {
               showToast(res.error || 'Could not remove photo');
@@ -970,8 +1008,10 @@ export function TasksPage() {
             }
             const full = await window.api.tasks.getInspection(viewInspection.task_no);
             if (full) {
-              setViewInspection(full as Task & { snapshot?: InspectionSnapshot; photos?: InspectionPhotoView[] });
-              setInspectionSnapshot(snapshotFromInspection(full as Task & { snapshot?: InspectionSnapshot }));
+              applyInspectionReload(
+                full as Task & { snapshot?: InspectionSnapshot; photos?: InspectionPhotoView[] },
+                inspectionSnapshot
+              );
             }
           }}
         />

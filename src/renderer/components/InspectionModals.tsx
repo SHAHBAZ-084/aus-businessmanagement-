@@ -190,7 +190,7 @@ export function InspectionViewModal({
   onPrintChecklist: () => void;
   onCreateJob: (itemId: string) => void;
   onOpenJob: (jobNo: number) => void;
-  onPhoto: (itemId: string, file: File) => void;
+  onPhoto: (itemId: string, file: File) => void | Promise<void>;
   onOpenPhoto: (photoId: number) => void;
   onRemovePhoto: (photoId: number) => void;
   showToast: (msg: string) => void;
@@ -354,13 +354,15 @@ export function InspectionViewModal({
                   onChange={(e) => {
                     const files = Array.from(e.target.files || []);
                     e.target.value = '';
-                    for (const file of files) {
-                      if (!isSafeJobPhotoFile(file.name)) {
-                        showToast('Only photo files can be attached');
-                        continue;
+                    void (async () => {
+                      for (const file of files) {
+                        if (!isSafeJobPhotoFile(file.name)) {
+                          showToast('Only photo files can be attached');
+                          continue;
+                        }
+                        await onPhoto(item.id, file);
                       }
-                      onPhoto(item.id, file);
-                    }
+                    })();
                   }}
                 />
               ) : null}
