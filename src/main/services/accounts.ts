@@ -1,7 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import Database from 'better-sqlite3';
-import { getDb, getSubFilesDir } from '../db';
+import { getDb, getFilesDir, getSubFilesDir } from '../db';
+import { checkContactFileOpen } from './contactFiles';
 import { Bill, DocumentLineInput, Invoice, PriceMode, Transaction } from '../../shared/types';
 import {
   calcDocumentLine,
@@ -1016,6 +1017,15 @@ export function getBill(billNo: number, db: Database.Database = getDb()): Bill |
     )
     .all(billNo) as DocumentLineInput[];
   return row;
+}
+
+export function openBillAttachment(
+  billNo: number,
+  db: Database.Database = getDb()
+): { ok: true; path: string } | { ok: false; error: string } {
+  const bill = getBill(billNo, db);
+  if (!bill) return { ok: false, error: 'Bill not found' };
+  return checkContactFileOpen(bill.attachment_path, getFilesDir());
 }
 
 export function saveBill(

@@ -290,6 +290,13 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   );
   handle('bills:stats', (_e, businessId: number) => accSvc.getBillStats(businessId));
   handle('bills:get', (_e, no: number) => accSvc.getBill(no));
+  handle('bills:openAttachment', async (_e, no: number) => {
+    const checked = accSvc.openBillAttachment(no);
+    if (!checked.ok || !checked.path) return checked;
+    const err = await shell.openPath(checked.path);
+    if (err) return { ok: false, error: 'Could not open file' };
+    return { ok: true };
+  });
   handle('bills:create', (_e, bill) => accSvc.saveBill(bill));
   handle('bills:pay', (_e, nos: number[]) => accSvc.payBills(nos));
   handle('bills:delete', (_e, no: number) => accSvc.deleteBill(no));

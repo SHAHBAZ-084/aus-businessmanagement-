@@ -227,6 +227,7 @@ const api = {
       ipcRenderer.invoke('bills:listPage', businessId, query),
     stats: (businessId: number) => ipcRenderer.invoke('bills:stats', businessId),
     get: (no: number) => ipcRenderer.invoke('bills:get', no),
+    openAttachment: (no: number) => ipcRenderer.invoke('bills:openAttachment', no),
     create: (bill: Record<string, unknown>) => ipcRenderer.invoke('bills:create', bill),
     pay: (nos: number[]) => ipcRenderer.invoke('bills:pay', nos),
     delete: (no: number) => ipcRenderer.invoke('bills:delete', no),

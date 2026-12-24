@@ -2232,6 +2232,23 @@ function BillsView() {
                   <b>{formatMoney(detailBill.total_cents)}</b>
                 </td>
               </tr>
+              {detailBill.attachment_path ? (
+                <tr>
+                  <td>Attachment</td>
+                  <td>
+                    <button
+                      type="button"
+                      className="b ol"
+                      onClick={async () => {
+                        const res = await window.api.bills.openAttachment(detailBill.bill_no);
+                        if (!res.ok) showToast(res.error || 'Could not open file');
+                      }}
+                    >
+                      Open
+                    </button>
+                  </td>
+                </tr>
+              ) : null}
             </tbody>
           </table>
           {detailBill.lines?.length ? (
@@ -2292,11 +2309,6 @@ function AddBillForm({
   const [taxInc, setTaxInc] = useState(true);
   const [amount, setAmount] = useState('');
   const [taxCodeId, setTaxCodeId] = useState(0);
-  const [attachment, setAttachment] = useState<{
-    fileName: string;
-    fileBytes: Uint8Array;
-  } | null>(null);
-
   useEffect(() => {
     const prefillNo = accView.replaceBillNo ?? accView.copyBillNo;
     if (!prefillNo) return;
@@ -2356,7 +2368,6 @@ function AddBillForm({
   }, [activeBusinessId]);
 
   const advanceAfterSave = () => {
-    setAttachment(null);
     setAccView({ kind: 'addBill' });
     setDetails('');
     setAmount('');
@@ -2393,9 +2404,6 @@ function AddBillForm({
       job_no: jobNo,
       create_client_invoice: createClientInvoice,
       price_mode: taxInc ? 'inclusive' : 'exclusive',
-      attachment: attachment
-        ? { fileName: attachment.fileName, fileBytes: attachment.fileBytes }
-        : null,
       lines: [
         {
           description: details || '–',
@@ -2431,13 +2439,6 @@ function AddBillForm({
     }
     showToast(`Bill saved. Ready for the next one.${where}`);
     return true;
-  };
-
-  const attachFile = async (file: File) => {
-    setAttachment({
-      fileName: file.name,
-      fileBytes: new Uint8Array(await file.arrayBuffer()),
-    });
   };
 
   return (
@@ -2563,43 +2564,6 @@ function AddBillForm({
             Back
           </button>
         </div>
-      </div>
-      <div
-        style={{
-          minWidth: 220,
-          flex: '1 1 240px',
-          maxWidth: 380,
-          border: '2px dashed var(--bd)',
-          borderRadius: 8,
-          padding: 16,
-          textAlign: 'center',
-        }}
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => {
-          e.preventDefault();
-          const f = e.dataTransfer.files?.[0];
-          if (f) void attachFile(f);
-        }}
-      >
-        <p className="mu">Drag and drop the file for a new bill into here</p>
-        {attachment ? (
-          <p>
-            <b>{attachment.fileName}</b>
-            <br />
-            <button type="button" className="b ol" onClick={() => setAttachment(null)}>
-              Remove
-            </button>
-          </p>
-        ) : null}
-        <input
-          type="file"
-          accept=".pdf,.jpg,.jpeg,.png,image/*,application/pdf"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (f) void attachFile(f);
-          }}
-        />
       </div>
       </div>
     </>

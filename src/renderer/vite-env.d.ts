@@ -357,6 +357,7 @@ interface WindowApi {
       total_due_cents: number;
     }>;
     get: (no: number) => Promise<Bill | null>;
+    openAttachment: (no: number) => Promise<OkResult>;
     create: (bill: Record<string, unknown>) => Promise<OkResult<{ bill?: Bill }>>;
     pay: (nos: number[]) => Promise<OkResult<{ count?: number }>>;
     delete: (no: number) => Promise<OkResult>;
