@@ -40,6 +40,7 @@ import { AsyncSelect } from '../components/AsyncSelect';
 import { DataTable } from '../components/DataTable';
 import { TablePager } from '../components/TablePager';
 import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components/UI';
+import { DateField } from '../components/DateField';
 import { useAppStore } from '../store/useAppStore';
 import {
   contactPickerLabel,
@@ -153,20 +154,8 @@ function BillsDateFilter({
         <option>Last Month</option>
         <option>This Year</option>
       </select>
-      <input
-        className="in"
-        type="date"
-        aria-label="From date"
-        value={fromDate}
-        onChange={(e) => onFrom(e.target.value)}
-      />
-      <input
-        className="in"
-        type="date"
-        aria-label="To date"
-        value={toDate}
-        onChange={(e) => onTo(e.target.value)}
-      />
+      <DateField ariaLabel="From date" value={fromDate} onChange={onFrom} />
+      <DateField ariaLabel="To date" value={toDate} onChange={onTo} />
       {fromDate || toDate ? (
         <button type="button" className="b ol" onClick={onClear}>
           Clear
@@ -199,14 +188,7 @@ function DateFilterBar({
   return (
     <div className="row" style={{ gap: 8, marginTop: 0, marginBottom: 0, flexWrap: 'wrap' }}>
       <span className="mu">{hint || 'Date'}</span>
-      <input
-        className="in"
-        type="date"
-        aria-label={hint || 'Filter by date'}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        style={{ width: 160 }}
-      />
+      <DateField ariaLabel={hint || 'Filter by date'} value={value} onChange={onChange} />
       {value ? (
         <button type="button" className="b ol" onClick={() => onChange('')}>
           Clear
@@ -1188,12 +1170,7 @@ function InvoicesView() {
             required.
           </p>
           <FieldRow label="Due date">
-            <input
-              className="in"
-              type="date"
-              value={issueDue}
-              onChange={(e) => setIssueDue(e.target.value)}
-            />
+            <DateField ariaLabel="Due date" value={issueDue} onChange={setIssueDue} />
           </FieldRow>
         </Modal>
       ) : null}
@@ -1246,11 +1223,10 @@ function InvoicesView() {
           }
         >
           <FieldRow label="Payment date">
-            <input
-              className="in"
-              type="date"
+            <DateField
+              ariaLabel="Payment date"
               value={payDate}
-              onChange={(e) => setPayDate(e.target.value || getTodayISO())}
+              onChange={(iso) => setPayDate(iso || getTodayISO())}
             />
           </FieldRow>
           <FieldRow label="Search">
@@ -1599,15 +1575,10 @@ function AddInvoiceForm({
       <p className="mu">Invoices</p>
       <div className="form-wide inv-form">
         <FieldRow label="Date">
-          <input className="in" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <DateField ariaLabel="Invoice date" value={date} onChange={setDate} />
         </FieldRow>
         <FieldRow label="Due date">
-          <input
-            className="in"
-            type="date"
-            value={dueDate}
-            onChange={(e) => setDueDate(e.target.value)}
-          />
+          <DateField ariaLabel="Due date" value={dueDate} onChange={setDueDate} />
         </FieldRow>
         <FieldRow label="Contact">
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', width: '100%' }}>
@@ -2476,15 +2447,10 @@ function AddBillForm({
       <div className="form-wide" style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
       <div style={{ flex: '1 1 420px', minWidth: 280, maxWidth: 640 }}>
         <FieldRow label="Date">
-          <input className="in" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <DateField ariaLabel="Bill date" value={date} onChange={setDate} />
         </FieldRow>
         <FieldRow label="Due date">
-          <input
-            className="in"
-            type="date"
-            value={dueDate}
-            onChange={(e) => setDueDate(e.target.value)}
-          />
+          <DateField ariaLabel="Due date" value={dueDate} onChange={setDueDate} />
         </FieldRow>
         <FieldRow label="Supplier">
           <AsyncSelect
@@ -2903,28 +2869,13 @@ function PayrollView() {
             />
           </FieldRow>
           <FieldRow label="Period starting">
-            <input
-              className="in"
-              type="date"
-              value={genStart}
-              onChange={(e) => setGenStart(e.target.value)}
-            />
+            <DateField ariaLabel="Period starting" value={genStart} onChange={setGenStart} />
           </FieldRow>
           <FieldRow label="Period ending">
-            <input
-              className="in"
-              type="date"
-              value={genEnd}
-              onChange={(e) => setGenEnd(e.target.value)}
-            />
+            <DateField ariaLabel="Period ending" value={genEnd} onChange={setGenEnd} />
           </FieldRow>
           <FieldRow label="Date paid">
-            <input
-              className="in"
-              type="date"
-              value={genPaid}
-              onChange={(e) => setGenPaid(e.target.value)}
-            />
+            <DateField ariaLabel="Date paid" value={genPaid} onChange={setGenPaid} />
           </FieldRow>
           {payItems
             .filter((p) => p.active)

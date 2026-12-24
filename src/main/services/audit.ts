@@ -14,6 +14,7 @@ import {
 } from '../../shared/paging';
 import { nextCounter } from './settings';
 import { escapeCsvCell } from '../../shared/csv';
+import { formatDateTimeAU } from '../../shared/calc';
 
 function sha256Hex(s: string): string {
   return crypto.createHash('sha256').update(s, 'utf8').digest('hex');
@@ -213,7 +214,7 @@ export function exportAuditCsv(
   for (const chunk of iterateAuditRows(query, 500, db)) {
     for (const r of chunk) {
       lines.push(
-        [r.audit_no, escapeCsvCell(r.at), r.business_id ?? '', escapeCsvCell(r.text)].join(',')
+        [r.audit_no, escapeCsvCell(formatDateTimeAU(r.at)), r.business_id ?? '', escapeCsvCell(r.text)].join(',')
       );
     }
   }

@@ -10,6 +10,7 @@ import { TablePager } from '../components/TablePager';
 import { FieldRow, Modal, Pill, StatBoxes, Tabs } from '../components/UI';
 import { JobTemplateRow, JobTemplatesModal } from '../components/JobTemplatesModal';
 import { JobFormFields, type JobFormState } from '../components/JobFormFields';
+import { DateField } from '../components/DateField';
 import {
   buildJobSnapshot,
   emptyFieldValues,
@@ -1038,12 +1039,7 @@ export function JobsPage() {
                 />
               </FieldRow>
               <FieldRow label="Job date">
-                <input
-                  className="in"
-                  type="date"
-                  value={jobDate}
-                  onChange={(e) => setJobDate(e.target.value)}
-                />
+                <DateField ariaLabel="Job date" value={jobDate} onChange={setJobDate} />
               </FieldRow>
               <button type="button" className="b bl" onClick={() => void advance()}>
                 Assign

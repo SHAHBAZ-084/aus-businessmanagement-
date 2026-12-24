@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatDateAU } from '../../shared/calc';
+import { DateField } from './DateField';
 import { JOB_STATUSES } from '../../shared/constants';
 import { HistoryType } from '../../shared/history';
 import { TABLE_PAGE_SIZE } from '../../shared/paging';
@@ -118,10 +119,10 @@ export function HistoryPanel({
       </div>
       <div className="row">
         <FieldRow label="From">
-          <input className="in" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+          <DateField ariaLabel="From" value={from} onChange={setFrom} />
         </FieldRow>
         <FieldRow label="To">
-          <input className="in" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+          <DateField ariaLabel="To" value={to} onChange={setTo} />
         </FieldRow>
         <FieldRow label="Person">
           <AsyncSelect

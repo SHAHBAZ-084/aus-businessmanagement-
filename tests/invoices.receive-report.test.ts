@@ -123,6 +123,6 @@ describe('invoice payments and report', () => {
     expect(html).toContain('RHS &lt;services&gt;');
     expect(html).toContain('INV-UNPAID-01');
     expect(html).toContain('thead');
-    expect(html).toContain('22/12/2026');
+    expect(html).toContain('22/12/26');
   });
 });

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatDateAU, formatMoney, getTodayISO, isOverdueDueDate } from '../../shared/calc';
+import { DateField } from '../components/DateField';
 import { TABLE_PAGE_SIZE } from '../../shared/paging';
 import {
   Contact,
@@ -795,21 +796,17 @@ export function ContactsPage() {
               </select>
             </FieldRow>
             <FieldRow label="First day">
-              <input
-                className="in"
-                type="date"
+              <DateField
+                ariaLabel="First day"
                 value={leaveForm.first}
-                onChange={(e) =>
-                  setLeaveForm({ ...leaveForm, first: e.target.value, last: e.target.value })
-                }
+                onChange={(first) => setLeaveForm({ ...leaveForm, first, last: first })}
               />
             </FieldRow>
             <FieldRow label="Last day">
-              <input
-                className="in"
-                type="date"
+              <DateField
+                ariaLabel="Last day"
                 value={leaveForm.last}
-                onChange={(e) => setLeaveForm({ ...leaveForm, last: e.target.value })}
+                onChange={(last) => setLeaveForm({ ...leaveForm, last })}
               />
             </FieldRow>
             <p className="mu">
@@ -1787,12 +1784,7 @@ function ContactEditForm({
                 </FieldRow>
               ) : null}
               <FieldRow label="Start date">
-                <input
-                  className="in"
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                />
+                <DateField ariaLabel="Start date" value={startDate} onChange={setStartDate} />
               </FieldRow>
               <FieldRow label="Address line 1">
                 <input className="in" value={address1} onChange={(e) => setAddress1(e.target.value)} />
@@ -2049,25 +2041,23 @@ function ContactEditForm({
                     setDocuments(next);
                   }}
                 />,
-                <input
+                <DateField
                   key="i"
-                  className="in"
-                  type="date"
+                  ariaLabel="Issued"
                   value={d.issued}
-                  onChange={(e) => {
+                  onChange={(issued) => {
                     const next = [...documents];
-                    next[i] = { ...d, issued: e.target.value };
+                    next[i] = { ...d, issued };
                     setDocuments(next);
                   }}
                 />,
-                <input
+                <DateField
                   key="e"
-                  className="in"
-                  type="date"
+                  ariaLabel="Expires"
                   value={d.expires}
-                  onChange={(e) => {
+                  onChange={(expires) => {
                     const next = [...documents];
-                    next[i] = { ...d, expires: e.target.value };
+                    next[i] = { ...d, expires };
                     setDocuments(next);
                   }}
                 />,

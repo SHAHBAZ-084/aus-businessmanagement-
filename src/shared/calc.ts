@@ -37,7 +37,47 @@ export function formatDateAU(iso: string | null | undefined): string {
   if (!iso) return '–';
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
   if (!m) return iso;
-  return `${m[3]}/${m[2]}/${m[1]}`;
+  return `${m[3]}/${m[2]}/${m[1].slice(2)}`;
+}
+
+/** Show a stored date or timestamp as DD/MM/YY, keeping any time after the date. */
+export function formatDateTimeAU(value: string | null | undefined): string {
+  if (!value) return '–';
+  const m = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}(?::\d{2})?))?/.exec(value);
+  if (!m) return value;
+  const date = formatDateAU(m[1]);
+  return m[2] ? `${date} ${m[2].slice(0, 5)}` : date;
+}
+
+function expandYear(yy: number, digits: number): number {
+  if (digits === 4) return yy;
+  return yy >= 70 ? 1900 + yy : 2000 + yy;
+}
+
+function isRealCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return dt.getUTCFullYear() === year && dt.getUTCMonth() === month - 1 && dt.getUTCDate() === day;
+}
+
+/** Parse typed DD/MM/YY or DD/MM/YYYY. Empty text is allowed and returns ''. */
+export function parseDisplayDate(
+  text: string
+): { ok: true; iso: string } | { ok: false; error: string } {
+  const raw = String(text || '').trim();
+  if (!raw) return { ok: true, iso: '' };
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/.exec(raw);
+  if (!m) return { ok: false, error: 'Enter the date as DD/MM/YY' };
+  const day = Number(m[1]);
+  const month = Number(m[2]);
+  const year = expandYear(Number(m[3]), m[3].length);
+  if (!isRealCalendarDate(year, month, day)) {
+    return { ok: false, error: 'That date is not valid' };
+  }
+  return {
+    ok: true,
+    iso: `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+  };
 }
 
 /** Invoice and bill due dates. Empty means the date has not been set yet. */

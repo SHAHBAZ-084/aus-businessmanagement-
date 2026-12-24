@@ -24,6 +24,7 @@ import {
   type InspectionPhotoView,
 } from '../components/InspectionModals';
 import { InspectionSnapshot } from '../../shared/inspections';
+import { DateField } from '../components/DateField';
 import { useAppStore } from '../store/useAppStore';
 
 function rowStatusLabel(task: Task): string {
@@ -773,11 +774,10 @@ export function TasksPage() {
             />
           </FieldRow>
           <FieldRow label="Due">
-            <input
-              className="in"
-              type="date"
+            <DateField
+              ariaLabel="Due date"
               value={form.due_date}
-              onChange={(e) => setForm({ ...form, due_date: e.target.value })}
+              onChange={(due_date) => setForm({ ...form, due_date })}
             />
           </FieldRow>
           <b>Status *</b>
@@ -1052,12 +1052,7 @@ export function TasksPage() {
           }
         >
           <FieldRow label="Date *">
-            <input
-              className="in"
-              type="date"
-              value={rescheduleDate}
-              onChange={(e) => setRescheduleDate(e.target.value)}
-            />
+            <DateField ariaLabel="Date" value={rescheduleDate} onChange={setRescheduleDate} />
           </FieldRow>
           <FieldRow label="Time *">
             <input

@@ -1083,6 +1083,7 @@ export function runCustomReport(
       .all(businessId) as Array<Record<string, unknown>>;
     rawRows.forEach((r) => {
       r.Status = JOB_STATUSES[Number(r.StatusCode)];
+      r.Due = formatDateAU(String(r.Due || ''));
       r.Quote = formatMoney(Number(r.Quote || 0));
     });
   } else if (definition.dataset === 'Tasks') {
@@ -1098,6 +1099,7 @@ export function runCustomReport(
         r.Kind === 'inspection'
           ? inspectionStatusLabel(Number(r.StatusCode))
           : taskStatusLabel(Number(r.StatusCode));
+      r.Due = formatDateAU(String(r.Due || ''));
       delete r.StatusCode;
       delete r.Kind;
     });
@@ -1111,7 +1113,9 @@ export function runCustomReport(
       )
       .all(businessId) as Array<Record<string, unknown>>;
     rawRows.forEach((r) => {
+      r.Issued = formatDateAU(String(r.Issued || ''));
       r.Due = formatDueDate(String(r.Due || ''));
+      r.Paid = r.Paid ? formatDateAU(String(r.Paid)) : '';
       r.Total = formatMoney(Number(r.Total || 0));
       r.PaidToDate = formatMoney(Number(r.PaidToDate || 0));
       r.Balance = formatMoney(Number(r.Balance || 0));
@@ -1137,6 +1141,7 @@ export function runCustomReport(
       )
       .all(businessId) as Array<Record<string, unknown>>;
     rawRows.forEach((r) => {
+      r.Date = formatDateAU(String(r.Date || ''));
       r.Amount = formatMoney(Number(r.Amount || 0));
     });
   } else if (definition.dataset === 'Contacts') {
@@ -1155,6 +1160,9 @@ export function runCustomReport(
       )
       .all(businessId) as Array<Record<string, unknown>>;
     rawRows.forEach((r) => {
+      r['Period Start'] = formatDateAU(String(r['Period Start'] || ''));
+      r['Period End'] = formatDateAU(String(r['Period End'] || ''));
+      r['Date Paid'] = formatDateAU(String(r['Date Paid'] || ''));
       r.Gross = formatMoney(Number(r.Gross || 0));
       r.Tax = formatMoney(Number(r.Tax || 0));
       r.Super = formatMoney(Number(r.Super || 0));

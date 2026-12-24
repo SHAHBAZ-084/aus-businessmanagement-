@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { formatDateAU } from '../../shared/calc';
+import { DateField } from './DateField';
 import {
   INSPECTION_REPEAT_LABELS,
   INSPECTION_REPEATS,
@@ -120,11 +121,10 @@ export function InspectionFormModal({
         />
       </FieldRow>
       <FieldRow label="Date *">
-        <input
-          className="in"
-          type="date"
+        <DateField
+          ariaLabel="Inspection date"
           value={form.due_date}
-          onChange={(e) => setForm({ ...form, due_date: e.target.value })}
+          onChange={(due_date) => setForm({ ...form, due_date })}
         />
       </FieldRow>
       <FieldRow label="Time *">

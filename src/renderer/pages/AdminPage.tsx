@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { BUSINESS_COLOUR_NAMES } from '../../shared/constants';
-import { formatDateAU } from '../../shared/calc';
+import { formatDateAU, formatDateTimeAU } from '../../shared/calc';
+import { DateField } from '../components/DateField';
 import { TABLE_PAGE_SIZE } from '../../shared/paging';
 import {
   BackupRow,
@@ -527,7 +528,7 @@ function CompanySettings() {
       ))}
       <h2 className="sc">Public holidays</h2>
       <div className="row">
-        <input className="in" type="date" value={holDate} onChange={(e) => setHolDate(e.target.value)} />
+        <DateField ariaLabel="Holiday date" value={holDate} onChange={setHolDate} />
         <input
           className="in"
           placeholder="Name"
@@ -1179,7 +1180,7 @@ function AuditAdmin() {
         headers={['When', 'What happened']}
         rows={rows.map((a) => ({
           key: a.audit_no,
-          cells: [a.at, a.text],
+          cells: [formatDateTimeAU(a.at), a.text],
         }))}
       />
       <TablePager
@@ -1237,7 +1238,7 @@ function BackupAdmin() {
           <div className="row">
             <Pill label={status.status} colour={status.colour} />
             <span className="mu">
-              Local: {status.text}. Last backup {status.lastAt || '–'}. Next: {status.nextText}.
+              Local: {status.text}. Last backup {status.lastAt ? formatDateTimeAU(status.lastAt) : '–'}. Next: {status.nextText}.
             </span>
           </div>
           <div className="row">
@@ -1433,7 +1434,7 @@ function BackupAdmin() {
         rows={hist.map((h) => ({
           key: h.id,
           cells: [
-            h.at,
+            formatDateTimeAU(h.at),
             `${(h.size_bytes / (1024 * 1024)).toFixed(1)} MB`,
             <Pill key="r" label={h.result} />,
           ],

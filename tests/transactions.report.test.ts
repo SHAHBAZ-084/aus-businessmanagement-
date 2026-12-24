@@ -90,7 +90,7 @@ describe('transactions report', () => {
     expect(csv).toContain(`"'=REF0"`);
     expect(csv).toContain('"Totals"');
     expect(csv).toContain('"Net"');
-    expect(csv).toContain('10/12/2026');
+    expect(csv).toContain('10/12/26');
 
     const html = buildTransactionReportHtml({
       businessName: 'RHS <services>',
@@ -103,7 +103,7 @@ describe('transactions report', () => {
     expect(html).toContain('Receipt 0 &lt;script&gt;');
     expect(html).not.toContain('<script>');
     expect(html).toContain('1 Test St');
-    expect(html).toContain('22/12/2026');
+    expect(html).toContain('22/12/26');
     expect(html).toContain('thead');
   });
 });

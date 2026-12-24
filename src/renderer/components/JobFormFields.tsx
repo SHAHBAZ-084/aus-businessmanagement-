@@ -4,6 +4,7 @@ import { JobChecklistItem, JobCustomField } from '../../shared/jobTemplates';
 import { Property } from '../../shared/types';
 import { AsyncSelect } from './AsyncSelect';
 import { FieldRow, Segmented } from './UI';
+import { DateField } from './DateField';
 
 export const SAFE_JOB_PHOTO_ACCEPT = '.png,.jpg,.jpeg,.gif,.webp,.bmp,image/png,image/jpeg,image/gif,image/webp,image/bmp';
 
@@ -156,19 +157,17 @@ export function JobFormFields({
         />
       </FieldRow>
       <FieldRow label="Start date">
-        <input
-          className="in"
-          type="date"
+        <DateField
+          ariaLabel="Start date"
           value={form.start_date}
-          onChange={(e) => setForm({ ...form, start_date: e.target.value })}
+          onChange={(start_date) => setForm({ ...form, start_date })}
         />
       </FieldRow>
       <FieldRow label="Due date">
-        <input
-          className="in"
-          type="date"
+        <DateField
+          ariaLabel="Due date"
           value={form.due_date}
-          onChange={(e) => setForm({ ...form, due_date: e.target.value })}
+          onChange={(due_date) => setForm({ ...form, due_date })}
         />
       </FieldRow>
       <FieldRow label="Estimated hours">

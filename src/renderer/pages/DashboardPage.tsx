@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { formatMoney } from '../../shared/calc';
+import { formatDateTimeAU, formatMoney } from '../../shared/calc';
 import { BackupStatus } from '../../shared/types';
 import { BarChart, DonutChart, Modal, Pill, SparkLine } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
@@ -289,7 +289,7 @@ export function DashboardPage() {
               <br />
               <br />
               <span className="mu">
-                Last backup {data.backup.lastAt || '–'}
+                Last backup {data.backup.lastAt ? formatDateTimeAU(data.backup.lastAt) : '–'}
                 <br />
                 Next: {data.backup.nextText}
               </span>
