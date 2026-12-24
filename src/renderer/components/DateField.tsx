@@ -6,11 +6,13 @@ export function DateField({
   onChange,
   ariaLabel,
   disabled,
+  min,
 }: {
   value: string;
   onChange: (iso: string) => void;
   ariaLabel?: string;
   disabled?: boolean;
+  min?: string;
 }) {
   const pickerRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(value ? formatDateAU(value) : '');
@@ -81,6 +83,7 @@ export function DateField({
           tabIndex={-1}
           aria-hidden="true"
           value={value || ''}
+          min={min || undefined}
           disabled={disabled}
           onChange={(e) => {
             setError('');

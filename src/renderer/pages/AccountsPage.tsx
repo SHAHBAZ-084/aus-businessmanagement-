@@ -6,6 +6,7 @@ import {
   formatMoney,
   getTodayISO,
   isDueDateAfter,
+  isDueDateOnOrAfter,
   isOverdueDueDate,
   sumDocumentLines,
 } from '../../shared/calc';
@@ -1088,7 +1089,7 @@ function InvoicesView() {
                       type="button"
                       className="b bl"
                       onClick={() => {
-                        const dueOk = isDueDateAfter(previewInv.issue_date, previewInv.due_date);
+                        const dueOk = isDueDateOnOrAfter(previewInv.issue_date, previewInv.due_date);
                         setIssueDue(dueOk ? previewInv.due_date : '');
                         setIssueOpen(true);
                       }}
@@ -1138,8 +1139,8 @@ function InvoicesView() {
                 className="b bl"
                 disabled={previewSaving}
                 onClick={async () => {
-                  if (!isDueDateAfter(previewInv.issue_date, issueDue)) {
-                    showToast('Choose a due date after the invoice date');
+                  if (!issueDue || !isDueDateOnOrAfter(previewInv.issue_date, issueDue)) {
+                    showToast('Due date cannot be before the invoice date.');
                     return;
                   }
                   setPreviewSaving(true);
@@ -1168,11 +1169,16 @@ function InvoicesView() {
           }
         >
           <p>
-            Issue invoice {previewNo}? A due date after {formatDateAU(previewInv.issue_date)} is
+            Issue invoice {previewNo}? A due date on or after {formatDateAU(previewInv.issue_date)} is
             required.
           </p>
           <FieldRow label="Due date">
-            <DateField ariaLabel="Due date" value={issueDue} onChange={setIssueDue} />
+            <DateField
+              ariaLabel="Due date"
+              value={issueDue}
+              min={previewInv.issue_date}
+              onChange={setIssueDue}
+            />
           </FieldRow>
         </Modal>
       ) : null}
@@ -1507,12 +1513,8 @@ function AddInvoiceForm({
       showToast('Choose a chart of accounts category');
       return;
     }
-    if (!dueDate) {
-      showToast('Choose a due date after the invoice date');
-      return;
-    }
-    if (!isDueDateAfter(date, dueDate)) {
-      showToast('Due date must be after the invoice date');
+    if (!dueDate || !isDueDateOnOrAfter(date, dueDate)) {
+      showToast('Due date cannot be before the invoice date.');
       return;
     }
     const payloadLines = computed
@@ -1586,7 +1588,7 @@ function AddInvoiceForm({
           <DateField ariaLabel="Invoice date" value={date} onChange={setDate} />
         </FieldRow>
         <FieldRow label="Due date">
-          <DateField ariaLabel="Due date" value={dueDate} onChange={setDueDate} />
+          <DateField ariaLabel="Due date" value={dueDate} min={date} onChange={setDueDate} />
         </FieldRow>
         <FieldRow label="Contact">
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', width: '100%' }}>

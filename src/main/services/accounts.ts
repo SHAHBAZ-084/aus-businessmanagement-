@@ -8,6 +8,7 @@ import {
   calcDocumentLine,
   getTodayISO,
   isDueDateAfter,
+  isDueDateOnOrAfter,
   sumDocumentLines,
 } from '../../shared/calc';
 import { formatCategoryInvoiceNumber, invoiceNumberingMode } from '../../shared/invoiceNumber';
@@ -651,10 +652,10 @@ function resolveInvoiceDueDate(
   const due = (dueDate || '').trim();
   if (!due) {
     if (allowUnset) return { ok: true, dueDate: '' };
-    return { ok: false, error: 'Choose a due date after the invoice date' };
+    return { ok: false, error: 'Due date cannot be before the invoice date.' };
   }
-  if (!isDueDateAfter(issueDate, due)) {
-    return { ok: false, error: 'Due date must be after the invoice date' };
+  if (!isDueDateOnOrAfter(issueDate, due)) {
+    return { ok: false, error: 'Due date cannot be before the invoice date.' };
   }
   return { ok: true, dueDate: due };
 }
@@ -684,8 +685,8 @@ export function markInvoiceIssued(
   if (!inv.is_draft) return { ok: false, error: 'Invoice already issued' };
 
   const chosen = (dueDate || '').trim() || inv.due_date || '';
-  if (!isDueDateAfter(inv.issue_date, chosen)) {
-    return { ok: false, error: 'Choose a due date after the invoice date' };
+  if (!chosen || !isDueDateOnOrAfter(inv.issue_date, chosen)) {
+    return { ok: false, error: 'Due date cannot be before the invoice date.' };
   }
 
   db.transaction(() => {

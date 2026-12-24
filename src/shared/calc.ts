@@ -90,6 +90,11 @@ export function isDueDateAfter(docDate: string, dueDate: string | null | undefin
   return Boolean(docDate && dueDate && dueDate > docDate);
 }
 
+/** Invoice due dates may fall on the invoice date. */
+export function isDueDateOnOrAfter(docDate: string, dueDate: string | null | undefined): boolean {
+  return Boolean(docDate && dueDate && dueDate >= docDate);
+}
+
 export function isOverdueDueDate(
   dueDate: string | null | undefined,
   today = getTodayISO()

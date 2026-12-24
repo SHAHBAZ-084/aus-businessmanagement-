@@ -165,12 +165,33 @@ describe('contact forms, payslip tax, and due dates', () => {
     expect(savedEmp.employee?.super_member_no).toBe('MEM-1');
   });
 
-  it('requires an invoice due date strictly after the invoice date', () => {
+  it('allows an invoice due date on the invoice date and rejects earlier dates', () => {
     const missing = createInvoice(invoiceInput(), ctx.db);
     expect(missing.ok).toBe(false);
 
+    const earlier = createInvoice(invoiceInput({ due_date: '2026-12-21' }), ctx.db);
+    expect(earlier.ok).toBe(false);
+    expect(earlier.error).toBe('Due date cannot be before the invoice date.');
+
     const sameDay = createInvoice(invoiceInput({ due_date: TODAY }), ctx.db);
-    expect(sameDay.ok).toBe(false);
+    expect(sameDay.ok).toBe(true);
+    expect(sameDay.invoice?.due_date).toBe(TODAY);
+    expect(isOverdueDueDate(sameDay.invoice?.due_date, TODAY)).toBe(false);
+    expect(invoiceReportStatus(sameDay.invoice!, TODAY)).toBe('Draft');
+
+    const issued = markInvoiceIssued(sameDay.invoice!.number, 1, TODAY, ctx.db);
+    expect(issued.ok).toBe(true);
+    const issuedInv = getInvoiceByNumber(sameDay.invoice!.number, 1, ctx.db)!;
+    expect(invoiceReportStatus(issuedInv, TODAY)).toBe('Due');
+    expect(isOverdueDueDate(issuedInv.due_date, TODAY)).toBe(false);
+    expect(getInvoiceStats(1, ctx.db).overdue).toBe(0);
+    expect(
+      buildNotificationsForBusiness(1, true, ctx.db).some((n) =>
+        n.text.includes(`Invoice ${issuedInv.number}`) && n.text.includes('overdue')
+      )
+    ).toBe(false);
+    expect(isOverdueDueDate(issuedInv.due_date, '2026-12-23')).toBe(true);
+    expect(invoiceReportStatus(issuedInv, '2026-12-23')).toBe('Overdue');
 
     const created = createInvoice(invoiceInput({ due_date: '2026-12-30' }), ctx.db);
     expect(created.ok).toBe(true);
@@ -190,8 +211,24 @@ describe('contact forms, payslip tax, and due dates', () => {
       },
       ctx.db
     );
-    expect(moved.ok).toBe(false);
-    expect(moved.error).toMatch(/after the invoice date/i);
+    expect(moved.ok).toBe(true);
+
+    const tooEarly = updateDraftInvoice(
+      created.invoice!.number,
+      1,
+      {
+        client_id: 1,
+        property_id: 1,
+        chart_account_id: incomeAccountId,
+        issue_date: '2026-12-30',
+        due_date: '2026-12-29',
+        price_mode: 'inclusive',
+        lines: invoiceInput().lines,
+      },
+      ctx.db
+    );
+    expect(tooEarly.ok).toBe(false);
+    expect(tooEarly.error).toBe('Due date cannot be before the invoice date.');
   });
 
   it('requires a bill due date strictly after the bill date', () => {
