@@ -17,6 +17,7 @@ import {
   parseInspectionSnapshot,
 } from '../../shared/inspections';
 import { missingRequiredFields } from '../../shared/jobTemplates';
+import { negativeCustomFieldError } from '../../shared/nonNegative';
 import { addAudit } from './audit';
 import { nextCounter } from './settings';
 import { createJob, listPresetTemplates, listTasksPage } from './jobs';
@@ -323,6 +324,8 @@ export function saveInspectionChecklist(
   const current = requireOpenInspection(taskNo, db);
   if ('error' in current) return { ok: false, error: current.error };
   const existing = parseInspectionSnapshot(current.template_snapshot_json);
+  const fieldError = negativeCustomFieldError(existing.custom_fields, snapshot.values || existing.values);
+  if (fieldError) return { ok: false, error: fieldError };
   const photos = listInspectionPhotos(taskNo, db);
   const next: InspectionSnapshot = {
     ...existing,

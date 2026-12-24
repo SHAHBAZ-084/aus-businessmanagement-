@@ -16,6 +16,8 @@ import {
 import { addAudit } from './audit';
 import { getAllSettings, nextCounter } from './settings';
 import { getEffectiveTaxRate } from './tax';
+import { isNegativeTypedValue, negativeCustomFieldError } from '../../shared/nonNegative';
+import { parseJobSnapshot } from '../../shared/jobTemplates';
 
 const JOB_LIST_COLS = `j.job_no, j.business_id, j.summary, j.description, j.property_id, j.client_id,
   j.assigned_contact_id, j.created_at, j.created_at AS created_date, j.due_date, j.status, j.priority,
@@ -443,6 +445,14 @@ export function createJob(
   const estimatedHours = Number(
     input.estimated_hours ?? template?.estimated_hours ?? 0
   );
+  if (!Number.isFinite(estimatedHours) || estimatedHours < 0 || isNegativeTypedValue(input.estimated_hours)) {
+    return { ok: false, error: 'Estimated hours must be 0 or more' };
+  }
+  if (input.template_snapshot_json) {
+    const snap = parseJobSnapshot(input.template_snapshot_json);
+    const fieldError = negativeCustomFieldError(snap.custom_fields, snap.values);
+    if (fieldError) return { ok: false, error: fieldError };
+  }
   const snapshot =
     input.template_snapshot_json ||
     (template ? JSON.stringify(snapshotFromTemplate(template)) : '');
@@ -631,6 +641,9 @@ export function advanceJob(
         .prepare('SELECT COALESCE(SUM(total_cents), 0) as s FROM bills WHERE job_no = ?')
         .get(jobNo) as { s: number }
     ).s;
+    if (payload.cost_cents !== undefined && payload.cost_cents !== null && isNegativeTypedValue(payload.cost_cents)) {
+      return { ok: false, error: 'Job cost must be 0 or more' };
+    }
     const costCents =
       payload.cost_cents !== undefined && payload.cost_cents !== null
         ? Math.round(Number(payload.cost_cents))
@@ -1110,6 +1123,9 @@ export function saveJobTemplate(
   const priority = input.default_priority || 'Medium';
   const quoteNeeded = input.quote_needed === false || Number(input.quote_needed) === 0 ? 0 : 1;
   const hours = Number(input.estimated_hours || 0);
+  if (input.estimated_hours != null && (isNegativeTypedValue(input.estimated_hours) || hours < 0)) {
+    return { ok: false, error: 'Estimated hours must be 0 or more' };
+  }
   const payload = stripTemplatePayload(input.payload || { summary: name, priority });
   if (input.id) {
     const existing = readJobTemplate(input.id, db);
@@ -1215,6 +1231,14 @@ export function updateJob(
   const access = (input.access ?? job.access).trim();
   const reportedBy = (input.reported_by ?? job.reported_by).trim();
   if (!access || !reportedBy) return { ok: false, error: 'Choose access and who reported the job' };
+  if (input.estimated_hours != null && (isNegativeTypedValue(input.estimated_hours) || Number(input.estimated_hours) < 0)) {
+    return { ok: false, error: 'Estimated hours must be 0 or more' };
+  }
+  if (input.template_snapshot_json) {
+    const snap = parseJobSnapshot(input.template_snapshot_json);
+    const fieldError = negativeCustomFieldError(snap.custom_fields, snap.values);
+    if (fieldError) return { ok: false, error: fieldError };
+  }
   const propertyId = input.property_id ?? job.property_id;
   const prop = db
     .prepare('SELECT id, owner_contact_id FROM properties WHERE id = ?')

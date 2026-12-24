@@ -15,6 +15,7 @@ import { AsyncSelect } from './AsyncSelect';
 import { SAFE_JOB_PHOTO_ACCEPT, isSafeJobPhotoFile } from './JobFormFields';
 import { JobTemplateRow } from './JobTemplatesModal';
 import { FieldRow, Modal, Segmented } from './UI';
+import { NonNegativeInput } from './NonNegativeInput';
 
 export type InspectionFormState = {
   template_id: number;
@@ -292,11 +293,23 @@ export function InspectionViewModal({
                     </option>
                   ))}
                 </select>
+              ) : field.type === 'number' ? (
+                <NonNegativeInput
+                  ariaLabel={field.label}
+                  disabled={!open}
+                  value={snapshot.values[field.id] || ''}
+                  onValue={(value) =>
+                    setSnapshot({
+                      ...snapshot,
+                      values: { ...snapshot.values, [field.id]: value },
+                    })
+                  }
+                />
               ) : (
                 <input
                   className="in"
                   disabled={!open}
-                  type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
+                  type={field.type === 'date' ? 'date' : 'text'}
                   value={snapshot.values[field.id] || ''}
                   onChange={(e) =>
                     setSnapshot({

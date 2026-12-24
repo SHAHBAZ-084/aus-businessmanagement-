@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { BUSINESS_COLOUR_NAMES } from '../../shared/constants';
 import { formatDateAU, formatDateTimeAU } from '../../shared/calc';
 import { DateField } from '../components/DateField';
+import { NonNegativeInput } from '../components/NonNegativeInput';
+import { isNegativeTypedValue, pastedTextIsNegative } from '../../shared/nonNegative';
 import { TABLE_PAGE_SIZE } from '../../shared/paging';
 import {
   BackupRow,
@@ -290,7 +292,12 @@ function SettingForm({
   }, [settings, keys]);
 
   const save = async () => {
-    await window.api.settings.save(form as Partial<SettingsMap>);
+    try {
+      await window.api.settings.save(form as Partial<SettingsMap>);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not save');
+      return;
+    }
     await refresh();
     showToast('Saved');
   };
@@ -348,6 +355,17 @@ function SettingForm({
                 );
               })}
             </div>
+          ) : k.type === 'number' &&
+            (k.key === 'hours_per_day' ||
+              k.key === 'standard_hours_per_week' ||
+              k.key === 'super_pct') ? (
+            <NonNegativeInput
+              ariaLabel={k.label}
+              value={String(form[k.key] ?? '')}
+              onValue={(value) =>
+                setForm({ ...form, [k.key]: value === '' ? '' : Number(value) })
+              }
+            />
           ) : (
             <input
               className="in"
@@ -795,11 +813,10 @@ function TaxAdmin() {
       {tab === 'GST' ? (
         <>
           <FieldRow label="GST %">
-            <input
-              className="in"
-              type="number"
+            <NonNegativeInput
+              ariaLabel="GST %"
               value={gst}
-              onChange={(e) => setGst(Number(e.target.value))}
+              onValue={(value) => setGst(value === '' ? 0 : Number(value))}
             />
           </FieldRow>
           <FieldRow label="Default price mode">
@@ -813,22 +830,26 @@ function TaxAdmin() {
             </select>
           </FieldRow>
           <FieldRow label="PAYG fallback %">
-            <input
-              className="in"
-              type="number"
+            <NonNegativeInput
+              ariaLabel="PAYG fallback %"
               value={fallback}
-              onChange={(e) => setFallback(Number(e.target.value))}
+              onValue={(value) => setFallback(value === '' ? 0 : Number(value))}
             />
           </FieldRow>
           <button
             type="button"
             className="b bl"
             onClick={async () => {
-              await window.api.settings.save({
-                gst_pct: gst,
-                default_price_mode: mode,
-                payg_fallback_pct: fallback,
-              });
+              try {
+                await window.api.settings.save({
+                  gst_pct: gst,
+                  default_price_mode: mode,
+                  payg_fallback_pct: fallback,
+                });
+              } catch (err) {
+                showToast(err instanceof Error ? err.message : 'Could not save');
+                return;
+              }
               await refresh();
               showToast('Saved');
             }}
@@ -899,13 +920,18 @@ function TaxAdmin() {
             <input
               className="in"
               type="number"
+              min={0}
               value={codeEdit.rate_pct ?? ''}
-              onChange={(e) =>
+              onChange={(e) => {
+                if (isNegativeTypedValue(e.target.value)) return;
                 setCodeEdit({
                   ...codeEdit,
                   rate_pct: e.target.value === '' ? null : Number(e.target.value),
-                })
-              }
+                });
+              }}
+              onPaste={(e) => {
+                if (pastedTextIsNegative(e.clipboardData.getData('text'))) e.preventDefault();
+              }}
             />
           </FieldRow>
           <FieldRow label="Applies to">

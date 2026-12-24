@@ -4,6 +4,7 @@ import { DataTable } from '../components/DataTable';
 import { FieldRow, Modal, Pill, Segmented, Tabs } from '../components/UI';
 import { ListItem } from '../../shared/types';
 import { useAppStore } from '../store/useAppStore';
+import { NonNegativeInput } from '../components/NonNegativeInput';
 
 export function PortfolioPage() {
   const portSub = useAppStore((s) => s.portSub);
@@ -164,11 +165,10 @@ function FeesView() {
             </select>
           </FieldRow>
           <FieldRow label="Value ($)">
-            <input
-              className="in"
-              type="number"
+            <NonNegativeInput
+              ariaLabel="Fee value"
               value={edit.value}
-              onChange={(e) => setEdit({ ...edit, value: e.target.value })}
+              onValue={(value) => setEdit({ ...edit, value })}
             />
           </FieldRow>
           <FieldRow label="Account">

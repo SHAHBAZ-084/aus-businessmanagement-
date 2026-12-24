@@ -5,6 +5,7 @@ import { getDb, getSubFilesDir } from '../db';
 import { ChartAccount, Fee, TemplateRecord } from '../../shared/types';
 import { getTodayISO } from '../../shared/calc';
 import { addAudit } from './audit';
+import { isNegativeTypedValue } from '../../shared/nonNegative';
 
 function feeSelectSql(): string {
   return `SELECT f.id, f.business_id, f.name, f.charging, f.type, f.value_cents, f.price_mode,
@@ -43,6 +44,9 @@ export function saveFee(
 ): { ok: boolean; error?: string; fee?: Fee } {
   const name = (input.name || '').trim();
   if (!name) return { ok: false, error: 'Type a fee name' };
+  if (isNegativeTypedValue(input.value_cents)) {
+    return { ok: false, error: 'Value must be 0 or more' };
+  }
   const valueCents = Math.round(Number(input.value_cents || 0));
   const accountId = resolveFeeAccountId(
     input.business_id,

@@ -23,6 +23,7 @@ import { addAudit } from './audit';
 import { getAllSettings } from './settings';
 import { listItemsByKey } from './lists';
 import { invoiceBalanceCents, invoiceIsFullyPaid } from '../../shared/invoicePay';
+import { isNegativeTypedValue } from '../../shared/nonNegative';
 
 export interface FolioRow {
   audit_no: string;
@@ -779,6 +780,20 @@ export function saveContact(
       if (!emp.role_item_id) return { ok: false, error: 'Choose a role' };
       if (!emp.pay_type_item_id) return { ok: false, error: 'Choose a pay type' };
       if (!(Number(emp.rate_cents || 0) > 0)) return { ok: false, error: 'Enter the rate' };
+    }
+    if (
+      isNegativeTypedValue(emp.rate_cents) ||
+      isNegativeTypedValue(emp.default_hours) ||
+      isNegativeTypedValue(emp.opening_ytd_gross_cents) ||
+      isNegativeTypedValue(emp.opening_ytd_tax_cents) ||
+      isNegativeTypedValue(emp.opening_ytd_super_cents)
+    ) {
+      return { ok: false, error: 'Rate, hours and opening balances must be 0 or more' };
+    }
+    for (const lo of input.leave_openings || []) {
+      if (isNegativeTypedValue(lo.hours)) {
+        return { ok: false, error: 'Opening leave hours must be 0 or more' };
+      }
     }
   }
 

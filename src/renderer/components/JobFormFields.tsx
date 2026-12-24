@@ -5,6 +5,7 @@ import { Property } from '../../shared/types';
 import { AsyncSelect } from './AsyncSelect';
 import { FieldRow, Segmented } from './UI';
 import { DateField } from './DateField';
+import { NonNegativeInput } from './NonNegativeInput';
 
 export const SAFE_JOB_PHOTO_ACCEPT = '.png,.jpg,.jpeg,.gif,.webp,.bmp,image/png,image/jpeg,image/gif,image/webp,image/bmp';
 
@@ -171,13 +172,11 @@ export function JobFormFields({
         />
       </FieldRow>
       <FieldRow label="Estimated hours">
-        <input
-          className="in"
-          type="number"
-          min={0}
+        <NonNegativeInput
+          ariaLabel="Estimated hours"
           step="0.25"
           value={form.estimated_hours}
-          onChange={(e) => setForm({ ...form, estimated_hours: e.target.value })}
+          onValue={(estimated_hours) => setForm({ ...form, estimated_hours })}
         />
       </FieldRow>
       <b>Job notes</b>
@@ -216,10 +215,16 @@ export function JobFormFields({
                     </option>
                   ))}
                 </select>
+              ) : field.type === 'number' ? (
+                <NonNegativeInput
+                  ariaLabel={field.label}
+                  value={fieldValues[field.id] || ''}
+                  onValue={(value) => setFieldValues({ ...fieldValues, [field.id]: value })}
+                />
               ) : (
                 <input
                   className="in"
-                  type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
+                  type={field.type === 'date' ? 'date' : 'text'}
                   value={fieldValues[field.id] || ''}
                   onChange={(e) => setFieldValues({ ...fieldValues, [field.id]: e.target.value })}
                 />

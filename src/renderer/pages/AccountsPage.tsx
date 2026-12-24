@@ -41,6 +41,8 @@ import { DataTable } from '../components/DataTable';
 import { TablePager } from '../components/TablePager';
 import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components/UI';
 import { DateField } from '../components/DateField';
+import { NonNegativeInput } from '../components/NonNegativeInput';
+import { isNegativeTypedValue, pastedTextIsNegative } from '../../shared/nonNegative';
 import { useAppStore } from '../store/useAppStore';
 import {
   contactPickerLabel,
@@ -1315,7 +1317,13 @@ function InvoicesView() {
               className="in"
               aria-label="Enter partial amount"
               value={partialAmount}
-              onChange={(e) => setPartialAmount(e.target.value)}
+              onChange={(e) => {
+                if (isNegativeTypedValue(e.target.value)) return;
+                setPartialAmount(e.target.value);
+              }}
+              onPaste={(e) => {
+                if (pastedTextIsNegative(e.clipboardData.getData('text'))) e.preventDefault();
+              }}
             />
           </FieldRow>
           <p>
@@ -1687,23 +1695,21 @@ function AddInvoiceForm({
                   setLines(next);
                 }}
               />
-              <input
-                className="in"
-                type="number"
+              <NonNegativeInput
+                ariaLabel="Quantity"
                 value={l.quantity}
-                onChange={(e) => {
+                onValue={(value) => {
                   const next = [...lines];
-                  next[i] = { ...l, quantity: Number(e.target.value) };
+                  next[i] = { ...l, quantity: Number(value) };
                   setLines(next);
                 }}
               />
-              <input
-                className="in"
-                type="number"
+              <NonNegativeInput
+                ariaLabel="Unit price"
                 value={l.unit_price}
-                onChange={(e) => {
+                onValue={(value) => {
                   const next = [...lines];
-                  next[i] = { ...l, unit_price: e.target.value };
+                  next[i] = { ...l, unit_price: value };
                   setLines(next);
                 }}
               />
@@ -2522,12 +2528,7 @@ function AddBillForm({
           <input className="in" value={ref} onChange={(e) => setRef(e.target.value)} />
         </FieldRow>
         <FieldRow label="Amount">
-          <input
-            className="in"
-            type="number"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-          />
+          <NonNegativeInput ariaLabel="Amount" value={amount} onValue={setAmount} />
         </FieldRow>
         <p>
           <label>
@@ -2881,27 +2882,24 @@ function PayrollView() {
             .filter((p) => p.active)
             .map((p) => (
               <FieldRow key={p.id} label={payItemLabel(p)}>
-                <input
-                  className="in"
-                  type="number"
+                <NonNegativeInput
+                  ariaLabel={payItemLabel(p)}
                   step="0.01"
                   value={hoursByItem[p.id] ?? 0}
-                  onChange={(e) =>
-                    setHoursByItem({ ...hoursByItem, [p.id]: Number(e.target.value) })
+                  onValue={(value) =>
+                    setHoursByItem({ ...hoursByItem, [p.id]: value === '' ? 0 : Number(value) })
                   }
                 />
               </FieldRow>
             ))}
           <FieldRow label={paygFallbackPct > 0 ? 'PAYG tax (estimate)' : 'Tax'}>
-            <input
-              className="in"
-              type="number"
+            <NonNegativeInput
+              ariaLabel="PAYG tax"
               step="0.01"
-              placeholder=""
               value={genPayg}
-              onChange={(e) => {
+              onValue={(value) => {
                 setPaygEdited(true);
-                setGenPayg(e.target.value);
+                setGenPayg(value);
               }}
             />
           </FieldRow>

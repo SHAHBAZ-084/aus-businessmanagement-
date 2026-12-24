@@ -1,7 +1,16 @@
 import Database from 'better-sqlite3';
 import { getDb, withImmediateTransaction } from '../db';
 import { DEFAULT_SETTINGS } from '../../seed/defaults';
+import { isNegativeTypedValue } from '../../shared/nonNegative';
 import { SettingsMap } from '../../shared/types';
+
+const NON_NEGATIVE_SETTING_KEYS = new Set([
+  'hours_per_day',
+  'standard_hours_per_week',
+  'super_pct',
+  'payg_fallback_pct',
+  'gst_pct',
+]);
 
 export function getAllSettings(db: Database.Database = getDb()): SettingsMap {
   const rows = db.prepare('SELECT key, value FROM settings').all() as Array<{
@@ -42,6 +51,12 @@ export function saveSettings(
     `INSERT INTO settings (key, value) VALUES (?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`
   );
+  for (const [k, v] of Object.entries(partial)) {
+    if (v === undefined) continue;
+    if (NON_NEGATIVE_SETTING_KEYS.has(k) && isNegativeTypedValue(v)) {
+      throw new Error(`${k} must be 0 or more`);
+    }
+  }
   const run = () => {
     for (const [k, v] of Object.entries(partial)) {
       if (v === undefined) continue;

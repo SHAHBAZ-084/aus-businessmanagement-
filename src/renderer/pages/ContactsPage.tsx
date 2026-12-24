@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatDateAU, formatMoney, getTodayISO, isOverdueDueDate } from '../../shared/calc';
 import { DateField } from '../components/DateField';
+import { NonNegativeInput } from '../components/NonNegativeInput';
 import { TABLE_PAGE_SIZE } from '../../shared/paging';
 import {
   Contact,
@@ -1766,20 +1767,18 @@ function ContactEditForm({
                 </select>
               </FieldRow>
               <FieldRow label={payBasis === 'Salary' ? 'Annual salary' : 'Hourly rate'}>
-                <input
-                  className="in"
-                  type="number"
+                <NonNegativeInput
+                  ariaLabel={payBasis === 'Salary' ? 'Annual salary' : 'Hourly rate'}
                   value={rateDollars}
-                  onChange={(e) => setRateDollars(e.target.value)}
+                  onValue={setRateDollars}
                 />
               </FieldRow>
               {payBasis === 'Hourly' ? (
                 <FieldRow label="Default hours per pay period">
-                  <input
-                    className="in"
-                    type="number"
+                  <NonNegativeInput
+                    ariaLabel="Default hours per pay period"
                     value={defaultHours}
-                    onChange={(e) => setDefaultHours(Number(e.target.value))}
+                    onValue={(value) => setDefaultHours(value === '' ? 0 : Number(value))}
                   />
                 </FieldRow>
               ) : null}
@@ -1915,37 +1914,33 @@ function ContactEditForm({
               <h2 className="sc">Opening balances</h2>
               <p className="mu">As at the start date ({formatDateAU(startDate)}).</p>
               <FieldRow label="Opening year-to-date gross">
-                <input
-                  className="in"
-                  type="number"
+                <NonNegativeInput
+                  ariaLabel="Opening year-to-date gross"
                   value={openingGross}
-                  onChange={(e) => setOpeningGross(e.target.value)}
+                  onValue={setOpeningGross}
                 />
               </FieldRow>
               <FieldRow label="Opening year-to-date tax">
-                <input
-                  className="in"
-                  type="number"
+                <NonNegativeInput
+                  ariaLabel="Opening year-to-date tax"
                   value={openingTax}
-                  onChange={(e) => setOpeningTax(e.target.value)}
+                  onValue={setOpeningTax}
                 />
               </FieldRow>
               <FieldRow label="Opening year-to-date super">
-                <input
-                  className="in"
-                  type="number"
+                <NonNegativeInput
+                  ariaLabel="Opening year-to-date super"
                   value={openingSuper}
-                  onChange={(e) => setOpeningSuper(e.target.value)}
+                  onValue={setOpeningSuper}
                 />
               </FieldRow>
               {balanceLeaveTypes.map((lt) => (
                 <FieldRow key={lt.id} label={`Opening balance (hours) – ${lt.name}`}>
-                  <input
-                    className="in"
-                    type="number"
+                  <NonNegativeInput
+                    ariaLabel={`Opening balance hours ${lt.name}`}
                     value={leaveOpeningHours[lt.id] ?? ''}
-                    onChange={(e) =>
-                      setLeaveOpeningHours((m) => ({ ...m, [lt.id]: e.target.value }))
+                    onValue={(value) =>
+                      setLeaveOpeningHours((m) => ({ ...m, [lt.id]: value }))
                     }
                   />
                 </FieldRow>

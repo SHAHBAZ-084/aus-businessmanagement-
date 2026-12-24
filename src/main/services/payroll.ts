@@ -25,6 +25,7 @@ import { getContact, computeEmployeeLeaveBalances } from './contacts';
 import { listItemsByKey } from './lists';
 import { listPublicHolidays } from './holidays';
 import { getAllSettings } from './settings';
+import { isNegativeTypedValue } from '../../shared/nonNegative';
 
 export interface PayslipPreviewOptions {
   period_start?: string;
@@ -276,6 +277,12 @@ export function generatePayslip(
   options: PayslipPreviewOptions = {},
   db: Database.Database = getDb()
 ): { ok: boolean; error?: string; payslip?: Payslip } {
+  for (const hours of Object.values(options.hours_by_pay_item_id || {})) {
+    if (isNegativeTypedValue(hours)) return { ok: false, error: 'Hours must be 0 or more' };
+  }
+  if (options.payg_override_dollars != null && isNegativeTypedValue(options.payg_override_dollars)) {
+    return { ok: false, error: 'Tax must be 0 or more' };
+  }
   const slip = buildPayslipCalculation(employeeId, options, db);
   if (slip.period_end < slip.period_start || !slip.date_paid) {
     return { ok: false, error: 'Check the period and payment dates' };

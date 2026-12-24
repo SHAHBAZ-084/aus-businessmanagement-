@@ -10,6 +10,18 @@ import {
   sumDocumentLines,
 } from '../../shared/calc';
 import { formatCategoryInvoiceNumber, invoiceNumberingMode } from '../../shared/invoiceNumber';
+import { isNegativeTypedValue } from '../../shared/nonNegative';
+
+function negativeLineError(
+  lines: Array<{ quantity: number; unit_price_cents: number }> | undefined
+): string | null {
+  for (const line of lines || []) {
+    if (isNegativeTypedValue(line.quantity) || isNegativeTypedValue(line.unit_price_cents)) {
+      return 'Quantity and price must be 0 or more';
+    }
+  }
+  return null;
+}
 import {
   decodeCursor,
   encodeCursor,
@@ -337,6 +349,8 @@ export function createInvoice(
   db: Database.Database = getDb()
 ): { ok: boolean; error?: string; invoice?: Invoice } {
   if (!input.client_id) return { ok: false, error: 'Choose a client' };
+  const createNeg = negativeLineError(input.lines);
+  if (createNeg) return { ok: false, error: createNeg };
   const validLines = (input.lines || []).filter(
     (l) => l.description.trim() && Number(l.unit_price_cents) > 0 && Number(l.quantity) > 0
   );
@@ -503,6 +517,8 @@ export function updateDraftInvoice(
   }
   if (!existing.is_draft) return { ok: false, error: 'Only draft invoices can be edited' };
   if (!input.client_id) return { ok: false, error: 'Choose a client' };
+  const updateNeg = negativeLineError(input.lines);
+  if (updateNeg) return { ok: false, error: updateNeg };
   const validLines = (input.lines || []).filter(
     (l) => l.description.trim() && Number(l.unit_price_cents) > 0 && Number(l.quantity) > 0
   );
@@ -1027,6 +1043,8 @@ export function saveBill(
   },
   db: Database.Database = getDb()
 ): { ok: boolean; error?: string; bill?: Bill } {
+  const billNeg = negativeLineError(input.lines);
+  if (billNeg) return { ok: false, error: billNeg };
   const validLines = (input.lines || []).filter(
     (l) => Number(l.unit_price_cents) > 0 && Number(l.quantity) > 0
   );

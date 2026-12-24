@@ -11,6 +11,7 @@ import { FieldRow, Modal, Pill, StatBoxes, Tabs } from '../components/UI';
 import { JobTemplateRow, JobTemplatesModal } from '../components/JobTemplatesModal';
 import { JobFormFields, type JobFormState } from '../components/JobFormFields';
 import { DateField } from '../components/DateField';
+import { NonNegativeInput } from '../components/NonNegativeInput';
 import {
   buildJobSnapshot,
   emptyFieldValues,
@@ -991,12 +992,7 @@ export function JobsPage() {
           {activeJob.status === 0 ? (
             <>
               <FieldRow label="Quote amount">
-                <input
-                  className="in"
-                  type="number"
-                  value={quote}
-                  onChange={(e) => setQuote(e.target.value)}
-                />
+                <NonNegativeInput ariaLabel="Quote amount" value={quote} onValue={setQuote} />
               </FieldRow>
               <p>
                 <label>
@@ -1060,12 +1056,7 @@ export function JobsPage() {
                 onChange={(e) => setReport(e.target.value)}
               />
               <FieldRow label="Job cost ($)">
-                <input
-                  className="in"
-                  type="number"
-                  value={cost}
-                  onChange={(e) => setCost(e.target.value)}
-                />
+                <NonNegativeInput ariaLabel="Job cost" value={cost} onValue={setCost} />
               </FieldRow>
               <p className="mu">Defaults to the total of bills linked to this job.</p>
               <br />
@@ -1091,11 +1082,10 @@ export function JobsPage() {
                 {noCharge ? null : (
                   <>
                     <FieldRow label="Invoice amount">
-                      <input
-                        className="in"
-                        type="number"
+                      <NonNegativeInput
+                        ariaLabel="Invoice amount"
                         value={invoiceAmount}
-                        onChange={(e) => setInvoiceAmount(e.target.value)}
+                        onValue={setInvoiceAmount}
                       />
                     </FieldRow>
                     <p>
@@ -1197,11 +1187,10 @@ export function JobsPage() {
           }
         >
           <FieldRow label="Quote amount">
-            <input
-              className="in"
-              type="number"
+            <NonNegativeInput
+              ariaLabel="Quote amount"
               value={quoteEditAmount}
-              onChange={(e) => setQuoteEditAmount(e.target.value)}
+              onValue={setQuoteEditAmount}
             />
           </FieldRow>
           <p>

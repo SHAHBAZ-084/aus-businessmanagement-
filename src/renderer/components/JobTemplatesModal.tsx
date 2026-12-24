@@ -8,6 +8,7 @@ import {
   normalizeCustomFields,
 } from '../../shared/jobTemplates';
 import { FieldRow, Modal, Segmented } from './UI';
+import { NonNegativeInput } from './NonNegativeInput';
 
 export type JobTemplateRow = {
   id: number;
@@ -162,13 +163,11 @@ export function JobTemplatesModal({
             onChange={(v) => setDraft({ ...draft, default_priority: v })}
           />
           <FieldRow label="Estimated hours">
-            <input
-              className="in"
-              type="number"
-              min={0}
+            <NonNegativeInput
+              ariaLabel="Estimated hours"
               step="0.25"
               value={draft.estimated_hours}
-              onChange={(e) => setDraft({ ...draft, estimated_hours: e.target.value })}
+              onValue={(estimated_hours) => setDraft({ ...draft, estimated_hours })}
             />
           </FieldRow>
           <p>
