@@ -61,6 +61,7 @@ export const ADMIN_ELEVATED_CHANNELS = new Set<string>([
   'portfolio:applyAllFees',
   'portfolio:saveAccount',
   'portfolio:removeAccounts',
+  'contacts:deletePermanent',
   'audit:exportCsv',
 ]);
 

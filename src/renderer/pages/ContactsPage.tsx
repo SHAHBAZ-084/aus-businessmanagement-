@@ -104,6 +104,11 @@ export function ContactsPage() {
   const [leavePreview, setLeavePreview] = useState({ working_days: 0, hours: 0 });
   const [labelItems, setLabelItems] = useState<ListItem[]>([]);
   const [attachments, setAttachments] = useState<Array<{ id: number; file_name: string }>>([]);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteName, setDeleteName] = useState('');
+  const [deleteStep, setDeleteStep] = useState<'admin' | 'name'>('admin');
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const tab = tabs.con || 'All';
   const [page, setPage] = useState(1);
@@ -380,6 +385,20 @@ export function ContactsPage() {
           <button type="button" className="b ol" onClick={() => setContactView({ kind: 'list' })}>
             ← All contacts
           </button>
+          {detail.type === 'Client' ? (
+            <button
+              type="button"
+              className="b ol"
+              onClick={() => {
+                setDeletePassword('');
+                setDeleteName('');
+                setDeleteStep('admin');
+                setDeleteOpen(true);
+              }}
+            >
+              Delete permanently
+            </button>
+          ) : null}
         </div>
         <div className="cl">
           <div>
@@ -740,12 +759,100 @@ export function ContactsPage() {
           </div>
         </div>
 
-        <HistoryPanel
-          businessId={activeBusinessId}
-          title={`${detail.name} history`}
-          lockedContactId={detail.id}
-          showToast={showToast}
-        />
+        {detail.type !== 'Client' && detail.type !== 'Contractor' ? (
+          <HistoryPanel
+            businessId={activeBusinessId}
+            title={`${detail.name} history`}
+            lockedContactId={detail.id}
+            showToast={showToast}
+          />
+        ) : null}
+
+        {deleteOpen ? (
+          <Modal
+            title="Delete permanently"
+            onClose={() => {
+              setDeleteOpen(false);
+              void window.api.auth.clearAdmin();
+            }}
+            width={440}
+            footer={
+              <>
+                <button
+                  type="button"
+                  className="b"
+                  onClick={() => {
+                    setDeleteOpen(false);
+                    void window.api.auth.clearAdmin();
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="b bl"
+                  disabled={deleteBusy}
+                  onClick={() => {
+                    void (async () => {
+                      setDeleteBusy(true);
+                      try {
+                        if (deleteStep === 'admin') {
+                          const login = await window.api.auth.adminLogin(deletePassword);
+                          if (!login?.ok) {
+                            showToast('Wrong admin password.');
+                            return;
+                          }
+                          const check = await window.api.contacts.deletePermanent(detail.id);
+                          if (check.needsConfirm) {
+                            setDeleteStep('name');
+                            return;
+                          }
+                          showToast(check.error || 'Could not delete customer');
+                          setDeleteOpen(false);
+                          void window.api.auth.clearAdmin();
+                          return;
+                        }
+                        const res = await window.api.contacts.deletePermanent(detail.id, deleteName);
+                        if (!res.ok) {
+                          showToast(res.error || 'Could not delete customer');
+                          return;
+                        }
+                        setDeleteOpen(false);
+                        setContactView({ kind: 'list' });
+                        bumpRefresh();
+                        showToast('Customer deleted');
+                        void window.api.auth.clearAdmin();
+                      } finally {
+                        setDeleteBusy(false);
+                      }
+                    })();
+                  }}
+                >
+                  {deleteStep === 'admin' ? 'Continue' : 'Delete permanently'}
+                </button>
+              </>
+            }
+          >
+            {deleteStep === 'admin' ? (
+              <FieldRow label="Admin password">
+                <input
+                  className="in"
+                  type="password"
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                />
+              </FieldRow>
+            ) : (
+              <FieldRow label={`Type ${detail.name} to confirm`}>
+                <input
+                  className="in"
+                  value={deleteName}
+                  onChange={(e) => setDeleteName(e.target.value)}
+                />
+              </FieldRow>
+            )}
+          </Modal>
+        ) : null}
 
         {leaveOpen ? (
           <Modal

@@ -60,7 +60,7 @@ export function JobFormFields({
     <>
       <h2 className="sc">What</h2>
       {templateSelect}
-      <FieldRow label="Summary *">
+      <FieldRow label="Summary">
         <input
           className="in"
           value={form.summary}

@@ -193,7 +193,7 @@ export function JobsPage() {
       due_time: j.due_time || '',
       estimated_hours: j.estimated_hours ? String(j.estimated_hours) : '',
       priority: j.priority,
-      summary: j.summary,
+      summary: j.summary || '',
       description: j.description,
       reported_by: j.reported_by,
       access: j.access,
@@ -259,8 +259,8 @@ export function JobsPage() {
 
   const saveEdit = async () => {
     if (!activeJob) return;
-    if (!form.summary.trim() || !form.property_id) {
-      showToast('Choose a property and type a summary');
+    if (!form.property_id) {
+      showToast('Choose a property');
       return;
     }
     if (!form.access.trim() || !form.reported_by.trim()) {
@@ -382,8 +382,8 @@ export function JobsPage() {
   };
 
   const createJob = async (andOpen = false) => {
-    if (!form.summary.trim() || !form.property_id) {
-      showToast('Choose a property and type a summary');
+    if (!form.property_id) {
+      showToast('Choose a property');
       return;
     }
     if (!form.access.trim() || !form.reported_by.trim()) {
@@ -630,7 +630,7 @@ export function JobsPage() {
               onClick: () => void openJob(j.job_no),
               cells: [
                 j.job_no,
-                j.summary,
+                j.summary || '–',
                 j.property_address?.split(',')[0] || '–',
                 j.client_name || '–',
                 j.assigned_name || <span className="mu">Unassigned</span>,
@@ -754,7 +754,7 @@ export function JobsPage() {
 
       {activeJob && !editOpen ? (
         <Modal
-          title={`Job #${activeJob.job_no} – ${activeJob.summary}`}
+          title={`Job #${activeJob.job_no} – ${activeJob.summary || '–'}`}
           onClose={() => setActiveJob(null)}
           width={640}
           footer={

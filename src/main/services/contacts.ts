@@ -1023,6 +1023,119 @@ export function saveContact(
   return { ok: true, contact: getContact(savedId, db)! };
 }
 
+function countLinked(db: Database.Database, sql: string, ...ids: number[]): number {
+  return (db.prepare(sql).get(...ids) as { n: number }).n;
+}
+
+function linkedRecordSummary(id: number, db: Database.Database): string[] {
+  const parts: Array<[number, string, string]> = [
+    [countLinked(db, 'SELECT COUNT(*) AS n FROM properties WHERE owner_contact_id = ?', id), 'property', 'properties'],
+    [
+      countLinked(db, 'SELECT COUNT(*) AS n FROM jobs WHERE client_id = ? OR assigned_contact_id = ?', id, id),
+      'job',
+      'jobs',
+    ],
+    [
+      (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM tasks
+             WHERE kind = 'task' AND (contact_id = ? OR assignee_contact_id = ?)`
+          )
+          .get(id, id) as { n: number }
+      ).n,
+      'task',
+      'tasks',
+    ],
+    [
+      (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM tasks
+             WHERE kind = 'inspection' AND (contact_id = ? OR assignee_contact_id = ?)`
+          )
+          .get(id, id) as { n: number }
+      ).n,
+      'inspection',
+      'inspections',
+    ],
+    [countLinked(db, 'SELECT COUNT(*) AS n FROM invoices WHERE client_id = ?', id), 'invoice', 'invoices'],
+    [
+      countLinked(db, 'SELECT COUNT(*) AS n FROM repeating_invoices WHERE client_id = ?', id),
+      'repeating invoice',
+      'repeating invoices',
+    ],
+    [countLinked(db, 'SELECT COUNT(*) AS n FROM bills WHERE supplier_id = ?', id), 'bill', 'bills'],
+    [
+      countLinked(
+        db,
+        `SELECT COUNT(*) AS n FROM transactions WHERE contact_id = ? AND type IN ('Receipt', 'Payment')`,
+        id
+      ),
+      'payment',
+      'payments',
+    ],
+    [
+      countLinked(
+        db,
+        `SELECT COUNT(*) AS n FROM transactions WHERE contact_id = ? AND type NOT IN ('Receipt', 'Payment')`,
+        id
+      ),
+      'transaction',
+      'transactions',
+    ],
+    [countLinked(db, 'SELECT COUNT(*) AS n FROM contact_documents WHERE contact_id = ?', id), 'document', 'documents'],
+    [
+      countLinked(db, 'SELECT COUNT(*) AS n FROM contact_attachments WHERE contact_id = ?', id),
+      'attachment',
+      'attachments',
+    ],
+  ];
+  return parts
+    .filter(([n]) => n > 0)
+    .map(([n, one, many]) => `${n} ${n === 1 ? one : many}`);
+}
+
+export function deleteClientPermanently(
+  id: number,
+  confirmName?: string,
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string; needsConfirm?: boolean } {
+  const run = db.transaction(() => {
+    const contact = db
+      .prepare('SELECT id, name, type, business_id FROM contacts WHERE id = ?')
+      .get(id) as { id: number; name: string; type: string; business_id: number } | undefined;
+    if (!contact || contact.type !== 'Client') {
+      return { ok: false, error: 'Customer not found' };
+    }
+    const linked = linkedRecordSummary(id, db);
+    if (linked.length) {
+      return {
+        ok: false,
+        error: `This customer cannot be deleted because they have records: ${linked.join(', ')}.`,
+      };
+    }
+    const balance = computeContactBalanceCents(id, 'Client', db);
+    if (balance !== 0) {
+      return { ok: false, error: 'This customer cannot be deleted because the balance is not zero.' };
+    }
+    const auditLinks = countLinked(db, 'SELECT COUNT(*) AS n FROM audit_log WHERE contact_id = ?', id);
+    if (auditLinks > 0) {
+      return {
+        ok: false,
+        error: 'This customer cannot be deleted because they have records: audit history.',
+      };
+    }
+    if (String(confirmName || '').trim() !== contact.name) {
+      return { ok: false, needsConfirm: true, error: "Type the customer's name to confirm" };
+    }
+    db.prepare('DELETE FROM contacts WHERE id = ? AND type = ?').run(id, 'Client');
+    addAudit(`Admin deleted customer ${contact.name}`, contact.business_id, db);
+    return { ok: true };
+  });
+  return run.immediate();
+}
+
 export function archiveContact(
   id: number,
   archived = true,

@@ -124,6 +124,9 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   handle('contacts:archive', (_e, id: number, archived = true) =>
     contactSvc.archiveContact(id, archived)
   );
+  handle('contacts:deletePermanent', (_e, id: number, confirmName?: string) =>
+    contactSvc.deleteClientPermanently(id, confirmName)
+  );
   handle('contacts:leaveBalances', (_e, id: number) =>
     contactSvc.computeEmployeeLeaveBalances(id)
   );
@@ -482,7 +485,7 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   handle('documents:print', (_e, html: string) => docSvc.printDocumentHtml(html));
   handle(
     'documents:savePdf',
-    (_e, html: string, suggestedName: string, options?: { landscape?: boolean }) =>
+    (_e, html: string, suggestedName: string, options?: { landscape?: boolean; pageNumbers?: boolean }) =>
       docSvc.saveDocumentPdf(html, suggestedName, options)
   );
 

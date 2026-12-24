@@ -10,6 +10,7 @@ import {
   isOverdueDueDate,
   sumDocumentLines,
 } from '../../shared/calc';
+import { nextInvoiceLineDescription } from '../../shared/invoicePresets';
 import {
   Bill,
   Invoice,
@@ -1111,7 +1112,9 @@ function InvoicesView() {
                   type="button"
                   className="b"
                   onClick={() =>
-                    void window.api.documents.savePdf(preview, `invoice-${previewNo}.pdf`)
+                    void window.api.documents.savePdf(preview, `invoice-${previewNo}.pdf`, {
+                      pageNumbers: false,
+                    })
                   }
                 >
                   Save as PDF
@@ -1372,7 +1375,14 @@ function AddInvoiceForm({
   const [properties, setProperties] = useState<Property[]>([]);
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
   const [chartAccounts, setChartAccounts] = useState<
-    Array<{ id: number; number: number; name: string; type: string; mnemonic?: string | null }>
+    Array<{
+      id: number;
+      number: number;
+      name: string;
+      type: string;
+      mnemonic?: string | null;
+      descriptions?: string[];
+    }>
   >([]);
   const [contactMode, setContactMode] = useState<'Owner' | 'Company'>('Owner');
   const [clientId, setClientId] = useState(0);
@@ -1429,6 +1439,16 @@ function AddInvoiceForm({
       if (!editInvoiceNumber && income[0] && !chartAccountId) {
         setChartAccountId(income[0].id);
         setChartAccountLabel(chartCategoryLabel(income[0]));
+        const presets = income[0].descriptions || [];
+        if (presets[0]) {
+          setLines((ls) =>
+            ls.map((line) =>
+              line.description.trim()
+                ? line
+                : { ...line, description: nextInvoiceLineDescription('', [], presets) }
+            )
+          );
+        }
       }
       const gst = t.find((x) => x.name === 'GST') || t[0];
       if (gst && !editInvoiceNumber) setLines((ls) => ls.map((l) => ({ ...l, tax_code_id: gst.id })));
@@ -1626,8 +1646,21 @@ function AddInvoiceForm({
             placeholder="Search chart of accounts by code or name…"
             loadPage={loadChartAccounts}
             onChange={(id, item) => {
-              setChartAccountId(id ? Number(id) : 0);
+              const nextId = id ? Number(id) : 0;
+              const previous = chartAccounts.find((account) => account.id === chartAccountId);
+              const next = chartAccounts.find((account) => account.id === nextId);
+              setChartAccountId(nextId);
               setChartAccountLabel(item?.label || '');
+              setLines((ls) =>
+                ls.map((line) => ({
+                  ...line,
+                  description: nextInvoiceLineDescription(
+                    line.description,
+                    previous?.descriptions || [],
+                    next?.descriptions || []
+                  ),
+                }))
+              );
             }}
           />
         </FieldRow>
@@ -1688,15 +1721,25 @@ function AddInvoiceForm({
           </div>
           {lines.map((l, i) => (
             <div className="inv-line" key={i}>
-              <input
-                className="in"
-                value={l.description}
-                onChange={(e) => {
-                  const next = [...lines];
-                  next[i] = { ...l, description: e.target.value };
-                  setLines(next);
-                }}
-              />
+              <div>
+                <input
+                  className="in"
+                  value={l.description}
+                  list={`invoice-line-presets-${i}`}
+                  onChange={(e) => {
+                    const next = [...lines];
+                    next[i] = { ...l, description: e.target.value };
+                    setLines(next);
+                  }}
+                />
+                <datalist id={`invoice-line-presets-${i}`}>
+                  {(
+                    chartAccounts.find((account) => account.id === chartAccountId)?.descriptions || []
+                  ).map((preset) => (
+                    <option key={preset} value={preset} />
+                  ))}
+                </datalist>
+              </div>
               <NonNegativeInput
                 ariaLabel="Quantity"
                 value={l.quantity}
@@ -1757,7 +1800,9 @@ function AddInvoiceForm({
             setLines([
               ...lines,
               {
-                description: '',
+                description:
+                  chartAccounts.find((account) => account.id === chartAccountId)?.descriptions?.[0] ||
+                  '',
                 quantity: 1,
                 unit_price: '',
                 tax_code_id: taxCodes.find((t) => t.name === 'GST')?.id || 0,
@@ -2330,7 +2375,7 @@ function AddBillForm({
         b.job_no ? window.api.jobs.get(b.job_no) : Promise.resolve(null),
       ]);
       setSupplierLabel(supplier ? contactPickerLabel(supplier) : '');
-      setJobLabel(job ? `#${job.job_no} ${job.summary}` : '');
+      setJobLabel(job ? `#${job.job_no} ${job.summary || '–'}` : '');
       setRef(b.reference);
       setTaxInc(b.price_mode !== 'exclusive');
       const line = b.lines?.[0];

@@ -118,6 +118,10 @@ interface WindowApi {
       };
     } | null>;
     archive: (id: number, archived?: boolean) => Promise<OkResult>;
+    deletePermanent: (
+      id: number,
+      confirmName?: string
+    ) => Promise<OkResult<{ needsConfirm?: boolean }>>;
     leaveBalances: (
       id: number
     ) => Promise<Array<{ leave_type_name: string; hours: number }>>;
@@ -552,7 +556,7 @@ interface WindowApi {
     savePdf: (
       html: string,
       suggestedName: string,
-      options?: { landscape?: boolean }
+      options?: { landscape?: boolean; pageNumbers?: boolean }
     ) => Promise<OkResult<{ canceled?: boolean }>>;
   };
   templates: {

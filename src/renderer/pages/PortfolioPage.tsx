@@ -207,6 +207,7 @@ function ChartView() {
       system: number;
       description: string;
       mnemonic?: string | null;
+      descriptions?: string[];
     }>
   >([]);
   const [selected, setSelected] = useState<number[]>([]);
@@ -221,6 +222,8 @@ function ChartView() {
     hidden: 'No',
     description: '',
     mnemonic: '',
+    descriptions: [] as string[],
+    newDescription: '',
   };
   const [form, setForm] = useState(emptyForm);
 
@@ -251,11 +254,51 @@ function ChartView() {
       hidden: a.hidden ? 'Yes' : 'No',
       description: a.description || '',
       mnemonic: a.mnemonic || '',
+      descriptions: [...(a.descriptions || [])],
+      newDescription: '',
     });
     setOpen(true);
   };
 
+  const addPreset = () => {
+    const text = form.newDescription.trim();
+    if (!text) {
+      showToast('Description cannot be empty');
+      return;
+    }
+    if (form.descriptions.some((item) => item.toLowerCase() === text.toLowerCase())) {
+      showToast('That description is already on this account');
+      return;
+    }
+    setForm({ ...form, descriptions: [...form.descriptions, text], newDescription: '' });
+  };
+
+  const movePreset = (index: number, direction: -1 | 1) => {
+    const next = [...form.descriptions];
+    const target = index + direction;
+    if (target < 0 || target >= next.length) return;
+    const current = next[index];
+    next[index] = next[target];
+    next[target] = current;
+    setForm({ ...form, descriptions: next });
+  };
+
   const saveAccount = async () => {
+    const pending = form.newDescription.trim();
+    const descriptions = pending ? [...form.descriptions, pending] : form.descriptions;
+    if (descriptions.some((item) => !item.trim())) {
+      showToast('Description cannot be empty');
+      return;
+    }
+    const seen = new Set<string>();
+    for (const item of descriptions) {
+      const key = item.trim().toLowerCase();
+      if (seen.has(key)) {
+        showToast('That description is already on this account');
+        return;
+      }
+      seen.add(key);
+    }
     const res = await window.api.portfolio.saveAccount({
       id: editId || undefined,
       business_id: activeBusinessId,
@@ -267,6 +310,7 @@ function ChartView() {
       hidden: form.hidden === 'Yes' ? 1 : 0,
       description: form.description,
       mnemonic: form.mnemonic,
+      descriptions: descriptions.map((item) => item.trim()),
       system: 0,
     });
     if (!res?.ok) {
@@ -436,6 +480,61 @@ function ChartView() {
               onChange={(e) => setForm({ ...form, description: e.target.value })}
             />
           </FieldRow>
+          <b>Invoice descriptions</b>
+          <p className="mu">The first description is the default on Add invoice.</p>
+          {form.descriptions.map((item, index) => (
+            <div className="row" key={index} style={{ marginTop: 6 }}>
+              <input
+                className="in"
+                value={item}
+                aria-label={`Invoice description ${index + 1}`}
+                onChange={(e) => {
+                  const next = [...form.descriptions];
+                  next[index] = e.target.value;
+                  setForm({ ...form, descriptions: next });
+                }}
+              />
+              <button
+                type="button"
+                className="b ol"
+                disabled={index === 0}
+                onClick={() => movePreset(index, -1)}
+              >
+                Up
+              </button>
+              <button
+                type="button"
+                className="b ol"
+                disabled={index === form.descriptions.length - 1}
+                onClick={() => movePreset(index, 1)}
+              >
+                Down
+              </button>
+              <button
+                type="button"
+                className="b ol"
+                onClick={() =>
+                  setForm({
+                    ...form,
+                    descriptions: form.descriptions.filter((_, i) => i !== index),
+                  })
+                }
+              >
+                Remove
+              </button>
+            </div>
+          ))}
+          <div className="row" style={{ marginTop: 6 }}>
+            <input
+              className="in"
+              placeholder="Add a description"
+              value={form.newDescription}
+              onChange={(e) => setForm({ ...form, newDescription: e.target.value })}
+            />
+            <button type="button" className="b ol" onClick={addPreset}>
+              Add
+            </button>
+          </div>
         </Modal>
       ) : null}
     </>

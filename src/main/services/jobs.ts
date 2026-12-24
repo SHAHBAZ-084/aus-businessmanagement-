@@ -420,8 +420,8 @@ export function createJob(
   db: Database.Database = getDb()
 ): { ok: boolean; error?: string; job?: Job; warnings?: string[] } {
   const summary = (input.summary || '').trim();
-  if (!input.property_id || !summary) {
-    return { ok: false, error: 'Choose a property and type a summary' };
+  if (!input.property_id) {
+    return { ok: false, error: 'Choose a property' };
   }
   const access =
     input.access === undefined || input.access === null ? 'Client' : String(input.access).trim();
@@ -437,7 +437,7 @@ export function createJob(
     .get(input.property_id) as
     | { id: number; business_id: number; owner_contact_id: number }
     | undefined;
-  if (!prop) return { ok: false, error: 'Choose a property and type a summary' };
+  if (!prop) return { ok: false, error: 'Choose a property' };
   const dueTimeNorm = normalizeJobDueTime(input.due_date, input.due_time);
   if (!dueTimeNorm.ok) return { ok: false, error: dueTimeNorm.error };
 
@@ -1251,8 +1251,7 @@ export function updateJob(
   const job = getJob(jobNo, db);
   if (!job) return { ok: false, error: 'Job not found' };
   if (job.status === 5 || job.status === 7) return { ok: false, error: 'This job is closed' };
-  const summary = (input.summary ?? job.summary).trim();
-  if (!summary) return { ok: false, error: 'Type a summary' };
+  const summary = (input.summary ?? job.summary ?? '').trim();
   const access = (input.access ?? job.access).trim();
   const reportedBy = (input.reported_by ?? job.reported_by).trim();
   if (!access || !reportedBy) return { ok: false, error: 'Choose access and who reported the job' };
@@ -1268,7 +1267,7 @@ export function updateJob(
   const prop = db
     .prepare('SELECT id, owner_contact_id FROM properties WHERE id = ?')
     .get(propertyId) as { id: number; owner_contact_id: number } | undefined;
-  if (!prop) return { ok: false, error: 'Choose a property and type a summary' };
+  if (!prop) return { ok: false, error: 'Choose a property' };
   const assigned =
     input.assigned_contact_id === undefined ? job.assigned_contact_id : input.assigned_contact_id;
   const nextDueDate = input.due_date === undefined ? job.due_date : input.due_date;

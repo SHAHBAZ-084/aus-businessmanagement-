@@ -6,6 +6,7 @@ import { ChartAccount, Fee, TemplateRecord } from '../../shared/types';
 import { getTodayISO } from '../../shared/calc';
 import { addAudit } from './audit';
 import { isNegativeTypedValue } from '../../shared/nonNegative';
+import { normalizeAccountDescriptions } from '../../shared/invoicePresets';
 
 function feeSelectSql(): string {
   return `SELECT f.id, f.business_id, f.name, f.charging, f.type, f.value_cents, f.price_mode,
@@ -102,21 +103,68 @@ export function applyAllFees(businessId: number, db: Database.Database = getDb()
   return { ok: true };
 }
 
+function descriptionsByAccount(
+  businessId: number,
+  db: Database.Database
+): Map<number, string[]> {
+  const rows = db
+    .prepare(
+      `SELECT account_id, description
+       FROM chart_account_descriptions
+       WHERE business_id = ?
+       ORDER BY sort ASC, id ASC`
+    )
+    .all(businessId) as Array<{ account_id: number; description: string }>;
+  const map = new Map<number, string[]>();
+  for (const row of rows) {
+    const list = map.get(row.account_id) || [];
+    list.push(row.description);
+    map.set(row.account_id, list);
+  }
+  return map;
+}
+
+function replaceAccountDescriptions(
+  businessId: number,
+  accountId: number,
+  descriptions: string[],
+  db: Database.Database
+): void {
+  db.prepare('DELETE FROM chart_account_descriptions WHERE account_id = ? AND business_id = ?').run(
+    accountId,
+    businessId
+  );
+  const insert = db.prepare(
+    `INSERT INTO chart_account_descriptions (business_id, account_id, description, sort)
+     VALUES (?, ?, ?, ?)`
+  );
+  descriptions.forEach((description, index) => {
+    insert.run(businessId, accountId, description, index);
+  });
+}
+
 export function listChartAccounts(
   businessId: number,
   db: Database.Database = getDb()
 ): ChartAccount[] {
-  return db
+  const rows = db
     .prepare('SELECT * FROM chart_accounts WHERE business_id = ? ORDER BY number ASC, id ASC')
     .all(businessId) as ChartAccount[];
+  const descriptions = descriptionsByAccount(businessId, db);
+  return rows.map((row) => ({ ...row, descriptions: descriptions.get(row.id) || [] }));
 }
 
 export function saveChartAccount(
-  input: Partial<ChartAccount> & { business_id: number },
+  input: Partial<ChartAccount> & { business_id: number; descriptions?: string[] },
   db: Database.Database = getDb()
 ): { ok: boolean; error?: string; account?: ChartAccount } {
   const name = (input.name || '').trim();
   if (!name) return { ok: false, error: 'Type an account name' };
+  const presets =
+    input.descriptions === undefined
+      ? null
+      : normalizeAccountDescriptions(input.descriptions);
+  if (presets && !presets.ok) return { ok: false, error: presets.error };
   const number = Number(input.number || 0);
   const type = input.type || 'Expense';
   const taxMode = input.tax_mode || 'Inclusive';
@@ -169,8 +217,9 @@ export function saveChartAccount(
          WHERE business_id = ? AND (chart_account_id = ? OR chart_account = ?)`
       ).run(name, input.business_id, input.id, previous.name);
     }
+    if (presets) replaceAccountDescriptions(input.business_id, input.id, presets.descriptions, db);
     addAudit(`Admin updated account ${name}`, input.business_id, db);
-    const account = db.prepare('SELECT * FROM chart_accounts WHERE id = ?').get(input.id) as ChartAccount;
+    const account = listChartAccounts(input.business_id, db).find((row) => row.id === input.id);
     return { ok: true, account };
   }
 
@@ -181,8 +230,9 @@ export function saveChartAccount(
     )
     .run(input.business_id, number, name, type, taxMode, category, hidden, description, mnemonic);
   const newId = Number(res.lastInsertRowid);
+  if (presets) replaceAccountDescriptions(input.business_id, newId, presets.descriptions, db);
   addAudit(`Admin added account ${name}`, input.business_id, db);
-  const account = db.prepare('SELECT * FROM chart_accounts WHERE id = ?').get(newId) as ChartAccount;
+  const account = listChartAccounts(input.business_id, db).find((row) => row.id === newId);
   return { ok: true, account };
 }
 

@@ -39,7 +39,17 @@ function renderLogoHtml(biz: Business, heightPx: number): string {
   if (biz.logo_data_url) {
     return `<img src="${biz.logo_data_url}" alt="${escapeHtml(biz.name)}" style="height:${heightPx}px;max-width:${heightPx * 4}px;object-fit:contain">`;
   }
-  return `<span style="display:inline-block;font-weight:800;font-size:${Math.round(heightPx * 0.28)}px">${escapeHtml(biz.name || 'Business')}</span>`;
+  const initials =
+    biz.name.length <= 4
+      ? biz.name
+      : biz.name
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((w) => w[0])
+          .join('')
+          .slice(0, 4)
+          .toUpperCase();
+  return `<span style="display:inline-block;font-weight:800;letter-spacing:2px;color:#1f7f6e;border:3px solid #1f7f6e;border-radius:6px;padding:0 10px;line-height:1.25;font-size:${Math.round(heightPx * 0.6)}px">${escapeHtml(initials || 'BIZ')}</span>`;
 }
 
 function applyTemplatePlaceholders(
@@ -174,12 +184,7 @@ export function renderInvoiceHtml(
           : inv.gst_cents === 0 && !isTaxIncluded
             ? 'Excludes taxes'
             : '';
-      return `${renderDocumentHeader({
-        branch: biz,
-        title: 'TAX INVOICE',
-        detail: `Invoice ${inv.number}`,
-        generatedDate: getTodayISO(),
-      })}${applyTemplatePlaceholders(
+      return applyTemplatePlaceholders(
         tplHtml,
         {
           'business.name': biz.name,
@@ -211,7 +216,7 @@ export function renderInvoiceHtml(
             amount: formatMoney(l.net_cents),
           })),
         }
-      )}`;
+      );
     }
   }
 
@@ -243,29 +248,29 @@ export function renderInvoiceHtml(
   const rateLabel = rates.length === 1 ? `GST %${rates[0]}` : `GST %${settings.gst_pct}`;
   const partialPayRows = invoiceIsPartiallyPaid(inv)
     ? `
-        <tr><td colspan="3" class="r">Paid to date</td><td class="r">${formatMoney(invoicePaidCents(inv))}</td></tr>
-        <tr><td colspan="3" class="r"><b>Balance due</b></td><td class="r"><b>${formatMoney(invoiceBalanceCents(inv))}</b></td></tr>`
+        <tr><td class="tot-gap"></td><td colspan="2" class="r">Paid to date</td><td class="r">${formatMoney(invoicePaidCents(inv))}</td></tr>
+        <tr><td class="tot-gap"></td><td colspan="2" class="r"><b>Balance due</b></td><td class="r"><b>${formatMoney(invoiceBalanceCents(inv))}</b></td></tr>`
     : '';
   let totalsHtml = '';
   if (inv.gst_cents > 0 && (isTaxIncluded ? settings.show_gst_on_docs : true)) {
     totalsHtml = `
       <table class="tot-table">
-        <tr><td colspan="3" class="r">Subtotal</td><td class="r">${formatMoney(inv.net_cents)}</td></tr>
-        <tr><td colspan="3" class="r">${rateLabel}</td><td class="r">${formatMoney(inv.gst_cents)}</td></tr>
-        <tr><td colspan="3" class="r"><b>Total</b></td><td class="r"><b>${formatMoney(inv.total_cents)}</b></td></tr>${partialPayRows}
+        <tr><td class="tot-gap"></td><td colspan="2" class="r">Subtotal</td><td class="r">${formatMoney(inv.net_cents)}</td></tr>
+        <tr><td class="tot-gap"></td><td colspan="2" class="r">${rateLabel}</td><td class="r">${formatMoney(inv.gst_cents)}</td></tr>
+        <tr><td class="tot-gap"></td><td colspan="2" class="r"><b>Total</b></td><td class="r"><b>${formatMoney(inv.total_cents)}</b></td></tr>${partialPayRows}
       </table>
     `;
   } else if (!isTaxIncluded && inv.gst_cents === 0) {
     totalsHtml = `
       <table class="tot-table">
-        <tr><td colspan="3" class="r" style="color:#666;font-size:12px">Excludes taxes</td><td class="r"></td></tr>
-        <tr><td colspan="3" class="r"><b>Total</b></td><td class="r"><b>${formatMoney(inv.total_cents)}</b></td></tr>${partialPayRows}
+        <tr><td class="tot-gap"></td><td colspan="2" class="r" style="color:#666;font-size:12px">Excludes taxes</td><td class="r"></td></tr>
+        <tr><td class="tot-gap"></td><td colspan="2" class="r"><b>Total</b></td><td class="r"><b>${formatMoney(inv.total_cents)}</b></td></tr>${partialPayRows}
       </table>
     `;
   } else {
     totalsHtml = `
       <table class="tot-table">
-        <tr><td colspan="3" class="r"><b>Total</b></td><td class="r"><b>${formatMoney(inv.total_cents)}</b></td></tr>${partialPayRows}
+        <tr><td class="tot-gap"></td><td colspan="2" class="r"><b>Total</b></td><td class="r"><b>${formatMoney(inv.total_cents)}</b></td></tr>${partialPayRows}
       </table>
     `;
   }
@@ -296,12 +301,17 @@ export function renderInvoiceHtml(
     settings.show_job_no_on_invoices && inv.job_no ? ` (Job #${inv.job_no})` : '';
 
   return `<div class="pp">
-    ${renderDocumentHeader({
-      branch: biz,
-      title: 'TAX INVOICE',
-      detail: `Invoice ${inv.number}${inv.property_building ? ` · ${inv.property_building}` : ''}`,
-      generatedDate: getTodayISO(),
-    })}
+    <div class="inv-top">
+      <div class="inv-top-left">
+        <div class="tt">TAX INVOICE</div>
+        ${inv.property_building ? `<div class="sb">${escapeHtml(inv.property_building)}</div>` : ''}
+      </div>
+      <div class="ri">
+        <div class="inv-logo">${renderLogoHtml(biz, 96)}</div>
+        <div><b>${escapeHtml(biz.name)}</b></div>
+        <div>${escapeHtml(biz.address)}</div>
+      </div>
+    </div>
     <div class="inv-party">
       <p class="inv-to">To<br><b>${escapeHtml(inv.client_name || '')}${
     shortProp ? ` – ${escapeHtml(shortProp)}` : ''
@@ -634,6 +644,8 @@ function wrapPrintHtml(innerHtml: string, landscape = false): string {
   .pp .tot-table { width: 100%; border-collapse: collapse; margin: 0 0 8px; }
   .pp .tot-table td { padding: 6px 4px; border-top: 1px solid #888; vertical-align: baseline; }
   .pp .tot-table tr:first-child td { border-top: 1px solid #888; }
+  .pp .tot-table td.tot-gap { width: 50%; padding-left: 0; padding-right: 0; }
+  .pp .tot-table tr + tr td.tot-gap { border-top-color: transparent; }
   .pp.ps { font-family: Arial, Helvetica, sans-serif; font-size: 12px; }
   .pp.ps .pbx { float: right; width: 46%; background: #f4f4f4; padding: 12px 14px; font-size: 12.5px; }
   .pp.ps .pbx b { display: block; margin-bottom: 6px; font-size: 13.5px; }
@@ -791,9 +803,10 @@ export async function printDocumentHtml(html: string): Promise<{ ok: boolean }> 
 export async function saveDocumentPdf(
   html: string,
   suggestedName: string,
-  options?: { landscape?: boolean }
+  options?: { landscape?: boolean; pageNumbers?: boolean }
 ): Promise<{ ok: boolean; filePath?: string; canceled?: boolean }> {
   const landscape = Boolean(options?.landscape);
+  const pageNumbers = options?.pageNumbers !== false;
   const res = await dialog.showSaveDialog({
     title: 'Save as PDF',
     defaultPath: suggestedName,
@@ -808,11 +821,14 @@ export async function saveDocumentPdf(
       pageSize: 'A4',
       landscape,
       printBackground: true,
-      displayHeaderFooter: true,
+      displayHeaderFooter: pageNumbers,
       headerTemplate: '<span></span>',
-      footerTemplate:
-        '<div style="width:100%;font-size:9px;color:#444;text-align:center;padding:0 12mm;"><span class="pageNumber"></span> / <span class="totalPages"></span></div>',
-      margins: { top: 0.55, bottom: 0.7, left: 0.5, right: 0.5 },
+      footerTemplate: pageNumbers
+        ? '<div style="width:100%;font-size:9px;color:#444;text-align:center;padding:0 12mm;"><span class="pageNumber"></span> / <span class="totalPages"></span></div>'
+        : '<span></span>',
+      margins: pageNumbers
+        ? { top: 0.55, bottom: 0.7, left: 0.5, right: 0.5 }
+        : { top: 0.59, bottom: 0.59, left: 0.59, right: 0.59 },
     });
     fs.writeFileSync(res.filePath, pdfBuf);
     return { ok: true, filePath: res.filePath };

@@ -490,6 +490,11 @@ h2.sc {
   min-width: 0;
 }
 
+.inv-line > div > .in {
+  width: 100%;
+  min-width: 0;
+}
+
 .inv-line .sg {
   margin: 0;
 }
@@ -1131,6 +1136,16 @@ a.lk,
   padding: 6px 4px;
   border-top: 1px solid #888;
   vertical-align: baseline;
+}
+
+.pp .tot-table td.tot-gap {
+  width: 50%;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.pp .tot-table tr + tr td.tot-gap {
+  border-top-color: transparent;
 }
 
 .pp.ps {

@@ -73,6 +73,8 @@ const api = {
     folio: (id: number) => ipcRenderer.invoke('contacts:folio', id),
     archive: (id: number, archived = true) =>
       ipcRenderer.invoke('contacts:archive', id, archived),
+    deletePermanent: (id: number, confirmName?: string) =>
+      ipcRenderer.invoke('contacts:deletePermanent', id, confirmName),
     leaveBalances: (id: number) => ipcRenderer.invoke('contacts:leaveBalances', id),
     addAttachment: (id: number, fileName: string, fileBytes: Uint8Array) =>
       ipcRenderer.invoke('contacts:addAttachment', id, fileName, fileBytes),
@@ -314,7 +316,7 @@ const api = {
     renderPayslipObj: (payslip: Payslip, templateName?: string) =>
       ipcRenderer.invoke('documents:renderPayslipObj', payslip, templateName),
     print: (html: string) => ipcRenderer.invoke('documents:print', html),
-    savePdf: (html: string, suggestedName: string, options?: { landscape?: boolean }) =>
+    savePdf: (html: string, suggestedName: string, options?: { landscape?: boolean; pageNumbers?: boolean }) =>
       ipcRenderer.invoke('documents:savePdf', html, suggestedName, options),
   },
   templates: {

@@ -456,6 +456,7 @@ export interface ChartAccount {
   system: number;
   description: string;
   mnemonic?: string | null;
+  descriptions?: string[];
 }
 
 export interface TemplateRecord {

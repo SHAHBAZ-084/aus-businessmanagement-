@@ -386,7 +386,7 @@ export function runReport(
           cells: [
             Number(j.job_no),
             String(j.property_address || '–').split(',')[0],
-            String(j.summary),
+            String(j.summary || '–'),
             String(j.assigned_name || 'Unassigned'),
             formatJobDue(j.due_date as string | null, j.due_time as string | null),
             JOB_STATUSES[Number(j.status)],
@@ -405,7 +405,7 @@ export function runReport(
         cells: [
           String(j.assigned_name || 'Unassigned'),
           Number(j.job_no),
-          String(j.summary),
+          String(j.summary || '–'),
           formatJobDue(j.due_date as string | null, j.due_time as string | null),
           JOB_STATUSES[Number(j.status)],
           formatMoney(Number(j.quote_total_cents || 0)),
@@ -994,7 +994,7 @@ export function runReport(
         return {
           cells: [
             Number(j.job_no),
-            String(j.summary),
+            String(j.summary || '–'),
             formatMoney(price),
             formatMoney(cost),
             formatMoney(price - cost),
@@ -1083,6 +1083,7 @@ export function runCustomReport(
       )
       .all(businessId) as Array<Record<string, unknown>>;
     rawRows.forEach((r) => {
+      r.Summary = String(r.Summary || '–');
       r.Status = JOB_STATUSES[Number(r.StatusCode)];
       r.Due = formatJobDue(String(r.Due || ''), String(r.DueTime || ''));
       delete r.DueTime;

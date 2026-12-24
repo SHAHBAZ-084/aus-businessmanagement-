@@ -100,7 +100,7 @@ export function makeJobLoadPage(
     return {
       rows: page.rows.map((j) => ({
         id: j.job_no,
-        label: `#${j.job_no} ${j.summary}`,
+        label: `#${j.job_no} ${j.summary || '–'}`,
       })),
       nextCursor: page.nextCursor,
     };
