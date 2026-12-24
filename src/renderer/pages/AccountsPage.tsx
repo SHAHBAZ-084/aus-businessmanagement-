@@ -2018,7 +2018,7 @@ function BillsView() {
           '',
           'Paid',
           'Bill #',
-          'Supplier',
+          'Contractor',
           'Property',
           'Ref',
           'Priority',
@@ -2187,7 +2187,7 @@ function BillsView() {
                 <td>{detailBill.bill_no}</td>
               </tr>
               <tr>
-                <td>Supplier</td>
+                <td>Contractor</td>
                 <td>{detailBill.supplier_name || '–'}</td>
               </tr>
               <tr>
@@ -2452,11 +2452,11 @@ function AddBillForm({
         <FieldRow label="Due date">
           <DateField ariaLabel="Due date" value={dueDate} onChange={setDueDate} />
         </FieldRow>
-        <FieldRow label="Supplier">
+        <FieldRow label="Contractor">
           <AsyncSelect
             value={supplierId || null}
             selectedLabel={supplierLabel}
-            placeholder="Search suppliers…"
+            placeholder="Search contractors…"
             loadPage={loadSuppliers}
             onChange={(id, item) => {
               setSupplierId(id ? Number(id) : 0);

@@ -52,7 +52,7 @@ const DATASET_COLUMNS: Record<ReportDataset, string[]> = {
   Jobs: ['Job #', 'Summary', 'Property', 'Client', 'Assigned', 'Due', 'Priority', 'Status', 'Quote'],
   Tasks: ['Task #', 'Summary', 'Assigned', 'Due', 'Priority', 'Status'],
   Invoices: ['Invoice #', 'Client', 'Ref', 'Issued', 'Due', 'Paid', 'Total'],
-  Bills: ['Bill #', 'Supplier', 'Ref', 'Due', 'Detail', 'Priority', 'Amount'],
+  Bills: ['Bill #', 'Contractor', 'Ref', 'Due', 'Detail', 'Priority', 'Amount'],
   Transactions: ['Audit #', 'Date', 'Ref', 'Type', 'Summary', 'Amount'],
   Contacts: ['Folio', 'Name', 'Type', 'Phone', 'Email'],
   Payslips: ['#', 'Employee', 'Period Start', 'Period End', 'Date Paid', 'Gross', 'Tax', 'Super', 'Net'],

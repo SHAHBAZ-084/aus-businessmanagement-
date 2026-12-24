@@ -563,7 +563,7 @@ export function renderDocumentByKind(
       detail: b.reference ? `Reference ${b.reference}` : '',
       generatedDate: getTodayISO(),
     })}
-      <p><b>Supplier:</b> ${escapeHtml(b.supplier_name || '')}<br>
+      <p><b>Contractor:</b> ${escapeHtml(b.supplier_name || '')}<br>
       <b>Reference:</b> ${escapeHtml(b.reference)}<br>
       <b>Created:</b> ${formatDateAU(b.created_date)} &nbsp; <b>Due:</b> ${formatDueDate(b.due_date)}</p>
       <table>

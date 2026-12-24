@@ -549,7 +549,7 @@ export function runReport(
       return {
         key: reportKey,
         title: 'Bills - Unpaid',
-        columns: ['Number', 'Supplier', 'Property', 'Due', 'Detail', '>Amount'],
+        columns: ['Number', 'Contractor', 'Property', 'Due', 'Detail', '>Amount'],
         rows: page.map((b) => ({
           cells: [
             `#${b.bill_no}`,
@@ -569,7 +569,7 @@ export function runReport(
       return {
         key: reportKey,
         title: 'Bills - Paid',
-        columns: ['Number', 'Supplier', 'Paid', 'Detail', '>Amount'],
+        columns: ['Number', 'Contractor', 'Paid', 'Detail', '>Amount'],
         rows: page.map((b) => ({
           cells: [
             `#${b.bill_no}`,
@@ -587,7 +587,7 @@ export function runReport(
     return {
       key: reportKey,
       title: 'Bills',
-      columns: ['Number', 'Supplier', 'Property', 'Ref', 'Due', 'Detail', 'Status', '>Amount'],
+      columns: ['Number', 'Contractor', 'Property', 'Ref', 'Due', 'Detail', 'Status', '>Amount'],
       rows: page.map((b) => ({
         cells: [
           `#${b.bill_no}`,
@@ -1123,7 +1123,7 @@ export function runCustomReport(
   } else if (definition.dataset === 'Bills') {
     rawRows = db
       .prepare(
-        `SELECT b.bill_no AS "Bill #", c.name AS "Supplier", b.reference AS "Ref", b.due_date AS "Due",
+        `SELECT b.bill_no AS "Bill #", c.name AS "Contractor", b.reference AS "Ref", b.due_date AS "Due",
                 b.details AS "Detail", b.priority AS "Priority", b.total_cents AS "Amount"
          FROM bills b LEFT JOIN contacts c ON c.id = b.supplier_id WHERE b.business_id = ?`
       )

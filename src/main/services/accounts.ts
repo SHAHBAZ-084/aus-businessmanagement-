@@ -1033,7 +1033,7 @@ export function saveBill(
   if (validLines.length === 0) {
     return { ok: false, error: 'Enter an amount above 0' };
   }
-  if (!input.supplier_id) return { ok: false, error: 'Choose a supplier' };
+  if (!input.supplier_id) return { ok: false, error: 'Choose a contractor' };
 
   if (input.replace_bill_no) {
     const previous = db
