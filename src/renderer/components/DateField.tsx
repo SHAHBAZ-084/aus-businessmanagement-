@@ -32,9 +32,16 @@ export function DateField({
     if (parsed.iso !== (value || '')) onChange(parsed.iso);
   };
 
+  const openPicker = () => {
+    const picker = pickerRef.current;
+    if (!picker || disabled) return;
+    if (typeof picker.showPicker === 'function') picker.showPicker();
+    else picker.click();
+  };
+
   return (
-    <div style={{ display: 'inline-flex', flexDirection: 'column', gap: 4, minWidth: 150 }}>
-      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+    <div className="date-field">
+      <div className="date-field-box">
         <input
           className="in"
           aria-label={ariaLabel || 'Date'}
@@ -52,24 +59,24 @@ export function DateField({
               commit(text);
             }
           }}
-          style={{ width: 110 }}
         />
         <button
           type="button"
-          className="b ol"
+          className="date-field-btn"
           disabled={disabled}
           aria-label="Open calendar"
-          onClick={() => {
-            const picker = pickerRef.current;
-            if (!picker) return;
-            if (typeof picker.showPicker === 'function') picker.showPicker();
-            else picker.click();
-          }}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={openPicker}
         >
-          Calendar
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="16" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+            <path d="M3 10h18" fill="none" stroke="currentColor" strokeWidth="1.8" />
+            <path d="M8 3v4M16 3v4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          </svg>
         </button>
         <input
           ref={pickerRef}
+          className="date-field-picker"
           type="date"
           tabIndex={-1}
           aria-hidden="true"
@@ -79,10 +86,13 @@ export function DateField({
             setError('');
             onChange(e.target.value);
           }}
-          style={{ position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}
         />
       </div>
-      {error ? <span className="mu" style={{ color: '#b42318' }}>{error}</span> : null}
+      {error ? (
+        <span className="mu" style={{ color: '#b42318' }}>
+          {error}
+        </span>
+      ) : null}
     </div>
   );
 }

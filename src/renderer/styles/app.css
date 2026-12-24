@@ -361,6 +361,11 @@ h2.sc {
   min-width: 120px;
 }
 
+.flt .date-field .in {
+  width: 100%;
+  min-width: 0;
+}
+
 .flt input[type='date'] {
   width: 150px;
 }
@@ -537,6 +542,54 @@ h2.sc {
   color: var(--tx);
   width: 100%;
   font: inherit;
+}
+
+.date-field {
+  width: 100%;
+}
+
+.date-field-box {
+  position: relative;
+  width: 100%;
+}
+
+.date-field .in {
+  width: 100%;
+  padding-right: 34px;
+}
+
+.date-field-btn {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 2px;
+  background: transparent;
+  color: var(--mu);
+  cursor: pointer;
+}
+
+.date-field-btn:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.date-field-picker {
+  position: absolute;
+  right: 8px;
+  bottom: 4px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.flt .date-field {
+  width: 150px;
 }
 
 .in::placeholder {
