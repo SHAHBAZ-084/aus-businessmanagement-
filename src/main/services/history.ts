@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import { getDb } from '../db';
-import { formatDateAU, getTodayISO } from '../../shared/calc';
+import { formatJobDue, getNowHHMM, getTodayISO } from '../../shared/calc';
 import { getBusiness } from './businesses';
 import { renderDocumentHeader } from '../../shared/printLayout';
 import { escapeCsvCell } from '../../shared/csv';
@@ -76,7 +76,7 @@ function historySql(
       `SELECT 'job' AS kind, j.job_no AS no, ${JOB_DATE} AS date, j.summary,
               j.property_id, IFNULL(p.address, '') AS property_address,
               j.assigned_contact_id AS person_id, IFNULL(a.name, 'Unassigned') AS person_name,
-              j.status
+              j.status, CASE WHEN IFNULL(j.due_date, '') <> '' THEN IFNULL(j.due_time, '') ELSE '' END AS due_time
        FROM jobs j
        LEFT JOIN properties p ON p.id = j.property_id
        LEFT JOIN contacts a ON a.id = j.assigned_contact_id
@@ -116,7 +116,7 @@ function historySql(
               t.property_id, IFNULL(p.address, '') AS property_address,
               t.assignee_contact_id AS person_id,
               COALESCE(ac.name, 'Unassigned') AS person_name,
-              t.status
+              t.status, '' AS due_time
        FROM tasks t
        LEFT JOIN properties p ON p.id = t.property_id
        LEFT JOIN contacts ac ON ac.id = t.assignee_contact_id
@@ -138,6 +138,7 @@ function mapRow(row: Record<string, unknown>): HistoryRow {
     kind,
     no: Number(row.no),
     date: String(row.date || ''),
+    due_time: String(row.due_time || ''),
     summary: String(row.summary || ''),
     property_id: row.property_id == null ? null : Number(row.property_id),
     property_address: String(row.property_address || ''),
@@ -184,7 +185,7 @@ export function historyCsv(
       [
         row.kind === 'job' ? 'Job' : 'Inspection',
         row.no,
-        formatDateAU(row.date),
+        formatJobDue(row.date, row.due_time),
         row.summary,
         row.property_address,
         row.person_name,
@@ -207,7 +208,7 @@ export function historyHtml(
   const body = rows
     .map(
       (row) =>
-        `<tr><td>${row.kind === 'job' ? 'Job' : 'Inspection'}</td><td>${row.no}</td><td>${formatDateAU(row.date)}</td><td>${escapeHtml(row.summary)}</td><td>${escapeHtml(row.property_address)}</td><td>${escapeHtml(row.person_name)}</td><td>${escapeHtml(row.status_label)}</td></tr>`
+        `<tr><td>${row.kind === 'job' ? 'Job' : 'Inspection'}</td><td>${row.no}</td><td>${formatJobDue(row.date, row.due_time)}</td><td>${escapeHtml(row.summary)}</td><td>${escapeHtml(row.property_address)}</td><td>${escapeHtml(row.person_name)}</td><td>${escapeHtml(row.status_label)}</td></tr>`
     )
     .join('');
   const biz = getBusiness(businessId, db);
@@ -236,15 +237,18 @@ function escapeHtml(s: string): string {
 export function getWorkloadCounts(
   businessId: number,
   db: Database.Database = getDb(),
-  today = getTodayISO()
+  today = getTodayISO(),
+  now = getNowHHMM()
 ): { unassigned: number; overdue: number } {
   const row = db
     .prepare(
       `SELECT
          COALESCE(SUM(CASE WHEN status IN (0, 1, 2, 3) AND assigned_contact_id IS NULL THEN 1 ELSE 0 END), 0) AS unassigned,
-         COALESCE(SUM(CASE WHEN status IN (0, 1, 2, 3) AND due_date IS NOT NULL AND due_date <> '' AND due_date < ? THEN 1 ELSE 0 END), 0) AS overdue
+         COALESCE(SUM(CASE WHEN status IN (0, 1, 2, 3) AND due_date IS NOT NULL AND due_date <> '' AND (
+           due_date < ? OR (due_date = ? AND IFNULL(due_time, '') <> '' AND due_time < ?)
+         ) THEN 1 ELSE 0 END), 0) AS overdue
        FROM jobs WHERE business_id = ?`
     )
-    .get(today, businessId) as { unassigned: number; overdue: number };
+    .get(today, today, now, businessId) as { unassigned: number; overdue: number };
   return { unassigned: Number(row.unassigned) || 0, overdue: Number(row.overdue) || 0 };
 }

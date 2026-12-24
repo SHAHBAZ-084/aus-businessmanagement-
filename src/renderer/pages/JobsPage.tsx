@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { calcDocumentLine, formatDateAU, formatMoney, getTodayISO } from '../../shared/calc';
+import { calcDocumentLine, formatDateAU, formatJobDue, formatMoney, getTodayISO } from '../../shared/calc';
 import { JOB_STATUSES } from '../../shared/constants';
 import { TABLE_PAGE_SIZE } from '../../shared/paging';
 import { Job, Property } from '../../shared/types';
@@ -61,6 +61,7 @@ export function JobsPage() {
   const [taxInc, setTaxInc] = useState(true);
   const [assignId, setAssignId] = useState(0);
   const [jobDate, setJobDate] = useState(getTodayISO());
+  const [jobTime, setJobTime] = useState('');
   const [report, setReport] = useState('');
   const [cost, setCost] = useState('');
   const [invoiceAmount, setInvoiceAmount] = useState('');
@@ -77,6 +78,7 @@ export function JobsPage() {
     assigned_contact_id: null,
     start_date: '',
     due_date: '',
+    due_time: '',
     priority: settings?.default_job_priority || 'Medium',
     summary: '',
     description: '',
@@ -159,6 +161,7 @@ export function JobsPage() {
       setAssignLabel('');
     }
     setJobDate(j?.due_date || getTodayISO());
+    setJobTime(j?.due_time || '');
     setReport(j?.completion_report || '');
     const billTotal = (j as { linked_bills_total_cents?: number })?.linked_bills_total_cents ?? 0;
     setCost(billTotal ? String(billTotal / 100) : '');
@@ -187,6 +190,7 @@ export function JobsPage() {
       assigned_contact_id: j.assigned_contact_id,
       start_date: j.start_date || '',
       due_date: j.due_date || '',
+      due_time: j.due_time || '',
       estimated_hours: j.estimated_hours ? String(j.estimated_hours) : '',
       priority: j.priority,
       summary: j.summary,
@@ -339,6 +343,7 @@ export function JobsPage() {
       }
       payload.assigned_contact_id = assignId;
       payload.due_date = jobDate;
+      payload.due_time = jobTime;
     }
     if (s === 3) {
       payload.completion_report = report;
@@ -629,7 +634,7 @@ export function JobsPage() {
                 j.property_address?.split(',')[0] || '–',
                 j.client_name || '–',
                 j.assigned_name || <span className="mu">Unassigned</span>,
-                formatDateAU(j.due_date),
+                formatJobDue(j.due_date, j.due_time),
                 <Pill key="p" label={j.priority} />,
                 <Pill key="s" label={JOB_STATUSES[j.status] || 'Unknown'} />,
                 j.quote_total_cents ? formatMoney(j.quote_total_cents) : '–',
@@ -782,6 +787,10 @@ export function JobsPage() {
               <tr>
                 <td>Priority</td>
                 <td>{activeJob.priority}</td>
+              </tr>
+              <tr>
+                <td>Due</td>
+                <td>{formatJobDue(activeJob.due_date, activeJob.due_time)}</td>
               </tr>
               <tr>
                 <td>Branch</td>
@@ -1035,7 +1044,24 @@ export function JobsPage() {
                 />
               </FieldRow>
               <FieldRow label="Job date">
-                <DateField ariaLabel="Job date" value={jobDate} onChange={setJobDate} />
+                <DateField
+                  ariaLabel="Job date"
+                  value={jobDate}
+                  onChange={(next) => {
+                    setJobDate(next);
+                    if (!next) setJobTime('');
+                  }}
+                />
+              </FieldRow>
+              <FieldRow label="Due time">
+                <input
+                  className="in"
+                  type="time"
+                  aria-label="Due time"
+                  disabled={!jobDate}
+                  value={jobTime}
+                  onChange={(e) => setJobTime(e.target.value)}
+                />
               </FieldRow>
               <button type="button" className="b bl" onClick={() => void advance()}>
                 Assign
@@ -1047,7 +1073,7 @@ export function JobsPage() {
             <>
               <p>
                 Assigned to <b>{activeJob.assigned_name}</b>, due{' '}
-                {formatDateAU(activeJob.due_date)}.
+                {formatJobDue(activeJob.due_date, activeJob.due_time)}.
               </p>
               <textarea
                 className="in"

@@ -246,6 +246,7 @@ export interface Job {
   assigned_contact_id: number | null;
   assigned_name?: string;
   due_date: string | null;
+  due_time?: string;
   priority: string;
   status: number;
   quote_price_mode: PriceMode;

@@ -14,6 +14,7 @@ export type JobFormState = {
   assigned_contact_id: number | null;
   start_date: string;
   due_date: string;
+  due_time: string;
   estimated_hours: string;
   priority: string;
   summary: string;
@@ -168,7 +169,17 @@ export function JobFormFields({
         <DateField
           ariaLabel="Due date"
           value={form.due_date}
-          onChange={(due_date) => setForm({ ...form, due_date })}
+          onChange={(due_date) => setForm({ ...form, due_date, due_time: due_date ? form.due_time : '' })}
+        />
+      </FieldRow>
+      <FieldRow label="Due time">
+        <input
+          className="in"
+          type="time"
+          aria-label="Due time"
+          disabled={!form.due_date}
+          value={form.due_time}
+          onChange={(e) => setForm({ ...form, due_time: e.target.value })}
         />
       </FieldRow>
       <FieldRow label="Estimated hours">

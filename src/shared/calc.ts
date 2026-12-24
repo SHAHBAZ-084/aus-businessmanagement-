@@ -97,6 +97,54 @@ export function isOverdueDueDate(
   return Boolean(dueDate && dueDate < today);
 }
 
+export function getNowHHMM(): string {
+  if (typeof process !== 'undefined' && process.env && process.env.CN_NOW) {
+    return process.env.CN_NOW;
+  }
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** Jobs are overdue after the due time. No time means the end of the due day. */
+export function isJobOverdue(
+  dueDate: string | null | undefined,
+  dueTime: string | null | undefined,
+  today = getTodayISO(),
+  now = getNowHHMM()
+): boolean {
+  if (!dueDate) return false;
+  if (dueDate < today) return true;
+  if (dueDate > today) return false;
+  const time = String(dueTime || '').trim();
+  if (!time) return false;
+  return time < now;
+}
+
+export function formatJobDue(
+  dueDate: string | null | undefined,
+  dueTime: string | null | undefined
+): string {
+  const date = formatDateAU(dueDate);
+  const time = String(dueTime || '').trim();
+  if (!dueDate || !time) return date;
+  return `${date} ${time}`;
+}
+
+export function normalizeJobDueTime(
+  dueDate: string | null | undefined,
+  dueTime: string | null | undefined
+): { ok: true; dueTime: string } | { ok: false; error: string } {
+  const time = String(dueTime || '').trim();
+  if (!time) return { ok: true, dueTime: '' };
+  if (!dueDate) return { ok: false, error: 'Choose a due date before a due time' };
+  const match = /^(\d{2}):(\d{2})$/.exec(time);
+  if (!match) return { ok: false, error: 'Enter the due time as HH:MM' };
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour > 23 || minute > 59) return { ok: false, error: 'Enter a valid due time' };
+  return { ok: true, dueTime: time };
+}
+
 export function getTodayISO(): string {
   if (typeof process !== 'undefined' && process.env && process.env.CN_TODAY) {
     return process.env.CN_TODAY;

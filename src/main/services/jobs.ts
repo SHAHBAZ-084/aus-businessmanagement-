@@ -4,7 +4,8 @@ import Database from 'better-sqlite3';
 import { getDb, getSubFilesDir } from '../db';
 import { Job, PriceMode, Task } from '../../shared/types';
 import { JOB_STATUSES } from '../../shared/constants';
-import { addDaysISO, calcDocumentLine, formatMoney, getTodayISO } from '../../shared/calc';
+import { addDaysISO, calcDocumentLine, formatMoney, getTodayISO, normalizeJobDueTime } from '../../shared/calc';
+import { hourFromDueTime } from '../../shared/inspections';
 import {
   decodeCursor,
   encodeCursor,
@@ -20,7 +21,7 @@ import { isNegativeTypedValue, negativeCustomFieldError } from '../../shared/non
 import { parseJobSnapshot } from '../../shared/jobTemplates';
 
 const JOB_LIST_COLS = `j.job_no, j.business_id, j.summary, j.description, j.property_id, j.client_id,
-  j.assigned_contact_id, j.created_at, j.created_at AS created_date, j.due_date, j.status, j.priority,
+  j.assigned_contact_id, j.created_at, j.created_at AS created_date, j.due_date, j.due_time, j.status, j.priority,
   j.quote_price_mode, j.quote_net_cents, j.quote_gst_cents, j.quote_total_cents, j.cost_cents,
   j.reported_by, j.access, j.work_order_notes, j.completion_report, j.template_name,
   j.start_date, j.estimated_hours, j.quote_needed, j.template_snapshot_json,
@@ -303,16 +304,19 @@ function createLinkedTask(
     clientId: number;
     assigneeId: number;
     dueDate: string;
+    dueTime?: string;
     priority: string;
   },
   db: Database.Database
 ): void {
   const taskNo = nextCounter('next_task_no', db);
+  const dueTime = String(input.dueTime || '').trim();
+  const dueHour = dueTime ? hourFromDueTime(dueTime) : 9;
   db.prepare(
     `INSERT INTO tasks
      (task_no, business_id, summary, property_id, contact_id, assignee, assignee_contact_id,
-      due_date, due_hour, status, priority, job_no)
-     VALUES (?, ?, ?, ?, ?, '', ?, ?, 9, 0, ?, ?)`
+      due_date, due_hour, due_time, status, priority, job_no)
+     VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, 0, ?, ?)`
   ).run(
     taskNo,
     input.businessId,
@@ -321,6 +325,8 @@ function createLinkedTask(
     input.clientId,
     input.assigneeId,
     input.dueDate,
+    dueHour,
+    dueTime,
     taskPriority(input.priority),
     input.jobNo
   );
@@ -329,7 +335,7 @@ function createLinkedTask(
 function syncLinkedTask(jobNo: number, db: Database.Database): void {
   const job = db
     .prepare(
-      `SELECT summary, property_id, client_id, assigned_contact_id, due_date, priority, status
+      `SELECT summary, property_id, client_id, assigned_contact_id, due_date, due_time, priority, status
        FROM jobs WHERE job_no = ?`
     )
     .get(jobNo) as
@@ -339,6 +345,7 @@ function syncLinkedTask(jobNo: number, db: Database.Database): void {
         client_id: number;
         assigned_contact_id: number | null;
         due_date: string | null;
+        due_time: string;
         priority: string;
         status: number;
       }
@@ -362,6 +369,7 @@ function syncLinkedTask(jobNo: number, db: Database.Database): void {
           clientId: job.client_id,
           assigneeId: job.assigned_contact_id,
           dueDate: job.due_date || getTodayISO(),
+          dueTime: job.due_time || '',
           priority: job.priority,
         },
         db
@@ -372,7 +380,7 @@ function syncLinkedTask(jobNo: number, db: Database.Database): void {
   db.prepare(
     `UPDATE tasks
      SET summary = ?, property_id = ?, contact_id = ?, assignee_contact_id = ?,
-         due_date = ?, priority = ?
+         due_date = ?, due_hour = ?, due_time = ?, priority = ?
      WHERE task_no = ?`
   ).run(
     `Job #${jobNo}: ${job.summary}`,
@@ -380,6 +388,8 @@ function syncLinkedTask(jobNo: number, db: Database.Database): void {
     job.client_id,
     job.assigned_contact_id,
     job.due_date,
+    job.due_time ? hourFromDueTime(job.due_time) : 9,
+    job.due_time || '',
     taskPriority(job.priority),
     task.task_no
   );
@@ -390,6 +400,7 @@ export function createJob(
     property_id: number;
     assigned_contact_id?: number | null;
     due_date?: string | null;
+    due_time?: string | null;
     priority?: string;
     summary: string;
     description?: string;
@@ -427,6 +438,8 @@ export function createJob(
     | { id: number; business_id: number; owner_contact_id: number }
     | undefined;
   if (!prop) return { ok: false, error: 'Choose a property and type a summary' };
+  const dueTimeNorm = normalizeJobDueTime(input.due_date, input.due_time);
+  if (!dueTimeNorm.ok) return { ok: false, error: dueTimeNorm.error };
 
   const settings = getAllSettings(db);
   const template = input.template_id
@@ -487,10 +500,10 @@ export function createJob(
     db.prepare(
       `INSERT INTO jobs
        (job_no, business_id, summary, description, property_id, client_id, assigned_contact_id,
-        due_date, priority, status, quote_price_mode, quote_net_cents, quote_gst_cents,
+        due_date, due_time, priority, status, quote_price_mode, quote_net_cents, quote_gst_cents,
         quote_total_cents, cost_cents, reported_by, access, work_order_notes, completion_report, template_name,
         start_date, estimated_hours, quote_needed, template_snapshot_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?, ?, '', ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?, ?, '', ?, ?, ?, ?, ?)`
     ).run(
       no,
       prop.business_id,
@@ -500,6 +513,7 @@ export function createJob(
       prop.owner_contact_id,
       input.assigned_contact_id || null,
       input.due_date || null,
+      dueTimeNorm.dueTime,
       priority,
       status,
       settings.default_price_mode || 'inclusive',
@@ -527,6 +541,7 @@ export function createJob(
           clientId: prop.owner_contact_id,
           assigneeId: input.assigned_contact_id,
           dueDate: input.due_date || getTodayISO(),
+          dueTime: dueTimeNorm.dueTime,
           priority,
         },
         db
@@ -556,6 +571,7 @@ export function advanceJob(
     quote_price_mode?: PriceMode;
     assigned_contact_id?: number;
     due_date?: string;
+    due_time?: string;
     completion_report?: string;
     cost_cents?: number;
     no_charge?: boolean;
@@ -604,18 +620,24 @@ export function advanceJob(
       .get(payload.assigned_contact_id) as { id: number; name: string } | undefined;
     if (!assignee) return { ok: false, error: 'Choose who does the job' };
     const dueDate = payload.due_date || today;
+    const dueTimeNorm = normalizeJobDueTime(
+      dueDate,
+      payload.due_time === undefined ? job.due_time : payload.due_time
+    );
+    if (!dueTimeNorm.ok) return { ok: false, error: dueTimeNorm.error };
+    const dueHour = dueTimeNorm.dueTime ? hourFromDueTime(dueTimeNorm.dueTime) : 9;
 
     const tx = db.transaction(() => {
       db.prepare(
-        'UPDATE jobs SET status = 3, assigned_contact_id = ?, due_date = ? WHERE job_no = ?'
-      ).run(assignee.id, dueDate, jobNo);
+        'UPDATE jobs SET status = 3, assigned_contact_id = ?, due_date = ?, due_time = ? WHERE job_no = ?'
+      ).run(assignee.id, dueDate, dueTimeNorm.dueTime, jobNo);
 
       const taskNo = nextCounter('next_task_no', db);
       db.prepare(
         `INSERT INTO tasks
          (task_no, business_id, summary, property_id, contact_id, assignee, assignee_contact_id,
-          due_date, due_hour, status, priority, job_no)
-         VALUES (?, ?, ?, ?, ?, '', ?, ?, 9, 0, ?, ?)`
+          due_date, due_hour, due_time, status, priority, job_no)
+         VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, 0, ?, ?)`
       ).run(
         taskNo,
         job.business_id,
@@ -624,6 +646,8 @@ export function advanceJob(
         job.client_id,
         assignee.id,
         dueDate,
+        dueHour,
+        dueTimeNorm.dueTime,
         taskPriority(job.priority),
         jobNo
       );
@@ -1216,6 +1240,7 @@ export function updateJob(
     assigned_contact_id?: number | null;
     start_date?: string | null;
     due_date?: string | null;
+    due_time?: string | null;
     estimated_hours?: number;
     quote_needed?: boolean | number;
     completion_report?: string;
@@ -1246,11 +1271,17 @@ export function updateJob(
   if (!prop) return { ok: false, error: 'Choose a property and type a summary' };
   const assigned =
     input.assigned_contact_id === undefined ? job.assigned_contact_id : input.assigned_contact_id;
+  const nextDueDate = input.due_date === undefined ? job.due_date : input.due_date;
+  const dueTimeNorm = normalizeJobDueTime(
+    nextDueDate,
+    input.due_time === undefined ? job.due_time : input.due_time
+  );
+  if (!dueTimeNorm.ok) return { ok: false, error: dueTimeNorm.error };
   db.transaction(() => {
     db.prepare(
       `UPDATE jobs SET summary = ?, description = ?, property_id = ?, client_id = ?, priority = ?,
          reported_by = ?, access = ?, work_order_notes = ?, assigned_contact_id = ?,
-         start_date = ?, due_date = ?, estimated_hours = ?, quote_needed = ?,
+         start_date = ?, due_date = ?, due_time = ?, estimated_hours = ?, quote_needed = ?,
          completion_report = ?, template_snapshot_json = ?
        WHERE job_no = ?`
     ).run(
@@ -1264,7 +1295,8 @@ export function updateJob(
       input.work_order_notes ?? job.work_order_notes,
       assigned || null,
       input.start_date === undefined ? job.start_date || null : input.start_date,
-      input.due_date === undefined ? job.due_date : input.due_date,
+      nextDueDate,
+      dueTimeNorm.dueTime,
       input.estimated_hours == null ? Number(job.estimated_hours || 0) : Number(input.estimated_hours),
       input.quote_needed === undefined
         ? Number(job.quote_needed ?? 1)

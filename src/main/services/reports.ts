@@ -5,6 +5,7 @@ import {
   diffDaysISO,
   formatDateAU,
   formatDueDate,
+  formatJobDue,
   formatMoney,
   getTodayISO,
   isOverdueDueDate,
@@ -361,7 +362,7 @@ export function runReport(
     ).n;
     const jobs = db
       .prepare(
-        `SELECT j.job_no, j.summary, j.due_date, j.status, j.quote_total_cents,
+        `SELECT j.job_no, j.summary, j.due_date, j.due_time, j.status, j.quote_total_cents,
                 p.address AS property_address, a.name AS assigned_name
          FROM jobs j
          LEFT JOIN properties p ON p.id = j.property_id
@@ -387,7 +388,7 @@ export function runReport(
             String(j.property_address || '–').split(',')[0],
             String(j.summary),
             String(j.assigned_name || 'Unassigned'),
-            formatDateAU(j.due_date as string | null),
+            formatJobDue(j.due_date as string | null, j.due_time as string | null),
             JOB_STATUSES[Number(j.status)],
           ],
         })),
@@ -405,7 +406,7 @@ export function runReport(
           String(j.assigned_name || 'Unassigned'),
           Number(j.job_no),
           String(j.summary),
-          formatDateAU(j.due_date as string | null),
+          formatJobDue(j.due_date as string | null, j.due_time as string | null),
           JOB_STATUSES[Number(j.status)],
           formatMoney(Number(j.quote_total_cents || 0)),
         ],
@@ -1072,7 +1073,7 @@ export function runCustomReport(
     rawRows = db
       .prepare(
         `SELECT j.job_no AS "Job #", j.summary AS "Summary", p.address AS "Property", c.name AS "Client",
-                COALESCE(a.name, 'Unassigned') AS "Assigned", j.due_date AS "Due", j.priority AS "Priority",
+                COALESCE(a.name, 'Unassigned') AS "Assigned", j.due_date AS "Due", j.due_time AS "DueTime", j.priority AS "Priority",
                 j.status AS "StatusCode", j.quote_total_cents AS "Quote"
          FROM jobs j
          LEFT JOIN properties p ON p.id = j.property_id
@@ -1083,7 +1084,8 @@ export function runCustomReport(
       .all(businessId) as Array<Record<string, unknown>>;
     rawRows.forEach((r) => {
       r.Status = JOB_STATUSES[Number(r.StatusCode)];
-      r.Due = formatDateAU(String(r.Due || ''));
+      r.Due = formatJobDue(String(r.Due || ''), String(r.DueTime || ''));
+      delete r.DueTime;
       r.Quote = formatMoney(Number(r.Quote || 0));
     });
   } else if (definition.dataset === 'Tasks') {

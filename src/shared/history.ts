@@ -19,6 +19,7 @@ export interface HistoryRow {
   kind: 'job' | 'inspection';
   no: number;
   date: string;
+  due_time?: string;
   summary: string;
   property_id: number | null;
   property_address: string;

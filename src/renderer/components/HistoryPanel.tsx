@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { formatDateAU } from '../../shared/calc';
+import { formatJobDue } from '../../shared/calc';
 import { DateField } from './DateField';
 import { JOB_STATUSES } from '../../shared/constants';
 import { HistoryType } from '../../shared/history';
@@ -195,7 +195,7 @@ export function HistoryPanel({
             cells: [
               row.kind === 'job' ? 'Job' : 'Inspection',
               row.no,
-              formatDateAU(row.date),
+              formatJobDue(row.date, row.due_time),
               row.summary,
               row.property_address || '–',
               row.person_name,
