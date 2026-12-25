@@ -490,9 +490,66 @@ h2.sc {
   min-width: 0;
 }
 
-.inv-line > div > .in {
+.inv-line > div > .in,
+.inv-line .desc-combo,
+.inv-line .desc-combo .in {
   width: 100%;
   min-width: 0;
+}
+
+.desc-combo {
+  position: relative;
+  width: 100%;
+}
+
+.desc-combo .in {
+  width: 100%;
+  padding-right: 34px;
+}
+
+.desc-combo-btn {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 2px;
+  background: transparent;
+  color: var(--mu);
+  cursor: pointer;
+}
+
+.desc-combo-menu {
+  position: fixed;
+  z-index: 80;
+  overflow: auto;
+  background: #ffffff;
+  border: 1px solid var(--ln);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}
+
+.desc-combo-option {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-radius: 0;
+  padding: 8px 12px;
+  font: inherit;
+  cursor: pointer;
+  color: #1a1a1a;
+  background: #ffffff;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.desc-combo-option:hover,
+.desc-combo-option.on {
+  background: #eef5ff;
+  color: #1a1a1a;
 }
 
 .inv-line .sg {
@@ -686,6 +743,22 @@ textarea.in {
     background: #1d3446;
     color: #e3eaf0;
   }
+
+  :root:not([data-theme="light"]) .desc-combo-menu {
+    background: #16232f;
+    border-color: var(--ln);
+  }
+
+  :root:not([data-theme="light"]) .desc-combo-option {
+    color: #e3eaf0;
+    background: #16232f;
+  }
+
+  :root:not([data-theme="light"]) .desc-combo-option:hover,
+  :root:not([data-theme="light"]) .desc-combo-option.on {
+    background: #1d3446;
+    color: #e3eaf0;
+  }
 }
 
 :root[data-theme="dark"] select.in {
@@ -710,6 +783,22 @@ textarea.in {
 
 :root[data-theme="dark"] .async-select-option:hover,
 :root[data-theme="dark"] .async-select-option.on {
+  background: #1d3446;
+  color: #e3eaf0;
+}
+
+:root[data-theme="dark"] .desc-combo-menu {
+  background: #16232f;
+  border-color: var(--ln);
+}
+
+:root[data-theme="dark"] .desc-combo-option {
+  color: #e3eaf0;
+  background: #16232f;
+}
+
+:root[data-theme="dark"] .desc-combo-option:hover,
+:root[data-theme="dark"] .desc-combo-option.on {
   background: #1d3446;
   color: #e3eaf0;
 }

@@ -43,6 +43,7 @@ import { DataTable } from '../components/DataTable';
 import { TablePager } from '../components/TablePager';
 import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components/UI';
 import { DateField } from '../components/DateField';
+import { DescriptionCombobox } from '../components/DescriptionCombobox';
 import { NonNegativeInput } from '../components/NonNegativeInput';
 import { isNegativeTypedValue, pastedTextIsNegative } from '../../shared/nonNegative';
 import { useAppStore } from '../store/useAppStore';
@@ -1722,23 +1723,17 @@ function AddInvoiceForm({
           {lines.map((l, i) => (
             <div className="inv-line" key={i}>
               <div>
-                <input
-                  className="in"
+                <DescriptionCombobox
                   value={l.description}
-                  list={`invoice-line-presets-${i}`}
-                  onChange={(e) => {
+                  options={
+                    chartAccounts.find((account) => account.id === chartAccountId)?.descriptions || []
+                  }
+                  onChange={(description) => {
                     const next = [...lines];
-                    next[i] = { ...l, description: e.target.value };
+                    next[i] = { ...l, description };
                     setLines(next);
                   }}
                 />
-                <datalist id={`invoice-line-presets-${i}`}>
-                  {(
-                    chartAccounts.find((account) => account.id === chartAccountId)?.descriptions || []
-                  ).map((preset) => (
-                    <option key={preset} value={preset} />
-                  ))}
-                </datalist>
               </div>
               <NonNegativeInput
                 ariaLabel="Quantity"
