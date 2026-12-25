@@ -90,7 +90,7 @@ function FeesView() {
         </button>
       </div>
       <DataTable
-        headers={['Display Name', 'Charging', 'Type', '>Value', 'Account', 'Status', 'Actions']}
+        headers={['Display Name', 'Charging', 'Type', '>Value', 'Account', 'Actions']}
         rows={fees.map((f) => ({
           key: f.id,
           onClick: () => openEdit(f),
@@ -100,8 +100,11 @@ function FeesView() {
             f.type || 'Manual',
             formatMoney(f.value_cents),
             f.account_name,
-            <Pill key="s" label={f.active ? 'On' : 'Off'} />,
-            <span key="a" className="row" onClick={(e) => e.stopPropagation()}>
+            <span
+              key="a"
+              onClick={(e) => e.stopPropagation()}
+              style={{ display: 'flex', gap: 8, alignItems: 'center' }}
+            >
               <button type="button" className="b ol" onClick={() => openEdit(f)}>
                 Edit
               </button>
