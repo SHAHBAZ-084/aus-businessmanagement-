@@ -42,13 +42,13 @@ function invoiceToHtml(inv: Invoice): string {
   for (const line of invoiceAddressLines(inv.billing_address)) {
     lines.push(escapeHtml(line));
   }
-  invoicePropertyLines({
+  for (const line of invoicePropertyLines({
     propertyId: inv.property_id,
     buildingName: inv.property_building,
     address: inv.property_address,
-  }).forEach((line, index) => {
-    lines.push(index === 0 ? `<span class="inv-prop">${escapeHtml(line)}</span>` : escapeHtml(line));
-  });
+  })) {
+    lines.push(escapeHtml(line));
+  }
   return lines.join('<br>');
 }
 
@@ -665,8 +665,7 @@ function wrapPrintHtml(innerHtml: string, landscape = false): string {
   .pp .ri .ri-meta > div { text-align: left; white-space: nowrap; }
   .pp .ri .inv-gap { height: 8px; }
   .pp .inv-party { display: flex; flex-direction: row; justify-content: space-between; align-items: flex-start; gap: 16px; margin: 0 0 16px; }
-  .pp .inv-party .inv-to { margin: 0; flex: 1 1 auto; text-align: left; line-height: 1.45; }
-  .pp .inv-party .inv-prop { font-size: 11px; }
+  .pp .inv-party .inv-to { margin: 0; flex: 1 1 auto; min-width: 0; text-align: left; line-height: 1.45; overflow-wrap: break-word; }
   .pp .inv-party .ri-meta { flex: 0 0 auto; text-align: left; }
   .pp .inv-party .ri-meta > div { text-align: left; white-space: nowrap; }
   .pp table { width: 100%; border-collapse: collapse; margin: 16px 0; }

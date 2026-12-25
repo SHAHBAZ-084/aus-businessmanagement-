@@ -4,6 +4,7 @@ import { createInvoice, getInvoiceByNumber, updateDraftInvoice } from '../src/ma
 import { renderInvoiceHtml } from '../src/main/services/documents';
 import {
   invoiceAddressLines,
+  invoicePropertyLines,
   invoiceRecipientName,
 } from '../src/shared/invoiceTo';
 
@@ -11,15 +12,33 @@ describe('invoice To block', () => {
   const ctx = createTestDb('inv-to');
   afterAll(() => ctx.close());
 
-  it('splits a one-line billing address and keeps owner or company names separate', () => {
+  it('keeps each address on one line and keeps owner or company names separate', () => {
     expect(invoiceAddressLines('PO Box 1219, Kingscliff, NSW 2487')).toEqual([
-      'PO Box 1219,',
-      'Kingscliff, NSW 2487',
+      'PO Box 1219, Kingscliff, NSW 2487',
     ]);
     expect(invoiceAddressLines('PO Box 1219\nKingscliff, NSW 2487')).toEqual([
-      'PO Box 1219',
-      'Kingscliff, NSW 2487',
+      'PO Box 1219, Kingscliff, NSW 2487',
     ]);
+    expect(invoiceAddressLines('WEST wing 2 ,\n32 north dha lahore')).toEqual([
+      'WEST wing 2, 32 north dha lahore',
+    ]);
+    expect(
+      invoicePropertyLines({
+        propertyId: 1,
+        buildingName: 'Test Building',
+        address: 'WEST wing 2 ,\n32 north dha lahore',
+      })
+    ).toEqual(['Test Building', 'WEST wing 2, 32 north dha lahore']);
+    expect(
+      invoicePropertyLines({
+        propertyId: 1,
+        buildingName: '  ',
+        address: '',
+      })
+    ).toEqual([]);
+    expect(invoicePropertyLines({ propertyId: null, buildingName: 'Test Building', address: '1 Test St' })).toEqual(
+      []
+    );
     expect(
       invoiceRecipientName({
         contactMode: 'Owner',
@@ -83,8 +102,20 @@ describe('invoice To block', () => {
     expect(created.invoice!.contact_mode).toBe('Company');
 
     const html = renderInvoiceHtml(created.invoice!.number, 1, undefined, db);
-    expect(html).toContain('To<br><b>Suite Studios</b><br>PO Box 1219,<br>Kingscliff, NSW 2487');
-    expect(html).toContain('<span class="inv-prop">Property:</span><br>Test Building<br>1 Test St');
+    expect(html).toContain(
+      'To<br><b>Suite Studios</b><br>PO Box 1219, Kingscliff, NSW 2487'
+    );
+    expect(html).not.toContain('PO Box 1219,<br>Kingscliff');
+    expect(html).toContain('PO Box 1219, Kingscliff, NSW 2487<br>Test Building<br>1 Test St');
+    expect(html).not.toContain('Property:');
+    expect(html).not.toContain('inv-prop');
+    expect(
+      (
+        db.prepare(`SELECT billing_address FROM contacts WHERE id = 1`).get() as {
+          billing_address: string;
+        }
+      ).billing_address
+    ).toBe('PO Box 1219, Kingscliff, NSW 2487');
     expect(html).not.toContain('Suite Studios –');
     expect(html).not.toContain('class="sb"');
     expect(html).toContain('<b>Invoice No:</b>');
@@ -143,7 +174,7 @@ describe('invoice To block', () => {
     expect(created.ok).toBe(true);
     expect(created.invoice!.contact_mode).toBe('Owner');
     const html = renderInvoiceHtml(created.invoice!.number, 1, undefined, db);
-    expect(html).toContain('<p class="inv-to">To<br>PO Box 1219,');
+    expect(html).toContain('<p class="inv-to">To<br>PO Box 1219, Kingscliff, NSW 2487');
     expect(html).not.toContain('<b>Suite Studios</b>');
     expect(html).not.toContain('Property:');
   });

@@ -19,29 +19,27 @@ export function invoiceRecipientName(input: {
     .join(' ');
 }
 
-/** Keep typed line breaks. A single line splits street or PO Box from suburb, state and postcode. */
+/** One display line. Saved line breaks are joined with ", " and extra spaces or commas are tidied. */
 export function invoiceAddressLines(address: string | null | undefined): string[] {
   const raw = String(address || '')
     .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
     .trim();
   if (!raw) return [];
-  if (raw.includes('\n')) {
-    return raw
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean);
-  }
-  const comma = raw.indexOf(',');
-  if (comma > 0 && comma < raw.length - 1) {
-    const first = raw.slice(0, comma + 1).trim();
-    const rest = raw.slice(comma + 1).trim();
-    return rest ? [first, rest] : [first];
-  }
-  const match = raw.match(
-    /^(.*\S)\s+([A-Za-z][A-Za-z .'-]*\s+(?:NSW|VIC|QLD|SA|WA|TAS|NT|ACT)\s+\d{4})$/i
-  );
-  if (match) return [match[1], match[2]];
-  return [raw];
+  const joined = raw
+    .split('\n')
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join(', ');
+  const tidy = joined
+    .replace(/\s+,/g, ',')
+    .replace(/,+/g, ',')
+    .replace(/,(?=\S)/g, ', ')
+    .replace(/^,+\s*/, '')
+    .replace(/,+\s*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return tidy ? [tidy] : [];
 }
 
 export function invoicePropertyLines(input: {
@@ -53,5 +51,5 @@ export function invoicePropertyLines(input: {
   const building = String(input.buildingName || '').trim();
   const addressLines = invoiceAddressLines(input.address);
   if (!building && addressLines.length === 0) return [];
-  return ['Property:', ...(building ? [building] : []), ...addressLines];
+  return [...(building ? [building] : []), ...addressLines];
 }

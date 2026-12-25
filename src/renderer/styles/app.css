@@ -1150,12 +1150,10 @@ a.lk,
 .pp .inv-party .inv-to {
   margin: 0;
   flex: 1 1 auto;
+  min-width: 0;
   text-align: left;
   line-height: 1.45;
-}
-
-.pp .inv-party .inv-prop {
-  font-size: 11px;
+  overflow-wrap: break-word;
 }
 
 .pp .inv-party .ri-meta {
