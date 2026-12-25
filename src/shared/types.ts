@@ -324,6 +324,11 @@ export interface Invoice {
   number: string;
   client_id: number;
   client_name?: string;
+  client_first_name?: string;
+  client_last_name?: string;
+  client_company?: string;
+  billing_address?: string;
+  contact_mode?: 'Owner' | 'Company';
   property_id: number | null;
   property_address?: string;
   property_building?: string;

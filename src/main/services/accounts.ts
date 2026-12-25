@@ -12,6 +12,7 @@ import {
   sumDocumentLines,
 } from '../../shared/calc';
 import { formatCategoryInvoiceNumber, invoiceNumberingMode } from '../../shared/invoiceNumber';
+import { invoiceContactMode } from '../../shared/invoiceTo';
 import { isNegativeTypedValue } from '../../shared/nonNegative';
 
 function negativeLineError(
@@ -308,7 +309,9 @@ export function getInvoiceByNumber(
   const row = businessId
     ? (db
         .prepare(
-          `SELECT i.*, c.name AS client_name, p.address AS property_address, p.building_name AS property_building
+          `SELECT i.*, c.name AS client_name, c.first_name AS client_first_name, c.last_name AS client_last_name,
+                  c.company AS client_company, c.billing_address,
+                  p.address AS property_address, p.building_name AS property_building
            FROM invoices i
            LEFT JOIN contacts c ON c.id = i.client_id
            LEFT JOIN properties p ON p.id = i.property_id
@@ -317,7 +320,9 @@ export function getInvoiceByNumber(
         .get(number, businessId) as Invoice | undefined)
     : (db
         .prepare(
-          `SELECT i.*, c.name AS client_name, p.address AS property_address, p.building_name AS property_building
+          `SELECT i.*, c.name AS client_name, c.first_name AS client_first_name, c.last_name AS client_last_name,
+                  c.company AS client_company, c.billing_address,
+                  p.address AS property_address, p.building_name AS property_building
            FROM invoices i
            LEFT JOIN contacts c ON c.id = i.client_id
            LEFT JOIN properties p ON p.id = i.property_id
@@ -351,6 +356,7 @@ export function createInvoice(
     job_no?: number | null;
     /** Chart of accounts category — drives category invoice numbers (e.g. 00001001). */
     chart_account_id?: number | null;
+    contact_mode?: 'Owner' | 'Company';
     lines: Array<{
       description: string;
       quantity: number;
@@ -446,8 +452,8 @@ export function createInvoice(
     const res = db
       .prepare(
         `INSERT INTO invoices
-         (business_id, number, client_id, property_id, reference, issue_date, due_date, is_draft, paid_date, job_no, price_mode, net_cents, gst_cents, total_cents, chart_account_id, invoice_ref_code)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`
+         (business_id, number, client_id, property_id, reference, issue_date, due_date, is_draft, paid_date, job_no, price_mode, net_cents, gst_cents, total_cents, chart_account_id, invoice_ref_code, contact_mode)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         input.business_id,
@@ -464,7 +470,8 @@ export function createInvoice(
         totals.gst_cents,
         totals.total_cents,
         chartAccountId,
-        invoiceRefCode
+        invoiceRefCode,
+        invoiceContactMode(input.contact_mode)
       );
     const invId = Number(res.lastInsertRowid);
     const insLine = db.prepare(
@@ -513,6 +520,7 @@ export function updateDraftInvoice(
     due_date?: string;
     price_mode?: PriceMode;
     chart_account_id?: number | null;
+    contact_mode?: 'Owner' | 'Company';
     lines: Array<{
       description: string;
       quantity: number;
@@ -585,7 +593,7 @@ export function updateDraftInvoice(
       `UPDATE invoices
        SET client_id = ?, property_id = ?, reference = ?, issue_date = ?, due_date = ?,
            price_mode = ?, net_cents = ?, gst_cents = ?, total_cents = ?,
-           chart_account_id = ?, invoice_ref_code = ?, is_draft = 1
+           chart_account_id = ?, invoice_ref_code = ?, contact_mode = ?, is_draft = 1
        WHERE id = ? AND business_id = ? AND is_draft = 1`
     ).run(
       input.client_id,
@@ -599,6 +607,7 @@ export function updateDraftInvoice(
       totals.total_cents,
       chartAccountId,
       invoiceRefCode,
+      invoiceContactMode(input.contact_mode ?? existing.contact_mode),
       existing.id,
       businessId
     );

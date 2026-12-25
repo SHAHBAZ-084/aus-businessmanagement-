@@ -11,6 +11,12 @@ import { getBusiness } from './businesses';
 import { getAllSettings } from './settings';
 import { getInvoiceByNumber, getBill } from './accounts';
 import { invoiceBalanceCents, invoiceIsPartiallyPaid, invoicePaidCents } from '../../shared/invoicePay';
+import {
+  invoiceAddressLines,
+  invoiceContactMode,
+  invoicePropertyLines,
+  invoiceRecipientName,
+} from '../../shared/invoiceTo';
 import { getPayslip } from './payroll';
 import { getContact } from './contacts';
 import { getInspection, resizeInspectionPhoto } from './inspections';
@@ -22,6 +28,28 @@ function escapeHtml(s: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function invoiceToHtml(inv: Invoice): string {
+  const lines = ['To'];
+  const name = invoiceRecipientName({
+    contactMode: inv.contact_mode,
+    firstName: inv.client_first_name,
+    lastName: inv.client_last_name,
+    company: inv.client_company,
+  });
+  if (name) lines.push(`<b>${escapeHtml(name)}</b>`);
+  for (const line of invoiceAddressLines(inv.billing_address)) {
+    lines.push(escapeHtml(line));
+  }
+  invoicePropertyLines({
+    propertyId: inv.property_id,
+    buildingName: inv.property_building,
+    address: inv.property_address,
+  }).forEach((line, index) => {
+    lines.push(index === 0 ? `<span class="inv-prop">${escapeHtml(line)}</span>` : escapeHtml(line));
+  });
+  return lines.join('<br>');
 }
 
 /** Unit price on tax invoices is always exclusive of GST. */
@@ -147,8 +175,16 @@ export function renderInvoiceHtml(
     : getAllSettings(db);
   if (snap) {
     (inv as Invoice & { client_name?: string }).client_name = snap.party.name || inv.client_name;
+    if (snap.party.first_name != null) inv.client_first_name = String(snap.party.first_name || '');
+    if (snap.party.last_name != null) inv.client_last_name = String(snap.party.last_name || '');
+    if (snap.party.company != null) inv.client_company = String(snap.party.company || '');
+    if (snap.party.billing_address != null) inv.billing_address = String(snap.party.billing_address || '');
+    if (snap.party.contact_mode) inv.contact_mode = invoiceContactMode(snap.party.contact_mode);
     if (snap.property.address) {
       (inv as Invoice & { property_address?: string }).property_address = snap.property.address;
+    }
+    if (snap.property.building_name != null) {
+      inv.property_building = snap.property.building_name || '';
     }
   }
   const lines = inv.lines || [];
@@ -220,7 +256,6 @@ export function renderInvoiceHtml(
     }
   }
 
-  const shortProp = inv.property_address ? inv.property_address.split(',')[0] : '';
   const lineRows = lines
     .map((l) => {
       const star = isTaxIncluded && l.rate_used === 0 ? ' *' : '';
@@ -304,7 +339,6 @@ export function renderInvoiceHtml(
     <div class="inv-top">
       <div class="inv-top-left">
         <div class="tt">TAX INVOICE</div>
-        ${inv.property_building ? `<div class="sb">${escapeHtml(inv.property_building)}</div>` : ''}
       </div>
       <div class="ri">
         <div class="inv-logo">${renderLogoHtml(biz, 96)}</div>
@@ -313,9 +347,7 @@ export function renderInvoiceHtml(
       </div>
     </div>
     <div class="inv-party">
-      <p class="inv-to">To<br><b>${escapeHtml(inv.client_name || '')}${
-    shortProp ? ` – ${escapeHtml(shortProp)}` : ''
-  }</b></p>
+      <p class="inv-to">${invoiceToHtml(inv)}</p>
       <div class="ri-meta">
         <div><b>Invoice No:</b> ${escapeHtml(inv.number)}</div>
         <div><b>Invoice Ref:</b> ${escapeHtml(invoiceRefCode)}${jobSuffix}</div>
@@ -633,7 +665,8 @@ function wrapPrintHtml(innerHtml: string, landscape = false): string {
   .pp .ri .ri-meta > div { text-align: left; white-space: nowrap; }
   .pp .ri .inv-gap { height: 8px; }
   .pp .inv-party { display: flex; flex-direction: row; justify-content: space-between; align-items: flex-start; gap: 16px; margin: 0 0 16px; }
-  .pp .inv-party .inv-to { margin: 0; flex: 1 1 auto; }
+  .pp .inv-party .inv-to { margin: 0; flex: 1 1 auto; text-align: left; line-height: 1.45; }
+  .pp .inv-party .inv-prop { font-size: 11px; }
   .pp .inv-party .ri-meta { flex: 0 0 auto; text-align: left; }
   .pp .inv-party .ri-meta > div { text-align: left; white-space: nowrap; }
   .pp table { width: 100%; border-collapse: collapse; margin: 16px 0; }

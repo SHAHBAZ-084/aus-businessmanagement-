@@ -1456,8 +1456,14 @@ function AddInvoiceForm({
       if (editInvoiceNumber) {
         const inv = await window.api.invoices.get(editInvoiceNumber, activeBusinessId);
         if (inv && inv.is_draft) {
+          const mode = inv.contact_mode === 'Company' ? 'Company' : 'Owner';
+          setContactMode(mode);
           setClientId(inv.client_id);
-          setClientLabel(inv.client_name || '');
+          setClientLabel(
+            mode === 'Company'
+              ? inv.client_company || ''
+              : [inv.client_first_name, inv.client_last_name].filter(Boolean).join(' ')
+          );
           setPropertyId(inv.property_id);
           setDate(inv.issue_date);
           setDueDate(inv.due_date || '');
@@ -1557,6 +1563,7 @@ function AddInvoiceForm({
             due_date: dueDate,
             price_mode: priceMode,
             chart_account_id: chartAccountId,
+            contact_mode: contactMode,
             reference,
             lines: payloadLines,
           })
@@ -1569,6 +1576,7 @@ function AddInvoiceForm({
             price_mode: priceMode,
             is_draft: true,
             chart_account_id: chartAccountId,
+            contact_mode: contactMode,
             reference,
             lines: payloadLines,
           });
