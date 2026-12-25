@@ -3,6 +3,7 @@ import { getDb, withImmediateTransaction } from '../db';
 import { DEFAULT_SETTINGS } from '../../seed/defaults';
 import { isNegativeTypedValue } from '../../shared/nonNegative';
 import { SettingsMap } from '../../shared/types';
+import { readNextEmployeeIdSetting } from '../../shared/employeeId';
 import {
   applyInvoiceStartNumber,
   assertInvoiceStartAvailable,
@@ -32,6 +33,7 @@ export function getAllSettings(db: Database.Database = getDb()): SettingsMap {
       out[row.key] = row.value;
     }
   }
+  out.employee_id_start = readNextEmployeeIdSetting(out.employee_id_start);
   return out as SettingsMap;
 }
 
@@ -44,8 +46,15 @@ export function getSetting<K extends keyof SettingsMap>(
     | undefined;
   if (!row) return DEFAULT_SETTINGS[key];
   try {
-    return JSON.parse(row.value) as SettingsMap[K];
+    const parsed = JSON.parse(row.value) as SettingsMap[K];
+    if (key === 'employee_id_start') {
+      return readNextEmployeeIdSetting(parsed) as SettingsMap[K];
+    }
+    return parsed;
   } catch {
+    if (key === 'employee_id_start') {
+      return readNextEmployeeIdSetting(row.value) as SettingsMap[K];
+    }
     return row.value as SettingsMap[K];
   }
 }
@@ -63,6 +72,12 @@ export function saveSettings(
     if (NON_NEGATIVE_SETTING_KEYS.has(k) && isNegativeTypedValue(v)) {
       throw new Error(`${k} must be 0 or more`);
     }
+    if (k === 'employee_id_start') {
+      const text = String(v ?? '').trim();
+      if (!/^\d+$/.test(text)) {
+        throw new Error('Next Employee ID must be digits only');
+      }
+    }
   }
   const startProvided = Object.prototype.hasOwnProperty.call(partial, 'invoice_start_number');
   const nextStart = startProvided ? parseInvoiceStartNumber(partial.invoice_start_number) : null;
@@ -75,7 +90,12 @@ export function saveSettings(
     }
     for (const [k, v] of Object.entries(partial)) {
       if (v === undefined) continue;
-      const value = k === 'invoice_start_number' && nextStart != null ? nextStart : v;
+      const value =
+        k === 'invoice_start_number' && nextStart != null
+          ? nextStart
+          : k === 'employee_id_start'
+            ? String(v ?? '').trim()
+            : v;
       upsert.run(k, JSON.stringify(value));
     }
     if (nextStart != null && startChanged) {

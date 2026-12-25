@@ -457,10 +457,7 @@ function CompanySettings() {
     try {
       await window.api.settings.save({
         ...form,
-        employee_id_start:
-          form.employee_id_start === '' || form.employee_id_start == null
-            ? 0
-            : Number(form.employee_id_start),
+        employee_id_start: String(form.employee_id_start ?? '').trim(),
         next_job_no:
           form.next_job_no === '' || form.next_job_no == null ? 0 : Number(form.next_job_no),
         next_bill_no:
@@ -519,13 +516,13 @@ function CompanySettings() {
           Edit text
         </button>
       </FieldRow>
-      <FieldRow label="Employee Id start">
+      <FieldRow label="Next Employee ID">
         <input
           className="in"
-          type="number"
+          inputMode="numeric"
           value={form.employee_id_start ?? ''}
           onChange={(e) =>
-            setForm({ ...form, employee_id_start: e.target.value as unknown as number })
+            setForm({ ...form, employee_id_start: e.target.value.replace(/\D/g, '') })
           }
         />
       </FieldRow>

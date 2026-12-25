@@ -24,6 +24,13 @@ import { getAllSettings } from './settings';
 import { listItemsByKey } from './lists';
 import { invoiceBalanceCents, invoiceIsFullyPaid } from '../../shared/invoicePay';
 import { isNegativeTypedValue } from '../../shared/nonNegative';
+import {
+  employeeIdCharsOk,
+  employeeIdKey,
+  formatEmployeeSeq,
+  isAutoEmployeeId,
+  readNextEmployeeIdSetting,
+} from '../../shared/employeeId';
 
 export interface FolioRow {
   audit_no: string;
@@ -50,14 +57,65 @@ function getNextFolioCode(type: ContactType, db: Database.Database): string {
   return `${prefix}${String(maxN + 1).padStart(4, '0')}`;
 }
 
+function usedEmployeeIdKeys(db: Database.Database, exceptContactId = -1): Set<string> {
+  const rows = db
+    .prepare('SELECT contact_id, employee_no FROM employee_profiles')
+    .all() as Array<{ contact_id: number; employee_no: string }>;
+  const used = new Set<string>();
+  for (const row of rows) {
+    if (row.contact_id === exceptContactId) continue;
+    const key = employeeIdKey(row.employee_no);
+    if (key) used.add(key);
+  }
+  return used;
+}
+
+function readStoredNextEmployeeId(db: Database.Database): string {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get('employee_id_start') as
+    | { value: string }
+    | undefined;
+  if (!row) return readNextEmployeeIdSetting(getAllSettings(db).employee_id_start);
+  try {
+    return readNextEmployeeIdSetting(JSON.parse(row.value));
+  } catch {
+    return readNextEmployeeIdSetting(row.value);
+  }
+}
+
+function writeNextEmployeeId(db: Database.Database, value: string): void {
+  db.prepare(
+    `INSERT INTO settings (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  ).run('employee_id_start', JSON.stringify(value));
+}
+
+/** Next unused automatic ID. Does not move the counter. */
 export function getNextEmployeeNo(db: Database.Database = getDb()): string {
-  const settings = getAllSettings(db);
-  const start = Number(settings.employee_id_start || 14849201);
-  const row = db
-    .prepare(`SELECT MAX(CAST(employee_no AS INTEGER)) AS m FROM employee_profiles`)
-    .get() as { m: number | null };
-  const maxNo = Math.max(start - 1, Number(row?.m || 0));
-  return String(maxNo + 1);
+  const start = readStoredNextEmployeeId(db);
+  const width = start.length;
+  const used = usedEmployeeIdKeys(db);
+  let n = BigInt(start);
+  for (let i = 0; i < 100000; i++) {
+    const candidate = formatEmployeeSeq(n, width);
+    if (!used.has(employeeIdKey(candidate))) return candidate;
+    n += 1n;
+  }
+  throw new Error('Could not find the next Employee Id');
+}
+
+function advanceNextEmployeeId(db: Database.Database, assigned: string): void {
+  if (!isAutoEmployeeId(assigned)) return;
+  const start = readStoredNextEmployeeId(db);
+  const next = formatEmployeeSeq(BigInt(assigned) + 1n, start.length);
+  writeNextEmployeeId(db, next);
+}
+
+function employeeIdTaken(
+  db: Database.Database,
+  employeeNo: string,
+  exceptContactId: number
+): boolean {
+  return usedEmployeeIdKeys(db, exceptContactId).has(employeeIdKey(employeeNo));
 }
 
 function computeDocExpiryForContact(
@@ -763,16 +821,11 @@ export function saveContact(
       return { ok: false, error: 'TFN must be 8 or 9 digits' };
     }
     const empNo = (emp.employee_no || '').trim();
-    if (empNo && !/^\d+$/.test(empNo)) {
-      return { ok: false, error: 'Employee Id must be numeric' };
+    if (empNo && !employeeIdCharsOk(empNo)) {
+      return { ok: false, error: 'Employee Id must use letters and numbers' };
     }
-    if (empNo) {
-      const dup = db
-        .prepare(
-          'SELECT contact_id FROM employee_profiles WHERE employee_no = ? AND contact_id != ?'
-        )
-        .get(empNo, input.id || -1) as { contact_id: number } | undefined;
-      if (dup) return { ok: false, error: 'Employee Id is already used' };
+    if (empNo && employeeIdTaken(db, empNo, input.id || -1)) {
+      return { ok: false, error: 'Employee Id is already used' };
     }
     const hasPayroll =
       !!emp.role_item_id || !!emp.pay_type_item_id || Number(emp.rate_cents || 0) > 0;
@@ -925,7 +978,14 @@ export function saveContact(
     // Employee profile + leave openings
     if (input.type === 'Employee' && input.employee) {
       const emp = input.employee;
-      const empNo = (emp.employee_no || '').trim() || getNextEmployeeNo(db);
+      const typedNo = (emp.employee_no || '').trim();
+      const autoNo = getNextEmployeeNo(db);
+      const empNo = typedNo || autoNo;
+      if (employeeIdTaken(db, empNo, contactId)) {
+        throw new Error('Employee Id is already used');
+      }
+      const advanceCounter =
+        !typedNo || (!input.id && employeeIdKey(typedNo) === employeeIdKey(autoNo));
       db.prepare(
         `INSERT INTO employee_profiles
          (contact_id, employee_no, role_item_id, pay_type_item_id, rate_cents, default_hours,
@@ -960,6 +1020,7 @@ export function saveContact(
         Number(emp.opening_ytd_tax_cents || 0),
         Number(emp.opening_ytd_super_cents || 0)
       );
+      if (advanceCounter) advanceNextEmployeeId(db, empNo);
 
       if (input.leave_openings) {
         const upLo = db.prepare(
@@ -1019,8 +1080,14 @@ export function saveContact(
     return contactId;
   });
 
-  const savedId = tx();
-  return { ok: true, contact: getContact(savedId, db)! };
+  try {
+    const savedId = tx();
+    return { ok: true, contact: getContact(savedId, db)! };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '';
+    if (message === 'Employee Id is already used') return { ok: false, error: message };
+    throw err;
+  }
 }
 
 function countLinked(db: Database.Database, sql: string, ...ids: number[]): number {

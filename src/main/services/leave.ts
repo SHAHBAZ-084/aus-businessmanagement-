@@ -12,9 +12,10 @@ export function listLeaveEntries(
 ): LeaveEntry[] {
   const rows = db
     .prepare(
-      `SELECT le.*, c.name AS employee_name, li.name AS leave_type_name, li.meta_json
+      `SELECT le.*, c.name AS employee_name, ep.employee_no AS employee_no, li.name AS leave_type_name, li.meta_json
        FROM leave_entries le
        JOIN contacts c ON c.id = le.contact_id
+       LEFT JOIN employee_profiles ep ON ep.contact_id = le.contact_id
        JOIN list_items li ON li.id = le.leave_type_item_id
        WHERE c.business_id = ?
        ORDER BY le.first_day DESC, le.id DESC`
@@ -33,6 +34,7 @@ export function listLeaveEntries(
       id: r.id,
       contact_id: r.contact_id,
       employee_name: r.employee_name,
+      employee_no: r.employee_no ? String(r.employee_no) : '',
       leave_type_item_id: r.leave_type_item_id,
       leave_type_name: r.leave_type_name,
       paid,

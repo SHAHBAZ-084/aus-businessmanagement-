@@ -29,7 +29,7 @@ export const DEFAULT_SETTINGS: SettingsMap = {
   default_task_priority: 'Medium',
   arrears_chart_days: 30,
   revenue_chart_months: 6,
-  employee_id_start: 14849201,
+  employee_id_start: '00001',
   next_job_no: 1001,
   next_bill_no: 1001,
   next_task_no: 201,

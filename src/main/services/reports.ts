@@ -19,7 +19,7 @@ import { listBusinesses } from './businesses';
 import { calculatePayRun } from './payroll';
 import { getBackupStatus } from './backup';
 import { getWorkloadCounts } from './history';
-import { escapeCsvCell } from '../../shared/csv';
+import { escapeCsvCell, escapeCsvEmployeeId } from '../../shared/csv';
 import { listLeaveEntries } from './leave';
 import { listInvoiceCashSlices, sumCashSlices } from './invoiceCash';
 
@@ -466,9 +466,10 @@ export function runReport(
     return {
       key: reportKey,
       title: 'Leave',
-      columns: ['Staff', 'Type', 'Dates', 'Days', 'Pay'],
+      columns: ['Employee Id', 'Staff', 'Type', 'Dates', 'Days', 'Pay'],
       rows: leaves.map((l) => ({
         cells: [
+          l.employee_no || '',
           l.employee_name || '',
           l.leave_type_name || '',
           `${formatDateAU(l.first_day)} - ${formatDateAU(l.last_day)}`,
@@ -484,9 +485,10 @@ export function runReport(
     return {
       key: reportKey,
       title: 'Employee Details',
-      columns: ['Name', 'Role', 'Pay type', '>Rate'],
+      columns: ['Employee Id', 'Name', 'Role', 'Pay type', '>Rate'],
       rows: emps.map((e) => ({
         cells: [
+          e.employee?.employee_no || '',
           e.name,
           e.employee?.role_name || '',
           e.employee?.pay_type_name || '',
@@ -807,9 +809,10 @@ export function runReport(
     return {
       key: reportKey,
       title: 'Payroll Summary',
-      columns: ['Staff', '>Gross', '>Tax', '>Super', '>Net'],
+      columns: ['Employee Id', 'Staff', '>Gross', '>Tax', '>Super', '>Net'],
       rows: run.rows.map((r) => ({
         cells: [
+          r.employee_no || '',
           r.employee_name,
           formatMoney(r.gross_cents),
           formatMoney(r.tax_cents),
@@ -1150,16 +1153,23 @@ export function runCustomReport(
   } else if (definition.dataset === 'Contacts') {
     rawRows = db
       .prepare(
-        `SELECT folio_code AS "Folio", name AS "Name", type AS "Type", mobile AS "Phone", email AS "Email"
-         FROM contacts WHERE business_id = ? AND archived = 0`
+        `SELECT c.folio_code AS "Folio", COALESCE(ep.employee_no, '') AS "Employee Id",
+                c.name AS "Name", c.type AS "Type", c.mobile AS "Phone", c.email AS "Email"
+         FROM contacts c
+         LEFT JOIN employee_profiles ep ON ep.contact_id = c.id
+         WHERE c.business_id = ? AND c.archived = 0`
       )
       .all(businessId) as Array<Record<string, unknown>>;
   } else if (definition.dataset === 'Payslips') {
     rawRows = db
       .prepare(
-        `SELECT p.id AS "#", c.name AS "Employee", p.period_start AS "Period Start", p.period_end AS "Period End",
+        `SELECT p.id AS "#", COALESCE(ep.employee_no, '') AS "Employee Id", c.name AS "Employee",
+                p.period_start AS "Period Start", p.period_end AS "Period End",
                 p.date_paid AS "Date Paid", p.gross_cents AS "Gross", p.tax_cents AS "Tax", p.super_cents AS "Super", p.net_cents AS "Net"
-         FROM payslips p JOIN contacts c ON c.id = p.employee_id WHERE p.business_id = ?`
+         FROM payslips p
+         JOIN contacts c ON c.id = p.employee_id
+         LEFT JOIN employee_profiles ep ON ep.contact_id = p.employee_id
+         WHERE p.business_id = ?`
       )
       .all(businessId) as Array<Record<string, unknown>>;
     rawRows.forEach((r) => {
@@ -1226,16 +1236,21 @@ export function exportReportCsv(
   filters: ReportFilters = {},
   db: Database.Database = getDb()
 ): string {
-  const esc = (s: string | number) => escapeCsvCell(s);
   let header: string[] | null = null;
   const lines: string[] = [];
   for (const page of iterateReportPages(reportKey, businessId, filters, db)) {
     if (!header) {
       header = page.columns.map((c) => c.replace(/^>/, ''));
-      lines.push(header.map(esc).join(','));
+      lines.push(header.map((h) => escapeCsvCell(h)).join(','));
     }
     for (const row of page.rows) {
-      lines.push(row.cells.map(esc).join(','));
+      lines.push(
+        row.cells
+          .map((cell, i) =>
+            header![i] === 'Employee Id' ? escapeCsvEmployeeId(cell) : escapeCsvCell(cell)
+          )
+          .join(',')
+      );
     }
   }
   return lines.join('\n');

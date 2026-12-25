@@ -427,6 +427,7 @@ interface WindowApi {
       rows: Array<{
         employee_id: number;
         employee_name: string;
+        employee_no: string;
         hours_label: string;
         gross_cents: number;
         tax_cents: number;

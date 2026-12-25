@@ -18,6 +18,7 @@ import { FieldRow, Modal, Pill, Segmented, StatBoxes, Tabs } from '../components
 import { useAppStore } from '../store/useAppStore';
 import { contactPickerLabel, makeContactLoadPage } from '../utils/asyncPickers';
 import { folioRowsForTab } from '../../shared/folio';
+import { employeeIdCharsOk } from '../../shared/employeeId';
 import { HistoryPanel } from '../components/HistoryPanel';
 
 function invoiceStatus(inv: {
@@ -1045,20 +1046,37 @@ export function ContactsPage() {
         onChange={(v) => setTab('con', v)}
       />
       <DataTable
-        headers={['Folio', 'Name', 'Type', 'Phone', 'Email', '>Balance']}
+        headers={
+          tab === 'All' || tab === 'Employees'
+            ? ['Folio', 'Employee Id', 'Name', 'Type', 'Phone', 'Email', '>Balance']
+            : ['Folio', 'Name', 'Type', 'Phone', 'Email', '>Balance']
+        }
         rows={filtered.map((c) => ({
           key: c.id,
           onClick: () => setContactView({ kind: 'card', id: c.id }),
-          cells: [
-            c.folio_code,
-            c.name,
-            <Pill key="p" label={c.type} />,
-            c.mobile || '–',
-            c.email || '–',
-            <span key="b" className={(c.balance_cents || 0) > 0 ? 'rt' : 'gn'}>
-              {formatMoney(c.balance_cents || 0)}
-            </span>,
-          ],
+          cells:
+            tab === 'All' || tab === 'Employees'
+              ? [
+                  c.folio_code,
+                  c.type === 'Employee' ? c.employee?.employee_no || '–' : '–',
+                  c.name,
+                  <Pill key="p" label={c.type} />,
+                  c.mobile || '–',
+                  c.email || '–',
+                  <span key="b" className={(c.balance_cents || 0) > 0 ? 'rt' : 'gn'}>
+                    {formatMoney(c.balance_cents || 0)}
+                  </span>,
+                ]
+              : [
+                  c.folio_code,
+                  c.name,
+                  <Pill key="p" label={c.type} />,
+                  c.mobile || '–',
+                  c.email || '–',
+                  <span key="b" className={(c.balance_cents || 0) > 0 ? 'rt' : 'gn'}>
+                    {formatMoney(c.balance_cents || 0)}
+                  </span>,
+                ],
         }))}
       />
       <TablePager
@@ -1610,8 +1628,8 @@ function ContactEditForm({
     if (type === 'Employee') {
       const tfn = digitsOnly(abn);
       if (tfn && !/^\d{8,9}$/.test(tfn)) return 'TFN must be 8 or 9 digits';
-      if (employeeNo.trim() && !/^\d+$/.test(employeeNo.trim())) {
-        return 'Employee Id must be numeric';
+      if (employeeNo.trim() && !employeeIdCharsOk(employeeNo)) {
+        return 'Employee Id must use letters and numbers';
       }
       const hasPayroll = !!roleId || !!payTypeId || Number(rateDollars) > 0;
       if (hasPayroll) {
@@ -1838,10 +1856,8 @@ function ContactEditForm({
               <FieldRow label="Employee Id">
                 <input
                   className="in"
-                  inputMode="numeric"
                   value={employeeNo}
-                  onChange={(e) => setEmployeeNo(digitsOnly(e.target.value))}
-                  required
+                  onChange={(e) => setEmployeeNo(e.target.value)}
                 />
               </FieldRow>
               <FieldRow label="TFN">

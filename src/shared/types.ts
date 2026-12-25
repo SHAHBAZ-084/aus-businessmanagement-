@@ -52,7 +52,7 @@ export interface SettingsMap {
   default_task_priority: string;
   arrears_chart_days: number;
   revenue_chart_months: number;
-  employee_id_start: number;
+  employee_id_start: string;
   next_job_no: number;
   next_bill_no: number;
   next_task_no: number;
@@ -224,6 +224,7 @@ export interface LeaveEntry {
   id: number;
   contact_id: number;
   employee_name?: string;
+  employee_no?: string;
   leave_type_item_id: number;
   leave_type_name?: string;
   paid?: boolean;
@@ -420,6 +421,7 @@ export interface Payslip {
   business_id: number;
   employee_id: number;
   employee_name?: string;
+  employee_no?: string;
   template_name: string;
   period_start: string;
   period_end: string;

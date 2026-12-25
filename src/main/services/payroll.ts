@@ -357,6 +357,7 @@ export function calculatePayRun(
   rows: Array<{
     employee_id: number;
     employee_name: string;
+    employee_no: string;
     hours_label: string;
     gross_cents: number;
     tax_cents: number;
@@ -399,6 +400,7 @@ export function calculatePayRun(
     return {
       employee_id: e.id,
       employee_name: e.name,
+      employee_no: contact.employee?.employee_no || '',
       hours_label: basis === 'Salary' ? 'Salary' : `${slip.hours} h`,
       gross_cents: slip.gross_cents,
       tax_cents: slip.tax_cents,
@@ -430,6 +432,7 @@ function mapPayslipRow(r: Record<string, unknown>): Payslip {
     business_id: Number(r.business_id),
     employee_id: Number(r.employee_id),
     employee_name: String(r.employee_name || ''),
+    employee_no: String(r.employee_no || ''),
     template_name: String(r.template_name),
     period_start: String(r.period_start),
     period_end: String(r.period_end),
@@ -484,11 +487,13 @@ export function listPayslipsPage(
 
   const fromSql = `FROM payslips p
              JOIN contacts c ON c.id = p.employee_id
+             LEFT JOIN employee_profiles ep ON ep.contact_id = p.employee_id
              ${where}`;
   const selectSql = `SELECT p.id, p.business_id, p.employee_id, p.template_name, p.period_start, p.period_end,
                     p.date_paid, p.lines_json, p.gross_cents, p.ote_cents, p.tax_cents, p.tax_method,
                     p.scale_id, p.super_cents, p.net_cents, p.hours, p.ytd_gross_cents, p.ytd_tax_cents,
-                    p.ytd_super_cents, p.leave_json, c.name AS employee_name
+                    p.ytd_super_cents, p.leave_json, c.name AS employee_name,
+                    ep.employee_no AS employee_no
              ${fromSql}
              ORDER BY p.date_paid DESC, p.id DESC`;
 
@@ -519,9 +524,10 @@ export function listPayslipsPage(
 export function getPayslip(id: number, db: Database.Database = getDb()): Payslip | null {
   const r = db
     .prepare(
-      `SELECT p.*, c.name AS employee_name
+      `SELECT p.*, c.name AS employee_name, ep.employee_no AS employee_no
        FROM payslips p
        JOIN contacts c ON c.id = p.employee_id
+       LEFT JOIN employee_profiles ep ON ep.contact_id = p.employee_id
        WHERE p.id = ?`
     )
     .get(id) as Record<string, unknown> | undefined;
@@ -531,6 +537,7 @@ export function getPayslip(id: number, db: Database.Database = getDb()): Payslip
     business_id: Number(r.business_id),
     employee_id: Number(r.employee_id),
     employee_name: String(r.employee_name || ''),
+    employee_no: String(r.employee_no || ''),
     template_name: String(r.template_name),
     period_start: String(r.period_start),
     period_end: String(r.period_end),

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_PAGE_SIZE, TABLE_PAGE_SIZE } from '../../shared/paging';
 import { getTodayISO } from '../../shared/calc';
 import { buildReportTableHtml, escapePrintHtml } from '../../shared/printLayout';
+import { escapeCsvEmployeeId } from '../../shared/csv';
 import { AsyncSelect } from '../components/AsyncSelect';
 import { DataTable } from '../components/DataTable';
 import { TablePager } from '../components/TablePager';
@@ -54,8 +55,8 @@ const DATASET_COLUMNS: Record<ReportDataset, string[]> = {
   Invoices: ['Invoice #', 'Client', 'Ref', 'Issued', 'Due', 'Paid', 'Total'],
   Bills: ['Bill #', 'Contractor', 'Ref', 'Due', 'Detail', 'Priority', 'Amount'],
   Transactions: ['Audit #', 'Date', 'Ref', 'Type', 'Summary', 'Amount'],
-  Contacts: ['Folio', 'Name', 'Type', 'Phone', 'Email'],
-  Payslips: ['#', 'Employee', 'Period Start', 'Period End', 'Date Paid', 'Gross', 'Tax', 'Super', 'Net'],
+  Contacts: ['Folio', 'Employee Id', 'Name', 'Type', 'Phone', 'Email'],
+  Payslips: ['#', 'Employee Id', 'Employee', 'Period Start', 'Period End', 'Date Paid', 'Gross', 'Tax', 'Super', 'Net'],
 };
 
 const FILTER_OPS: Array<'is' | 'contains' | 'gt' | 'lt'> = ['is', 'contains', 'gt', 'lt'];
@@ -88,7 +89,11 @@ function downloadReportCsv(
   };
   const lines = [
     headers.map(escape).join(','),
-    ...rows.map((r) => r.cells.map(escape).join(',')),
+    ...rows.map((r) =>
+      r.cells
+        .map((cell, i) => (headers[i] === 'Employee Id' ? escapeCsvEmployeeId(cell) : escape(cell)))
+        .join(',')
+    ),
   ];
   const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);

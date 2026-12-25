@@ -2778,7 +2778,7 @@ function PayrollView() {
       return {
         rows: page.rows.map((c) => ({
           id: c.id,
-          label: `${c.name} – ${c.employee?.role_name || ''}`,
+          label: `${c.employee?.employee_no || ''} ${c.name} – ${c.employee?.role_name || ''}`.trim(),
         })),
         nextCursor: page.nextCursor,
       };
@@ -2859,11 +2859,12 @@ function PayrollView() {
         <ListSearch value={payslipSearch} onChange={setPayslipSearch} placeholder="Search payslips..." />
       </div>
       <DataTable
-        headers={['#', 'Employee', 'Period', 'Date paid', 'Template', '>Gross', '>Net pay', '']}
+        headers={['#', 'Employee Id', 'Employee', 'Period', 'Date paid', 'Template', '>Gross', '>Net pay', '']}
         rows={payslips.map((p) => ({
           key: p.id,
           cells: [
             p.id,
+            p.employee_no || '–',
             p.employee_name,
             `${formatDateAU(p.period_start)} – ${formatDateAU(p.period_end)}`,
             formatDateAU(p.date_paid),
