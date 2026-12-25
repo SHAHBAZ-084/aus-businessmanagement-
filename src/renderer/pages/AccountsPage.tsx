@@ -1406,7 +1406,7 @@ function AddInvoiceForm({
   const [lines, setLines] = useState([
     {
       description: '',
-      quantity: 1,
+      quantity: 1 as string | number,
       unit_price: '',
       tax_code_id: 0 as number,
       line_mode: 'qty' as 'qty' | 'hrs',
@@ -1832,7 +1832,7 @@ function AddInvoiceForm({
                 value={l.quantity}
                 onValue={(value) => {
                   const next = [...lines];
-                  next[i] = { ...l, quantity: Number(value) };
+                  next[i] = { ...l, quantity: value };
                   setLines(next);
                 }}
               />
@@ -1890,7 +1890,7 @@ function AddInvoiceForm({
                 description:
                   chartAccounts.find((account) => account.id === chartAccountId)?.descriptions?.[0] ||
                   '',
-                quantity: 1,
+                quantity: 1 as string | number,
                 unit_price: '',
                 tax_code_id: taxCodes.find((t) => t.name === 'GST')?.id || 0,
                 line_mode: 'qty',
@@ -2723,7 +2723,7 @@ function PayrollView() {
   const [genStart, setGenStart] = useState('');
   const [genEnd, setGenEnd] = useState('');
   const [genPaid, setGenPaid] = useState('');
-  const [hoursByItem, setHoursByItem] = useState<Record<number, number>>({});
+  const [hoursByItem, setHoursByItem] = useState<Record<number, string | number>>({});
   const [genPayg, setGenPayg] = useState('');
   const [paygEdited, setPaygEdited] = useState(false);
   const [genPreview, setGenPreview] = useState<Payslip | null>(null);
@@ -2742,7 +2742,7 @@ function PayrollView() {
       const basis = contact?.employee?.pay_type_basis || 'Hourly';
       const defaultH = Number(contact?.employee?.default_hours || 76);
       const active = items.filter((p) => p.active);
-      const next: Record<number, number> = {};
+      const next: Record<number, string | number> = {};
       active.forEach((p, i) => {
         next[p.id] = i === 0 ? (basis === 'Salary' ? defaultH : defaultH) : 0;
       });
@@ -2759,7 +2759,9 @@ function PayrollView() {
       period_end: genEnd,
       date_paid: genPaid,
       template_name: genTemplate || undefined,
-      hours_by_pay_item_id: hoursByItem,
+      hours_by_pay_item_id: Object.fromEntries(
+        Object.entries(hoursByItem).map(([id, hours]) => [id, Number(hours) || 0])
+      ),
       payg_override_dollars: useEstimate || paygTrim === '' ? null : Number(paygTrim),
     };
   }, [genStart, genEnd, genPaid, genTemplate, hoursByItem, genPayg, paygEdited, paygFallbackPct]);
@@ -2985,7 +2987,7 @@ function PayrollView() {
                   step="0.01"
                   value={hoursByItem[p.id] ?? 0}
                   onValue={(value) =>
-                    setHoursByItem({ ...hoursByItem, [p.id]: value === '' ? 0 : Number(value) })
+                    setHoursByItem({ ...hoursByItem, [p.id]: value })
                   }
                 />
               </FieldRow>

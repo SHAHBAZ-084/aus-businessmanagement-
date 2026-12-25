@@ -1348,7 +1348,7 @@ function ContactEditForm({
   const [roleId, setRoleId] = useState<number | null>(null);
   const [payTypeId, setPayTypeId] = useState<number | null>(null);
   const [rateDollars, setRateDollars] = useState('');
-  const [defaultHours, setDefaultHours] = useState(0);
+  const [defaultHours, setDefaultHours] = useState<string | number>(0);
   const [startDate, setStartDate] = useState(getTodayISO());
   const [address1, setAddress1] = useState('');
   const [address2, setAddress2] = useState('');
@@ -1519,7 +1519,7 @@ function ContactEditForm({
             role_item_id: roleId,
             pay_type_item_id: payTypeId,
             rate_cents: Math.round(Number(rateDollars || 0) * 100),
-            default_hours: defaultHours,
+            default_hours: defaultHours === '' ? 0 : Number(defaultHours) || 0,
             start_date: startDate,
             opening_date: startDate,
             address1,
@@ -1892,7 +1892,7 @@ function ContactEditForm({
                   <NonNegativeInput
                     ariaLabel="Default hours per pay period"
                     value={defaultHours}
-                    onValue={(value) => setDefaultHours(value === '' ? 0 : Number(value))}
+                    onValue={setDefaultHours}
                   />
                 </FieldRow>
               ) : null}

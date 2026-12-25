@@ -252,7 +252,7 @@ function ChartView() {
   const [editId, setEditId] = useState<number | null>(null);
   const [open, setOpen] = useState(false);
   const emptyForm = {
-    number: 0,
+    number: 0 as string | number,
     name: '',
     type: 'Expense',
     tax_mode: 'Inclusive',
@@ -340,7 +340,7 @@ function ChartView() {
     const res = await window.api.portfolio.saveAccount({
       id: editId || undefined,
       business_id: activeBusinessId,
-      number: form.number,
+      number: Number(form.number) || 0,
       name: form.name,
       type: form.type,
       tax_mode: form.tax_mode,
@@ -459,7 +459,7 @@ function ChartView() {
               className="in"
               type="number"
               value={form.number}
-              onChange={(e) => setForm({ ...form, number: Number(e.target.value) })}
+              onChange={(e) => setForm({ ...form, number: e.target.value })}
             />
           </FieldRow>
           <b>Account type</b>
@@ -588,7 +588,7 @@ function TemplateView({ kind }: { kind: 'invoice' | 'bill' }) {
   const [templates, setTemplates] = useState<
     Array<{ id: number; name: string; file_name: string; updated_on?: string }>
   >([]);
-  const [nextNo, setNextNo] = useState(biz?.next_invoice_no || 1);
+  const [nextNo, setNextNo] = useState<string | number>(biz?.next_invoice_no || 1);
 
   useEffect(() => {
     void window.api.templates.list(activeBusinessId).then((t) =>
@@ -620,7 +620,7 @@ function TemplateView({ kind }: { kind: 'invoice' | 'bill' }) {
             className="in"
             type="number"
             value={nextNo}
-            onChange={(e) => setNextNo(Number(e.target.value))}
+            onChange={(e) => setNextNo(e.target.value)}
           />
         </FieldRow>
       ) : null}
@@ -650,7 +650,7 @@ function TemplateView({ kind }: { kind: 'invoice' | 'bill' }) {
             type="button"
             className="b bl"
             onClick={async () => {
-              await window.api.templates.setNextInvoiceNo(activeBusinessId, nextNo);
+              await window.api.templates.setNextInvoiceNo(activeBusinessId, Number(nextNo) || 0);
               await refresh();
               showToast('Saved');
             }}

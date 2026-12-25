@@ -293,7 +293,15 @@ function SettingForm({
 
   const save = async () => {
     try {
-      await window.api.settings.save(form as Partial<SettingsMap>);
+      const payload = { ...form };
+      keys.forEach((k) => {
+        const alreadyBlank =
+          k.key === 'hours_per_day' ||
+          k.key === 'standard_hours_per_week' ||
+          k.key === 'super_pct';
+        if (k.type === 'number' && payload[k.key] === '' && !alreadyBlank) payload[k.key] = 0;
+      });
+      await window.api.settings.save(payload as Partial<SettingsMap>);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not save');
       return;
@@ -382,8 +390,7 @@ function SettingForm({
                   : String(form[k.key] ?? '')
               }
               onChange={(e) => {
-                const v = k.type === 'number' ? Number(e.target.value) : e.target.value;
-                setForm({ ...form, [k.key]: v });
+                setForm({ ...form, [k.key]: e.target.value });
               }}
             />
           )}
@@ -448,7 +455,23 @@ function CompanySettings() {
 
   const save = async () => {
     try {
-      await window.api.settings.save(form);
+      await window.api.settings.save({
+        ...form,
+        employee_id_start:
+          form.employee_id_start === '' || form.employee_id_start == null
+            ? 0
+            : Number(form.employee_id_start),
+        next_job_no:
+          form.next_job_no === '' || form.next_job_no == null ? 0 : Number(form.next_job_no),
+        next_bill_no:
+          form.next_bill_no === '' || form.next_bill_no == null ? 0 : Number(form.next_bill_no),
+        next_task_no:
+          form.next_task_no === '' || form.next_task_no == null ? 0 : Number(form.next_task_no),
+        invoice_start_number:
+          form.invoice_start_number === '' || form.invoice_start_number == null
+            ? 0
+            : Number(form.invoice_start_number),
+      });
     } catch (err) {
       const raw = err instanceof Error ? err.message : 'Could not save';
       const message = raw.replace(/^Error invoking remote method '[^']+': Error: /, '');
@@ -500,40 +523,44 @@ function CompanySettings() {
         <input
           className="in"
           type="number"
-          value={Number(form.employee_id_start ?? 0)}
-          onChange={(e) => setForm({ ...form, employee_id_start: Number(e.target.value) })}
+          value={form.employee_id_start ?? ''}
+          onChange={(e) =>
+            setForm({ ...form, employee_id_start: e.target.value as unknown as number })
+          }
         />
       </FieldRow>
       <FieldRow label="Next job number">
         <input
           className="in"
           type="number"
-          value={Number(form.next_job_no ?? 0)}
-          onChange={(e) => setForm({ ...form, next_job_no: Number(e.target.value) })}
+          value={form.next_job_no ?? ''}
+          onChange={(e) => setForm({ ...form, next_job_no: e.target.value as unknown as number })}
         />
       </FieldRow>
       <FieldRow label="Next bill number">
         <input
           className="in"
           type="number"
-          value={Number(form.next_bill_no ?? 0)}
-          onChange={(e) => setForm({ ...form, next_bill_no: Number(e.target.value) })}
+          value={form.next_bill_no ?? ''}
+          onChange={(e) => setForm({ ...form, next_bill_no: e.target.value as unknown as number })}
         />
       </FieldRow>
       <FieldRow label="Next task number">
         <input
           className="in"
           type="number"
-          value={Number(form.next_task_no ?? 0)}
-          onChange={(e) => setForm({ ...form, next_task_no: Number(e.target.value) })}
+          value={form.next_task_no ?? ''}
+          onChange={(e) => setForm({ ...form, next_task_no: e.target.value as unknown as number })}
         />
       </FieldRow>
       <FieldRow label="Invoice start number">
         <input
           className="in"
           type="number"
-          value={Number(form.invoice_start_number ?? 1)}
-          onChange={(e) => setForm({ ...form, invoice_start_number: Number(e.target.value) })}
+          value={form.invoice_start_number ?? ''}
+          onChange={(e) =>
+            setForm({ ...form, invoice_start_number: e.target.value as unknown as number })
+          }
         />
       </FieldRow>
       <FieldRow label="Start with">
@@ -806,9 +833,9 @@ function TaxAdmin() {
   const refresh = useAppStore((s) => s.refresh);
   const showToast = useAppStore((s) => s.showToast);
   const [tab, setTab] = useState('GST');
-  const [gst, setGst] = useState(settings?.gst_pct ?? 10);
+  const [gst, setGst] = useState<string | number>(settings?.gst_pct ?? 10);
   const [mode, setMode] = useState(settings?.default_price_mode || 'inclusive');
-  const [fallback, setFallback] = useState(settings?.payg_fallback_pct ?? 20);
+  const [fallback, setFallback] = useState<string | number>(settings?.payg_fallback_pct ?? 20);
   const [codes, setCodes] = useState<TaxCode[]>([]);
   const [codeEdit, setCodeEdit] = useState<Partial<TaxCode> | null>(null);
 
@@ -842,7 +869,7 @@ function TaxAdmin() {
             <NonNegativeInput
               ariaLabel="GST %"
               value={gst}
-              onValue={(value) => setGst(value === '' ? 0 : Number(value))}
+              onValue={setGst}
             />
           </FieldRow>
           <FieldRow label="Default price mode">
@@ -859,7 +886,7 @@ function TaxAdmin() {
             <NonNegativeInput
               ariaLabel="PAYG fallback %"
               value={fallback}
-              onValue={(value) => setFallback(value === '' ? 0 : Number(value))}
+              onValue={setFallback}
             />
           </FieldRow>
           <button
@@ -868,9 +895,9 @@ function TaxAdmin() {
             onClick={async () => {
               try {
                 await window.api.settings.save({
-                  gst_pct: gst,
+                  gst_pct: gst === '' ? 0 : Number(gst),
                   default_price_mode: mode,
-                  payg_fallback_pct: fallback,
+                  payg_fallback_pct: fallback === '' ? 0 : Number(fallback),
                 });
               } catch (err) {
                 showToast(err instanceof Error ? err.message : 'Could not save');
@@ -1035,7 +1062,7 @@ function SecurityAdmin() {
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [repeat, setRepeat] = useState('');
-  const [al, setAl] = useState(settings?.auto_lock_minutes ?? 10);
+  const [al, setAl] = useState<string | number>(settings?.auto_lock_minutes ?? 10);
 
   useEffect(() => {
     void window.api.auth.getUsername().then((name) => {
@@ -1086,7 +1113,7 @@ function SecurityAdmin() {
           className="in"
           type="number"
           value={al}
-          onChange={(e) => setAl(Number(e.target.value))}
+          onChange={(e) => setAl(e.target.value)}
         />
       </FieldRow>
       <div className="row">
@@ -1117,7 +1144,7 @@ function SecurityAdmin() {
               setRepeat('');
             }
             setCurrent('');
-            await window.api.settings.save({ auto_lock_minutes: al });
+            await window.api.settings.save({ auto_lock_minutes: al === '' ? 0 : Number(al) });
             await refresh();
             showToast('Security settings saved');
           }}
@@ -1257,7 +1284,7 @@ function BackupAdmin() {
     backup_auto: true,
     backup_freq: 'Daily' as 'Daily' | 'Weekly' | 'Every 6 hours',
     backup_time: '18:00',
-    backup_keep: 7,
+    backup_keep: 7 as string | number,
   });
   const [driveClientId, setDriveClientId] = useState('');
   const [driveSecret, setDriveSecret] = useState('');
@@ -1430,7 +1457,7 @@ function BackupAdmin() {
           className="in"
           type="number"
           value={form.backup_keep}
-          onChange={(e) => setForm({ ...form, backup_keep: Number(e.target.value) })}
+          onChange={(e) => setForm({ ...form, backup_keep: e.target.value })}
         />
       </FieldRow>
       <div className="row">
@@ -1439,7 +1466,10 @@ function BackupAdmin() {
           className="b bl"
           onClick={async () => {
             try {
-              await window.api.backup.saveSettings(form);
+              await window.api.backup.saveSettings({
+                ...form,
+                backup_keep: form.backup_keep === '' ? 0 : Number(form.backup_keep),
+              });
               await window.api.backup.saveDriveCredentials(driveClientId, driveSecret);
               setDriveSecret('');
               await refresh();
