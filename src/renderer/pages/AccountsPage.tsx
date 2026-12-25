@@ -1392,6 +1392,12 @@ function AddInvoiceForm({
   const [chartAccountLabel, setChartAccountLabel] = useState('');
   const [nextInvoiceNo, setNextInvoiceNo] = useState('');
   const [propertyId, setPropertyId] = useState<number | null>(null);
+  const [clientAddress, setClientAddress] = useState('');
+  const [clientMobile, setClientMobile] = useState('');
+  const [showClientAddress, setShowClientAddress] = useState(true);
+  const [showMobile, setShowMobile] = useState(true);
+  const [showBuildingName, setShowBuildingName] = useState(true);
+  const [showPropertyAddress, setShowPropertyAddress] = useState(true);
   const [date, setDate] = useState(getTodayISO());
   const [dueDate, setDueDate] = useState('');
   const [details, setDetails] = useState('');
@@ -1465,6 +1471,10 @@ function AddInvoiceForm({
               : [inv.client_first_name, inv.client_last_name].filter(Boolean).join(' ')
           );
           setPropertyId(inv.property_id);
+          setShowClientAddress(inv.show_client_address !== 0);
+          setShowMobile(inv.show_mobile !== 0);
+          setShowBuildingName(inv.show_building_name !== 0);
+          setShowPropertyAddress(inv.show_property_address !== 0);
           setDate(inv.issue_date);
           setDueDate(inv.due_date || '');
           setReference(inv.reference || '');
@@ -1505,6 +1515,29 @@ function AddInvoiceForm({
       .previewCategoryNumber(activeBusinessId, chartAccountId)
       .then((res) => setNextInvoiceNo(res.ok && res.number ? res.number : ''));
   }, [activeBusinessId, chartAccountId, editInvoiceNumber]);
+
+  useEffect(() => {
+    if (!clientId) {
+      setClientAddress('');
+      setClientMobile('');
+      return;
+    }
+    let cancelled = false;
+    void window.api.contacts.get(clientId).then((contact) => {
+      if (cancelled) return;
+      setClientAddress(contact?.billing_address || '');
+      setClientMobile(contact?.mobile || '');
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [clientId]);
+
+  const selectedProperty = properties.find((property) => property.id === propertyId);
+  const clientAddressEmpty = !clientAddress.trim();
+  const clientMobileEmpty = !clientMobile.trim();
+  const buildingNameEmpty = !propertyId || !String(selectedProperty?.building_name || '').trim();
+  const propertyAddressEmpty = !propertyId || !String(selectedProperty?.address || '').trim();
 
   const priceMode: PriceMode = taxInc ? 'inclusive' : 'exclusive';
   const computed = lines.map((l) => {
@@ -1564,6 +1597,10 @@ function AddInvoiceForm({
             price_mode: priceMode,
             chart_account_id: chartAccountId,
             contact_mode: contactMode,
+            show_client_address: showClientAddress ? 1 : 0,
+            show_mobile: showMobile ? 1 : 0,
+            show_building_name: showBuildingName ? 1 : 0,
+            show_property_address: showPropertyAddress ? 1 : 0,
             reference,
             lines: payloadLines,
           })
@@ -1577,6 +1614,10 @@ function AddInvoiceForm({
             is_draft: true,
             chart_account_id: chartAccountId,
             contact_mode: contactMode,
+            show_client_address: showClientAddress ? 1 : 0,
+            show_mobile: showMobile ? 1 : 0,
+            show_building_name: showBuildingName ? 1 : 0,
+            show_property_address: showPropertyAddress ? 1 : 0,
             reference,
             lines: payloadLines,
           });
@@ -1691,6 +1732,49 @@ function AddInvoiceForm({
               </option>
             ))}
           </select>
+        </FieldRow>
+        <FieldRow label="Show under To">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <label>
+              <input type="checkbox" checked disabled /> Name (Owner or Company, as chosen)
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={showClientAddress}
+                disabled={clientAddressEmpty}
+                onChange={(e) => setShowClientAddress(e.target.checked)}
+              />{' '}
+              Client address
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={showMobile}
+                disabled={clientMobileEmpty}
+                onChange={(e) => setShowMobile(e.target.checked)}
+              />{' '}
+              Mobile
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={showBuildingName}
+                disabled={buildingNameEmpty}
+                onChange={(e) => setShowBuildingName(e.target.checked)}
+              />{' '}
+              Building name
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={showPropertyAddress}
+                disabled={propertyAddressEmpty}
+                onChange={(e) => setShowPropertyAddress(e.target.checked)}
+              />{' '}
+              Property address
+            </label>
+          </div>
         </FieldRow>
         <FieldRow label="Reference">
           <input

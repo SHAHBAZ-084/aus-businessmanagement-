@@ -76,7 +76,7 @@ export function buildInvoiceSnapshot(
   const settings = getAllSettings(db);
   const inv = db
     .prepare(
-      `SELECT i.*, c.name AS client_name, c.first_name, c.last_name, c.billing_address, c.company,
+      `SELECT i.*, c.name AS client_name, c.first_name, c.last_name, c.billing_address, c.company, c.mobile,
               p.address AS property_address, p.building_name
        FROM invoices i
        JOIN contacts c ON c.id = i.client_id
@@ -121,6 +121,7 @@ export function buildInvoiceSnapshot(
       last_name: String(inv.last_name || ''),
       billing_address: String(inv.billing_address || ''),
       company: String(inv.company || ''),
+      mobile: String(inv.mobile || ''),
       contact_mode: String(inv.contact_mode || 'Owner'),
     },
     property: {

@@ -14,8 +14,10 @@ import { invoiceBalanceCents, invoiceIsPartiallyPaid, invoicePaidCents } from '.
 import {
   invoiceAddressLines,
   invoiceContactMode,
+  invoiceMobileLine,
   invoicePropertyLines,
   invoiceRecipientName,
+  invoiceShowOn,
 } from '../../shared/invoiceTo';
 import { getPayslip } from './payroll';
 import { getContact } from './contacts';
@@ -39,13 +41,19 @@ function invoiceToHtml(inv: Invoice): string {
     company: inv.client_company,
   });
   if (name) lines.push(`<b>${escapeHtml(name)}</b>`);
-  for (const line of invoiceAddressLines(inv.billing_address)) {
-    lines.push(escapeHtml(line));
+  if (invoiceShowOn(inv.show_client_address)) {
+    for (const line of invoiceAddressLines(inv.billing_address)) {
+      lines.push(escapeHtml(line));
+    }
   }
+  const mobile = invoiceMobileLine(inv.client_mobile, inv.show_mobile);
+  if (mobile) lines.push(escapeHtml(mobile));
   for (const line of invoicePropertyLines({
     propertyId: inv.property_id,
     buildingName: inv.property_building,
     address: inv.property_address,
+    showBuilding: inv.show_building_name,
+    showAddress: inv.show_property_address,
   })) {
     lines.push(escapeHtml(line));
   }
@@ -179,6 +187,7 @@ export function renderInvoiceHtml(
     if (snap.party.last_name != null) inv.client_last_name = String(snap.party.last_name || '');
     if (snap.party.company != null) inv.client_company = String(snap.party.company || '');
     if (snap.party.billing_address != null) inv.billing_address = String(snap.party.billing_address || '');
+    if (snap.party.mobile != null) inv.client_mobile = String(snap.party.mobile || '');
     if (snap.party.contact_mode) inv.contact_mode = invoiceContactMode(snap.party.contact_mode);
     if (snap.property.address) {
       (inv as Invoice & { property_address?: string }).property_address = snap.property.address;
@@ -336,23 +345,19 @@ export function renderInvoiceHtml(
     settings.show_job_no_on_invoices && inv.job_no ? ` (Job #${inv.job_no})` : '';
 
   return `<div class="pp">
-    <div class="inv-top">
-      <div class="inv-top-left">
-        <div class="tt">TAX INVOICE</div>
-      </div>
+    <div class="inv-head">
+      <div class="tt">TAX INVOICE</div>
+      <div class="inv-logo">${renderLogoHtml(biz, 96)}</div>
+      <p class="inv-to">${invoiceToHtml(inv)}</p>
       <div class="ri">
-        <div class="inv-logo">${renderLogoHtml(biz, 96)}</div>
         <div><b>${escapeHtml(biz.name)}</b></div>
         <div>${escapeHtml(biz.address)}</div>
-      </div>
-    </div>
-    <div class="inv-party">
-      <p class="inv-to">${invoiceToHtml(inv)}</p>
-      <div class="ri-meta">
-        <div><b>Invoice No:</b> ${escapeHtml(inv.number)}</div>
-        <div><b>Invoice Ref:</b> ${escapeHtml(invoiceRefCode)}${jobSuffix}</div>
-        <div><b>Date:</b> ${formatDateAU(inv.issue_date)}</div>
-        <div><b>ABN:</b> ${escapeHtml(biz.abn)}</div>
+        <div class="ri-meta">
+          <div><b>Invoice No:</b> ${escapeHtml(inv.number)}</div>
+          <div><b>Invoice Ref:</b> ${escapeHtml(invoiceRefCode)}${jobSuffix}</div>
+          <div><b>Date:</b> ${formatDateAU(inv.issue_date)}</div>
+          <div><b>ABN:</b> ${escapeHtml(biz.abn)}</div>
+        </div>
       </div>
     </div>
     <table>
@@ -654,20 +659,18 @@ function wrapPrintHtml(innerHtml: string, landscape = false): string {
   @page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: 14mm 12mm 16mm; }
   body { margin: 0; font-family: "Nunito Sans", "Segoe UI", Arial, sans-serif; color: #111; background: #fff; }
   .pp { background: #fff; color: #111; font-size: 13.5px; }
-  .pp .inv-top { display: flex; flex-direction: row; justify-content: space-between; align-items: flex-start; gap: 16px; margin: 6px 0 20px; }
-  .pp .inv-top-left { flex: 1 1 auto; min-width: 0; text-align: center; padding-top: 6px; }
+  .pp .inv-head { display: grid; grid-template-columns: minmax(0, 1fr) max-content; column-gap: 16px; align-items: start; margin: 6px 0 16px; }
+  .pp .inv-head .tt { text-align: center; font-size: 24px; font-weight: 800; margin: 0; padding-top: 6px; }
   .pp .tt { text-align: center; font-size: 24px; font-weight: 800; margin: 0; }
   .pp .sb { text-align: center; font-weight: 700; font-size: 12px; margin-top: 4px; }
+  .pp .inv-head .ri { width: max-content; max-width: 48vw; text-align: left; }
   .pp .ri { flex: 0 0 auto; align-self: flex-start; width: max-content; max-width: 48%; margin: 0 0 0 auto; text-align: left; }
-  .pp .ri .inv-logo { margin: 0 0 8px; display: block; }
-  .pp .ri .inv-logo img { display: block; height: 96px; max-width: 220px; width: auto; object-fit: contain; object-position: left top; }
-  .pp .ri .ri-meta { text-align: left; }
+  .pp .inv-logo { margin: 0 0 8px; display: block; }
+  .pp .inv-logo img { display: block; height: 96px; max-width: 220px; width: auto; object-fit: contain; object-position: left top; }
+  .pp .ri .ri-meta { text-align: left; margin-top: 20px; }
   .pp .ri .ri-meta > div { text-align: left; white-space: nowrap; }
   .pp .ri .inv-gap { height: 8px; }
-  .pp .inv-party { display: flex; flex-direction: row; justify-content: space-between; align-items: flex-start; gap: 16px; margin: 0 0 16px; }
-  .pp .inv-party .inv-to { margin: 0; flex: 1 1 auto; min-width: 0; text-align: left; line-height: 1.45; overflow-wrap: break-word; }
-  .pp .inv-party .ri-meta { flex: 0 0 auto; text-align: left; }
-  .pp .inv-party .ri-meta > div { text-align: left; white-space: nowrap; }
+  .pp .inv-head .inv-to { margin: 0; min-width: 0; text-align: left; line-height: 1.45; overflow-wrap: break-word; }
   .pp table { width: 100%; border-collapse: collapse; margin: 16px 0; }
   .pp th { text-align: left; border-bottom: 2px solid #888; padding: 6px 4px; }
   .pp td { padding: 8px 4px; }

@@ -278,6 +278,11 @@ interface WindowApi {
       is_draft?: boolean;
       job_no?: number | null;
       chart_account_id?: number | null;
+      contact_mode?: 'Owner' | 'Company';
+      show_client_address?: number;
+      show_mobile?: number;
+      show_building_name?: number;
+      show_property_address?: number;
       lines: Array<{
         description: string;
         quantity: number;
@@ -297,6 +302,11 @@ interface WindowApi {
         due_date?: string;
         price_mode?: PriceMode;
         chart_account_id?: number | null;
+        contact_mode?: 'Owner' | 'Company';
+        show_client_address?: number;
+        show_mobile?: number;
+        show_building_name?: number;
+        show_property_address?: number;
         lines: Array<{
           description: string;
           quantity: number;

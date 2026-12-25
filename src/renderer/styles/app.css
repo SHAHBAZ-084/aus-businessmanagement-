@@ -1099,19 +1099,15 @@ a.lk,
   font-size: 13.5px;
 }
 
-.pp .inv-top {
-  display: flex;
-  flex-direction: row;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  margin: 6px 0 20px;
+.pp .inv-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  column-gap: 16px;
+  align-items: start;
+  margin: 6px 0 16px;
 }
 
-.pp .inv-top-left {
-  flex: 1 1 auto;
-  min-width: 0;
-  text-align: center;
+.pp .inv-head .tt {
   padding-top: 6px;
 }
 
@@ -1138,40 +1134,25 @@ a.lk,
   text-align: left;
 }
 
-.pp .inv-party {
-  display: flex;
-  flex-direction: row;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 16px;
-  margin: 0 0 16px;
+.pp .inv-head .ri {
+  max-width: 48vw;
+  margin: 0;
 }
 
-.pp .inv-party .inv-to {
+.pp .inv-head .inv-to {
   margin: 0;
-  flex: 1 1 auto;
   min-width: 0;
   text-align: left;
   line-height: 1.45;
   overflow-wrap: break-word;
 }
 
-.pp .inv-party .ri-meta {
-  flex: 0 0 auto;
-  text-align: left;
-}
-
-.pp .inv-party .ri-meta > div {
-  text-align: left;
-  white-space: nowrap;
-}
-
-.pp .ri .inv-logo {
+.pp .inv-logo {
   margin: 0 0 8px;
   display: block;
 }
 
-.pp .ri .inv-logo img {
+.pp .inv-logo img {
   display: block;
   height: 96px;
   max-width: 220px;
@@ -1182,6 +1163,7 @@ a.lk,
 
 .pp .ri .ri-meta {
   text-align: left;
+  margin-top: 20px;
 }
 
 .pp .ri .ri-meta > div {

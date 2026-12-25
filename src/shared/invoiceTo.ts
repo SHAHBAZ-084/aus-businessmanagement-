@@ -42,14 +42,34 @@ export function invoiceAddressLines(address: string | null | undefined): string[
   return tidy ? [tidy] : [];
 }
 
+/** Missing flags stay on, matching invoices saved before the To-block choices. */
+export function invoiceShowOn(value: unknown): boolean {
+  if (value == null || value === '') return true;
+  return value !== false && value !== 0 && value !== '0';
+}
+
+export function invoiceShowFlag(value: unknown, fallback = 1): number {
+  if (value == null || value === '') return fallback ? 1 : 0;
+  return value === false || value === 0 || value === '0' ? 0 : 1;
+}
+
+export function invoiceMobileLine(mobile: string | null | undefined, show: unknown): string {
+  if (!invoiceShowOn(show)) return '';
+  return String(mobile || '').trim();
+}
+
 export function invoicePropertyLines(input: {
   propertyId?: number | null;
   buildingName?: string | null;
   address?: string | null;
+  showBuilding?: unknown;
+  showAddress?: unknown;
 }): string[] {
   if (!input.propertyId) return [];
   const building = String(input.buildingName || '').trim();
   const addressLines = invoiceAddressLines(input.address);
-  if (!building && addressLines.length === 0) return [];
-  return [...(building ? [building] : []), ...addressLines];
+  const lines: string[] = [];
+  if (building && invoiceShowOn(input.showBuilding)) lines.push(building);
+  if (addressLines.length && invoiceShowOn(input.showAddress)) lines.push(...addressLines);
+  return lines;
 }

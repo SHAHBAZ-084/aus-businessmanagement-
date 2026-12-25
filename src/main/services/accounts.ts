@@ -12,7 +12,7 @@ import {
   sumDocumentLines,
 } from '../../shared/calc';
 import { formatCategoryInvoiceNumber, invoiceNumberingMode } from '../../shared/invoiceNumber';
-import { invoiceContactMode } from '../../shared/invoiceTo';
+import { invoiceContactMode, invoiceShowFlag } from '../../shared/invoiceTo';
 import { isNegativeTypedValue } from '../../shared/nonNegative';
 
 function negativeLineError(
@@ -310,7 +310,7 @@ export function getInvoiceByNumber(
     ? (db
         .prepare(
           `SELECT i.*, c.name AS client_name, c.first_name AS client_first_name, c.last_name AS client_last_name,
-                  c.company AS client_company, c.billing_address,
+                  c.company AS client_company, c.billing_address, c.mobile AS client_mobile,
                   p.address AS property_address, p.building_name AS property_building
            FROM invoices i
            LEFT JOIN contacts c ON c.id = i.client_id
@@ -321,7 +321,7 @@ export function getInvoiceByNumber(
     : (db
         .prepare(
           `SELECT i.*, c.name AS client_name, c.first_name AS client_first_name, c.last_name AS client_last_name,
-                  c.company AS client_company, c.billing_address,
+                  c.company AS client_company, c.billing_address, c.mobile AS client_mobile,
                   p.address AS property_address, p.building_name AS property_building
            FROM invoices i
            LEFT JOIN contacts c ON c.id = i.client_id
@@ -357,6 +357,10 @@ export function createInvoice(
     /** Chart of accounts category — drives category invoice numbers (e.g. 00001001). */
     chart_account_id?: number | null;
     contact_mode?: 'Owner' | 'Company';
+    show_client_address?: number | boolean;
+    show_mobile?: number | boolean;
+    show_building_name?: number | boolean;
+    show_property_address?: number | boolean;
     lines: Array<{
       description: string;
       quantity: number;
@@ -452,8 +456,8 @@ export function createInvoice(
     const res = db
       .prepare(
         `INSERT INTO invoices
-         (business_id, number, client_id, property_id, reference, issue_date, due_date, is_draft, paid_date, job_no, price_mode, net_cents, gst_cents, total_cents, chart_account_id, invoice_ref_code, contact_mode)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (business_id, number, client_id, property_id, reference, issue_date, due_date, is_draft, paid_date, job_no, price_mode, net_cents, gst_cents, total_cents, chart_account_id, invoice_ref_code, contact_mode, show_client_address, show_mobile, show_building_name, show_property_address)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         input.business_id,
@@ -471,7 +475,11 @@ export function createInvoice(
         totals.total_cents,
         chartAccountId,
         invoiceRefCode,
-        invoiceContactMode(input.contact_mode)
+        invoiceContactMode(input.contact_mode),
+        invoiceShowFlag(input.show_client_address),
+        invoiceShowFlag(input.show_mobile),
+        invoiceShowFlag(input.show_building_name),
+        invoiceShowFlag(input.show_property_address)
       );
     const invId = Number(res.lastInsertRowid);
     const insLine = db.prepare(
@@ -521,6 +529,10 @@ export function updateDraftInvoice(
     price_mode?: PriceMode;
     chart_account_id?: number | null;
     contact_mode?: 'Owner' | 'Company';
+    show_client_address?: number | boolean;
+    show_mobile?: number | boolean;
+    show_building_name?: number | boolean;
+    show_property_address?: number | boolean;
     lines: Array<{
       description: string;
       quantity: number;
@@ -593,7 +605,9 @@ export function updateDraftInvoice(
       `UPDATE invoices
        SET client_id = ?, property_id = ?, reference = ?, issue_date = ?, due_date = ?,
            price_mode = ?, net_cents = ?, gst_cents = ?, total_cents = ?,
-           chart_account_id = ?, invoice_ref_code = ?, contact_mode = ?, is_draft = 1
+           chart_account_id = ?, invoice_ref_code = ?, contact_mode = ?,
+           show_client_address = ?, show_mobile = ?, show_building_name = ?, show_property_address = ?,
+           is_draft = 1
        WHERE id = ? AND business_id = ? AND is_draft = 1`
     ).run(
       input.client_id,
@@ -608,6 +622,10 @@ export function updateDraftInvoice(
       chartAccountId,
       invoiceRefCode,
       invoiceContactMode(input.contact_mode ?? existing.contact_mode),
+      invoiceShowFlag(input.show_client_address, existing.show_client_address ?? 1),
+      invoiceShowFlag(input.show_mobile, existing.show_mobile ?? 1),
+      invoiceShowFlag(input.show_building_name, existing.show_building_name ?? 1),
+      invoiceShowFlag(input.show_property_address, existing.show_property_address ?? 1),
       existing.id,
       businessId
     );

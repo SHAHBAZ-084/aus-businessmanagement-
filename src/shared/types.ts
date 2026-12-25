@@ -328,7 +328,12 @@ export interface Invoice {
   client_last_name?: string;
   client_company?: string;
   billing_address?: string;
+  client_mobile?: string;
   contact_mode?: 'Owner' | 'Company';
+  show_client_address?: number;
+  show_mobile?: number;
+  show_building_name?: number;
+  show_property_address?: number;
   property_id: number | null;
   property_address?: string;
   property_building?: string;
