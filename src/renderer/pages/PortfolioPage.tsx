@@ -52,6 +52,16 @@ function FeesView() {
     value: string;
     account_name: string;
   } | null>(null);
+  const [removeFee, setRemoveFee] = useState<{ id: number; name: string } | null>(null);
+
+  const openEdit = (f: (typeof fees)[number]) =>
+    setEdit({
+      id: f.id,
+      name: f.name,
+      charging: f.charging,
+      value: String((f.value_cents || 0) / 100),
+      account_name: f.account_name,
+    });
 
   useEffect(() => {
     void (async () => {
@@ -78,30 +88,12 @@ function FeesView() {
         >
           New Fee
         </button>
-        <button
-          type="button"
-          className="b ol"
-          onClick={async () => {
-            await window.api.portfolio.applyAllFees(activeBusinessId);
-            bumpRefresh();
-            showToast('Fees applied');
-          }}
-        >
-          Apply All
-        </button>
       </div>
       <DataTable
-        headers={['Display Name', 'Charging', 'Type', '>Value', 'Account', 'Status']}
+        headers={['Display Name', 'Charging', 'Type', '>Value', 'Account', 'Status', 'Actions']}
         rows={fees.map((f) => ({
           key: f.id,
-          onClick: () =>
-            setEdit({
-              id: f.id,
-              name: f.name,
-              charging: f.charging,
-              value: String((f.value_cents || 0) / 100),
-              account_name: f.account_name,
-            }),
+          onClick: () => openEdit(f),
           cells: [
             f.name,
             f.charging,
@@ -109,6 +101,18 @@ function FeesView() {
             formatMoney(f.value_cents),
             f.account_name,
             <Pill key="s" label={f.active ? 'On' : 'Off'} />,
+            <span key="a" className="row" onClick={(e) => e.stopPropagation()}>
+              <button type="button" className="b ol" onClick={() => openEdit(f)}>
+                Edit
+              </button>
+              <button
+                type="button"
+                className="b ol"
+                onClick={() => setRemoveFee({ id: f.id, name: f.name })}
+              >
+                Remove
+              </button>
+            </span>,
           ],
         }))}
       />
@@ -132,10 +136,9 @@ function FeesView() {
                     business_id: activeBusinessId,
                     name: edit.name,
                     charging: edit.charging,
-                    type: 'Manual',
                     value_cents: Math.round(Number(edit.value || 0) * 100),
                     account_name: edit.account_name,
-                    active: 1,
+                    ...(edit.id ? {} : { type: 'Manual', active: 1 }),
                   });
                   setEdit(null);
                   bumpRefresh();
@@ -184,6 +187,38 @@ function FeesView() {
                 ))}
             </select>
           </FieldRow>
+        </Modal>
+      ) : null}
+
+      {removeFee ? (
+        <Modal
+          title="Remove fee"
+          onClose={() => setRemoveFee(null)}
+          width={440}
+          footer={
+            <>
+              <button type="button" className="b ol" onClick={() => setRemoveFee(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="b bl"
+                onClick={async () => {
+                  const res = await window.api.portfolio.removeFee(removeFee.id, activeBusinessId);
+                  if (!res?.ok) {
+                    showToast(res?.error || 'Could not remove fee');
+                    return;
+                  }
+                  setRemoveFee(null);
+                  bumpRefresh();
+                }}
+              >
+                Remove
+              </button>
+            </>
+          }
+        >
+          <p>Remove {removeFee.name}? Existing invoices and bills will not change.</p>
         </Modal>
       ) : null}
     </>

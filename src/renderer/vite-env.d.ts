@@ -574,7 +574,7 @@ interface WindowApi {
   portfolio: {
     listFees: (businessId: number) => Promise<Fee[]>;
     saveFee: (fee: Record<string, unknown>) => Promise<OkResult>;
-    applyAllFees: (businessId: number) => Promise<OkResult>;
+    removeFee: (id: number, businessId: number) => Promise<OkResult>;
     listAccounts: (businessId: number) => Promise<ChartAccount[]>;
     saveAccount: (acc: Record<string, unknown>) => Promise<OkResult>;
     removeAccounts: (ids: number[], businessId: number) => Promise<OkResult>;

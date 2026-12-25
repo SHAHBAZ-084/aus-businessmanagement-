@@ -335,7 +335,8 @@ const api = {
   portfolio: {
     listFees: (businessId: number) => ipcRenderer.invoke('portfolio:listFees', businessId),
     saveFee: (fee: Record<string, unknown>) => ipcRenderer.invoke('portfolio:saveFee', fee),
-    applyAllFees: (businessId: number) => ipcRenderer.invoke('portfolio:applyAllFees', businessId),
+    removeFee: (id: number, businessId: number) =>
+      ipcRenderer.invoke('portfolio:removeFee', id, businessId),
     listAccounts: (businessId: number) => ipcRenderer.invoke('portfolio:listAccounts', businessId),
     saveAccount: (acc: Record<string, unknown>) => ipcRenderer.invoke('portfolio:saveAccount', acc),
     removeAccounts: (ids: number[], businessId: number) =>

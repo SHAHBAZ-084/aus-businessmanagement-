@@ -57,19 +57,26 @@ export function saveFee(
   );
 
   if (input.id) {
+    const existing = db
+      .prepare(`SELECT id, type, active, price_mode FROM fees WHERE id = ? AND business_id = ?`)
+      .get(input.id, input.business_id) as
+      | { id: number; type: string; active: number; price_mode: string }
+      | undefined;
+    if (!existing) return { ok: false, error: 'Fee not found' };
     db.prepare(
       `UPDATE fees SET name = ?, charging = ?, type = ?, value_cents = ?, price_mode = ?,
        account_name = '', account_id = ?, active = ?
-       WHERE id = ?`
+       WHERE id = ? AND business_id = ?`
     ).run(
       name,
       input.charging || 'Per hour',
-      input.type || 'Manual',
+      existing.type,
       valueCents,
-      input.price_mode || 'inclusive',
+      input.price_mode || existing.price_mode || 'inclusive',
       accountId,
-      input.active ?? 1,
-      input.id
+      existing.active,
+      input.id,
+      input.business_id
     );
     addAudit(`Admin saved fee ${name}`, input.business_id, db);
     const fee = db.prepare(`${feeSelectSql()} WHERE f.id = ?`).get(input.id) as Fee;
@@ -85,11 +92,11 @@ export function saveFee(
       input.business_id,
       name,
       input.charging || 'Per hour',
-      input.type || 'Manual',
+      'Manual',
       valueCents,
       input.price_mode || 'inclusive',
       accountId,
-      input.active ?? 1
+      1
     );
   const newId = Number(res.lastInsertRowid);
   addAudit(`Admin saved fee ${name}`, input.business_id, db);
@@ -97,9 +104,17 @@ export function saveFee(
   return { ok: true, fee };
 }
 
-export function applyAllFees(businessId: number, db: Database.Database = getDb()): { ok: boolean } {
-  db.prepare('UPDATE fees SET active = 1 WHERE business_id = ?').run(businessId);
-  addAudit('Admin applied all fees', businessId, db);
+export function removeFee(
+  id: number,
+  businessId: number,
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string } {
+  const fee = db
+    .prepare(`SELECT id, name FROM fees WHERE id = ? AND business_id = ?`)
+    .get(id, businessId) as { id: number; name: string } | undefined;
+  if (!fee) return { ok: false, error: 'Fee not found' };
+  db.prepare(`DELETE FROM fees WHERE id = ? AND business_id = ?`).run(id, businessId);
+  addAudit(`Admin removed fee ${fee.name}`, businessId, db);
   return { ok: true };
 }
 

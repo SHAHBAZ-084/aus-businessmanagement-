@@ -181,7 +181,7 @@ export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
   'templates:setNextInvoiceNo',
   'portfolio:listFees',
   'portfolio:saveFee',
-  'portfolio:applyAllFees',
+  'portfolio:removeFee',
   'portfolio:listAccounts',
   'portfolio:saveAccount',
   'portfolio:removeAccounts',
@@ -388,7 +388,7 @@ const handlers: Record<string, Handler> = {
     portfolioSvc.setNextInvoiceNumber(businessId, nextNo),
   'portfolio:listFees': (businessId) => portfolioSvc.listFees(businessId),
   'portfolio:saveFee': (fee) => portfolioSvc.saveFee(fee),
-  'portfolio:applyAllFees': (businessId) => portfolioSvc.applyAllFees(businessId),
+  'portfolio:removeFee': (id, businessId) => portfolioSvc.removeFee(id, businessId),
   'portfolio:listAccounts': (businessId) => portfolioSvc.listChartAccounts(businessId),
   'portfolio:saveAccount': (acc) => portfolioSvc.saveChartAccount(acc),
   'portfolio:removeAccounts': (ids, businessId) =>

@@ -58,7 +58,7 @@ export const ADMIN_ELEVATED_CHANNELS = new Set<string>([
   'templates:remove',
   'templates:setNextInvoiceNo',
   'portfolio:saveFee',
-  'portfolio:applyAllFees',
+  'portfolio:removeFee',
   'portfolio:saveAccount',
   'portfolio:removeAccounts',
   'contacts:deletePermanent',

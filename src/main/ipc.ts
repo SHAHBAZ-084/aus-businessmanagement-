@@ -519,8 +519,8 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
     portfolioSvc.listFees(businessId)
   );
   handle('portfolio:saveFee', (_e, fee) => portfolioSvc.saveFee(fee));
-  handle('portfolio:applyAllFees', (_e, businessId: number) =>
-    portfolioSvc.applyAllFees(businessId)
+  handle('portfolio:removeFee', (_e, id: number, businessId: number) =>
+    portfolioSvc.removeFee(id, businessId)
   );
   handle('portfolio:listAccounts', (_e, businessId: number) =>
     portfolioSvc.listChartAccounts(businessId)
