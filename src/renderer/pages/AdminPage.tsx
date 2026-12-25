@@ -434,6 +434,7 @@ function CompanySettings() {
       next_job_no: settings.next_job_no,
       next_bill_no: settings.next_bill_no,
       next_task_no: settings.next_task_no,
+      invoice_start_number: settings.invoice_start_number,
       start_with: settings.start_with,
       working_hours: settings.working_hours,
       payment_instructions: settings.payment_instructions,
@@ -446,7 +447,18 @@ function CompanySettings() {
   }, []);
 
   const save = async () => {
-    await window.api.settings.save(form);
+    try {
+      await window.api.settings.save(form);
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : 'Could not save';
+      const message = raw.replace(/^Error invoking remote method '[^']+': Error: /, '');
+      showToast(
+        /SQLITE|UNIQUE constraint|constraint failed/i.test(message)
+          ? 'Invoice number already exists'
+          : message || 'Could not save'
+      );
+      return;
+    }
     await refresh();
     showToast('Saved');
   };
@@ -514,6 +526,14 @@ function CompanySettings() {
           type="number"
           value={Number(form.next_task_no ?? 0)}
           onChange={(e) => setForm({ ...form, next_task_no: Number(e.target.value) })}
+        />
+      </FieldRow>
+      <FieldRow label="Invoice start number">
+        <input
+          className="in"
+          type="number"
+          value={Number(form.invoice_start_number ?? 1)}
+          onChange={(e) => setForm({ ...form, invoice_start_number: Number(e.target.value) })}
         />
       </FieldRow>
       <FieldRow label="Start with">

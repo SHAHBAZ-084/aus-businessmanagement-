@@ -26,6 +26,7 @@ import {
   assertChannelAllowed,
   clearAdminElevation,
   lockSession,
+  isAdminElevated,
   markAdminElevated,
   markSessionUnlocked,
 } from './sessionGate';
@@ -74,7 +75,12 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
 
   // Settings
   handle('settings:getAll', () => settingsSvc.getAllSettings());
-  handle('settings:save', (_e, partial) => settingsSvc.saveSettings(partial));
+  handle('settings:save', (_e, partial) => {
+    if (partial && Object.prototype.hasOwnProperty.call(partial, 'invoice_start_number')) {
+      if (!isAdminElevated()) throw new Error('Admin sign in required');
+    }
+    return settingsSvc.saveSettings(partial);
+  });
 
   // Businesses
   handle('businesses:list', () => bizSvc.listBusinesses());

@@ -56,6 +56,7 @@ export interface SettingsMap {
   next_job_no: number;
   next_bill_no: number;
   next_task_no: number;
+  invoice_start_number: number;
   next_audit_no: number;
   start_with: 'Last used business' | 'Ask me';
   last_business_id: number;

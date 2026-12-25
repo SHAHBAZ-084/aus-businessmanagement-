@@ -28,6 +28,7 @@ import { getDataDir } from './db/paths';
 import {
   assertChannelAllowed,
   clearAdminElevation,
+  isAdminElevated,
   lockSession,
   markAdminElevated,
   markSessionUnlocked,
@@ -216,7 +217,12 @@ const handlers: Record<string, Handler> = {
   },
   'auth:getUsername': () => authSvc.getCurrentUsername(),
   'settings:getAll': () => settingsSvc.getAllSettings(),
-  'settings:save': (partial) => settingsSvc.saveSettings(partial),
+  'settings:save': (partial) => {
+    if (partial && Object.prototype.hasOwnProperty.call(partial, 'invoice_start_number')) {
+      if (!isAdminElevated()) throw new Error('Admin sign in required');
+    }
+    return settingsSvc.saveSettings(partial);
+  },
   'businesses:list': () => bizSvc.listBusinesses(),
   'businesses:save': (business) => bizSvc.saveBusiness(business),
   'businesses:setLogo': (id, fileBytes, fileName) =>

@@ -3,6 +3,13 @@ import { getDb, withImmediateTransaction } from '../db';
 import { DEFAULT_SETTINGS } from '../../seed/defaults';
 import { isNegativeTypedValue } from '../../shared/nonNegative';
 import { SettingsMap } from '../../shared/types';
+import {
+  applyInvoiceStartNumber,
+  assertInvoiceStartAvailable,
+  countersBehindStart,
+  getInvoiceStartNumber,
+  parseInvoiceStartNumber,
+} from './invoiceStart';
 
 const NON_NEGATIVE_SETTING_KEYS = new Set([
   'hours_per_day',
@@ -57,14 +64,39 @@ export function saveSettings(
       throw new Error(`${k} must be 0 or more`);
     }
   }
+  const startProvided = Object.prototype.hasOwnProperty.call(partial, 'invoice_start_number');
+  const nextStart = startProvided ? parseInvoiceStartNumber(partial.invoice_start_number) : null;
+  const currentStart = getInvoiceStartNumber(db);
+  const startChanged = nextStart != null && nextStart !== currentStart;
   const run = () => {
+    const behind = nextStart != null && countersBehindStart(nextStart, db);
+    if (nextStart != null && (startChanged || behind)) {
+      assertInvoiceStartAvailable(nextStart, db);
+    }
     for (const [k, v] of Object.entries(partial)) {
       if (v === undefined) continue;
-      upsert.run(k, JSON.stringify(v));
+      const value = k === 'invoice_start_number' && nextStart != null ? nextStart : v;
+      upsert.run(k, JSON.stringify(value));
+    }
+    if (nextStart != null && startChanged) {
+      applyInvoiceStartNumber(nextStart, db);
+    } else if (nextStart != null && behind) {
+      applyInvoiceStartNumber(nextStart, db, true);
     }
   };
   // If already inside a transaction, nested savepoint is fine
-  db.transaction(run)();
+  try {
+    db.transaction(run)();
+  } catch (err) {
+    if (startProvided) {
+      const message = err instanceof Error ? err.message : '';
+      if (message === 'Invoice number already exists') throw err;
+      if (/SQLITE|UNIQUE constraint|constraint failed/i.test(message)) {
+        throw new Error('Invoice number already exists');
+      }
+    }
+    throw err;
+  }
   return getAllSettings(db);
 }
 

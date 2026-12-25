@@ -33,6 +33,7 @@ export const DEFAULT_SETTINGS: SettingsMap = {
   next_job_no: 1001,
   next_bill_no: 1001,
   next_task_no: 201,
+  invoice_start_number: 1,
   next_audit_no: 1700,
   start_with: 'Last used business',
   last_business_id: 1,

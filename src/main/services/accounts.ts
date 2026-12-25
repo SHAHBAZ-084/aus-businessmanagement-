@@ -41,6 +41,11 @@ import {
 } from './docSnapshots';
 import { getAllSettings, nextCounter } from './settings';
 import { getEffectiveTaxRate } from './tax';
+import {
+  categorySequenceFloor,
+  getInvoiceStartNumber,
+  nextFreeCategorySequence,
+} from './invoiceStart';
 
 /** Peek next category invoice number without consuming the sequence. */
 export function previewCategoryInvoiceNumber(
@@ -62,7 +67,8 @@ export function previewCategoryInvoiceNumber(
        WHERE business_id = ? AND account_number = ?`
     )
     .get(businessId, acc.number) as { next_seq: number } | undefined;
-  const seq = row?.next_seq ?? 1;
+  const fromSeq = categorySequenceFloor(row?.next_seq, db);
+  const seq = nextFreeCategorySequence(businessId, acc.number, fromSeq, db);
   return {
     ok: true,
     number: formatCategoryInvoiceNumber(acc.number, seq),
@@ -87,9 +93,9 @@ function allocateCategoryInvoiceNumber(
 
   db.prepare(
     `INSERT INTO invoice_category_counters (business_id, account_number, next_seq)
-     VALUES (?, ?, 1)
+     VALUES (?, ?, ?)
      ON CONFLICT(business_id, account_number) DO NOTHING`
-  ).run(businessId, acc.number);
+  ).run(businessId, acc.number, getInvoiceStartNumber(db));
 
   const row = db
     .prepare(
@@ -97,7 +103,12 @@ function allocateCategoryInvoiceNumber(
        WHERE business_id = ? AND account_number = ?`
     )
     .get(businessId, acc.number) as { next_seq: number };
-  const seq = Number(row.next_seq) || 1;
+  const seq = nextFreeCategorySequence(
+    businessId,
+    acc.number,
+    categorySequenceFloor(row.next_seq, db),
+    db
+  );
   db.prepare(
     `UPDATE invoice_category_counters SET next_seq = ? WHERE business_id = ? AND account_number = ?`
   ).run(seq + 1, businessId, acc.number);
