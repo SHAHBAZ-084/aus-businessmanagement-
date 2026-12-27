@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb } from './helpers/testDb';
+import { seedPayrollConfig } from './helpers/seedPayrollConfig';
 import { createInvoice } from '../src/main/services/accounts';
 import { saveContact } from '../src/main/services/contacts';
 import { createJob, saveJobTemplate } from '../src/main/services/jobs';
@@ -15,6 +16,8 @@ describe('non-negative typed values', () => {
 
   beforeAll(() => {
     process.env.CN_TODAY = '2026-12-24';
+    const payroll = seedPayrollConfig(ctx.db);
+    payItemId = payroll.payItemId;
     ctx.db
       .prepare(
         `INSERT INTO chart_accounts (business_id, number, name, type)
@@ -31,17 +34,10 @@ describe('non-negative typed values', () => {
     ctx.db
       .prepare(
         `INSERT INTO employee_profiles
-         (contact_id, employee_no, rate_cents, default_hours, tax_free_threshold)
-         VALUES (?, '9600', 4000, 10, 1)`
+         (contact_id, employee_no, pay_type_item_id, rate_cents, default_hours, tax_free_threshold)
+         VALUES (?, '9600', ?, 4000, 10, 1)`
       )
-      .run(employeeId);
-    const item = ctx.db
-      .prepare(
-        `INSERT INTO list_items (list_key, name, active, sort, meta_json)
-         VALUES ('pay_items', 'Ordinary hours', 1, 1, '{"multiplier":1,"ote":true}')`
-      )
-      .run();
-    payItemId = Number(item.lastInsertRowid);
+      .run(employeeId, payroll.payTypeId);
   });
 
   afterAll(() => {

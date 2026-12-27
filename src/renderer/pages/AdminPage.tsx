@@ -17,6 +17,7 @@ import { DataTable } from '../components/DataTable';
 import { TablePager } from '../components/TablePager';
 import { BusinessLogo, FieldRow, Modal, Pill, Segmented, Tabs } from '../components/UI';
 import { useAppStore } from '../store/useAppStore';
+import { PayrollLeaveAdmin } from './PayrollLeaveAdmin';
 
 export function AdminPage() {
   const admSub = useAppStore((s) => s.admSub);
@@ -1006,26 +1007,6 @@ function TaxAdmin() {
         </Modal>
       ) : null}
     </>
-  );
-}
-
-function PayrollLeaveAdmin() {
-  return (
-    <SettingForm
-      title="Payroll and leave"
-      keys={[
-        { key: 'hours_per_day', label: 'Hours per day', type: 'number' },
-        { key: 'working_days', label: 'Working days', type: 'weekdays' },
-        { key: 'standard_hours_per_week', label: 'Standard hours per week', type: 'number' },
-        { key: 'weeks_per_year', label: 'Weeks per year', type: 'number' },
-        { key: 'pay_cycle_days', label: 'Pay cycle days', type: 'number' },
-        { key: 'pay_cycle_anchor', label: 'Pay cycle anchor', type: 'date' },
-        { key: 'date_paid_offset_days', label: 'Date paid offset days', type: 'number' },
-        { key: 'financial_year_start', label: 'Financial year start' },
-        { key: 'super_pct', label: 'Super %', type: 'number' },
-        { key: 'leave_excludes_holidays', label: 'Leave excludes holidays', type: 'yesno' },
-      ]}
-    />
   );
 }
 

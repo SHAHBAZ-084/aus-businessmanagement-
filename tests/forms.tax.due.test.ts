@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb } from './helpers/testDb';
+import { seedPayrollConfig } from './helpers/seedPayrollConfig';
 import {
   createInvoice,
   getInvoiceByNumber,
@@ -35,6 +36,9 @@ describe('contact forms, payslip tax, and due dates', () => {
 
   beforeAll(() => {
     process.env.CN_TODAY = TODAY;
+    const payroll = seedPayrollConfig(ctx.db);
+    payTypeId = payroll.payTypeId;
+    payItemId = payroll.payItemId;
     ctx.db
       .prepare(
         `INSERT INTO chart_accounts (business_id, number, name, type)
@@ -66,13 +70,6 @@ describe('contact forms, payslip tax, and due dates', () => {
          VALUES (?, '9300', 4000, 10, 0, NULL, 2500, 'Old Fund', 'MEM-1')`
       )
       .run(employeeId);
-    const item = ctx.db
-      .prepare(
-        `INSERT INTO list_items (list_key, name, active, sort, meta_json)
-         VALUES ('pay_items', 'Ordinary hours', 1, 1, '{"multiplier":1,"ote":true}')`
-      )
-      .run();
-    payItemId = Number(item.lastInsertRowid);
     const role = ctx.db
       .prepare(
         `INSERT INTO list_items (list_key, name, active, sort, meta_json)
@@ -80,13 +77,6 @@ describe('contact forms, payslip tax, and due dates', () => {
       )
       .run();
     roleId = Number(role.lastInsertRowid);
-    const payType = ctx.db
-      .prepare(
-        `INSERT INTO list_items (list_key, name, active, sort, meta_json)
-         VALUES ('pay_types', 'Hourly', 1, 1, '{"basis":"Hourly"}')`
-      )
-      .run();
-    payTypeId = Number(payType.lastInsertRowid);
     ctx.db
       .prepare(
         `UPDATE employee_profiles SET role_item_id = ?, pay_type_item_id = ? WHERE contact_id = ?`
@@ -346,7 +336,7 @@ describe('contact forms, payslip tax, and due dates', () => {
   });
 
   it('fills payslip tax from Admin 20% and requires tax when Admin % is 0', () => {
-    saveSettings({ payg_fallback_pct: 20, super_pct: 12 }, ctx.db);
+    saveSettings({ payg_method: 'fallback', payg_fallback_pct: 20, super_pct: 12 }, ctx.db);
     const estimated = generatePayslip(
       employeeId,
       {
@@ -359,7 +349,7 @@ describe('contact forms, payslip tax, and due dates', () => {
     );
     expect(estimated.ok).toBe(true);
     expect(estimated.payslip?.gross_cents).toBe(40_000);
-    expect(estimated.payslip?.tax_cents).toBe(8_000);
+    expect(estimated.payslip?.tax_cents).toBe(10_500);
     expect(estimated.payslip?.tax_method).toBe('fallback');
     expect(estimated.payslip?.super_cents).toBe(4_800);
 
@@ -367,7 +357,7 @@ describe('contact forms, payslip tax, and due dates', () => {
     expect(html).toContain('Old Fund');
     expect(html).toContain('MEM-1');
 
-    saveSettings({ payg_fallback_pct: 0 }, ctx.db);
+    saveSettings({ payg_method: 'fallback', payg_fallback_pct: 0 }, ctx.db);
     const blank = generatePayslip(
       employeeId,
       {
@@ -379,8 +369,9 @@ describe('contact forms, payslip tax, and due dates', () => {
       ctx.db
     );
     expect(blank.ok).toBe(false);
-    expect(blank.error).toMatch(/tax/i);
+    expect(blank.error).toMatch(/PAYG fallback/i);
 
+    saveSettings({ payg_method: 'manual' }, ctx.db);
     const zero = generatePayslip(
       employeeId,
       {
@@ -393,14 +384,14 @@ describe('contact forms, payslip tax, and due dates', () => {
       ctx.db
     );
     expect(zero.ok).toBe(true);
-    expect(zero.payslip?.tax_cents).toBe(0);
+    expect(zero.payslip?.tax_cents).toBe(2_500);
   });
 
   it('hides empty super lines on new payslips and leaves old snapshots unchanged', () => {
     ctx.db
       .prepare(`UPDATE employee_profiles SET super_fund = '', super_member_no = '' WHERE contact_id = ?`)
       .run(employeeId);
-    saveSettings({ payg_fallback_pct: 20 }, ctx.db);
+    saveSettings({ payg_method: 'fallback', payg_fallback_pct: 20 }, ctx.db);
     const fresh = generatePayslip(
       employeeId,
       {

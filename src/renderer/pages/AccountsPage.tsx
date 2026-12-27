@@ -2825,10 +2825,14 @@ function PayrollView() {
   useEffect(() => {
     if (!genOpen || !genEmp) return;
     const t = window.setTimeout(() => {
-      void window.api.payroll.previewPayslip(genEmp, previewOptions).then((slip) => {
-        setGenPreview(slip);
+      void window.api.payroll.previewPayslip(genEmp, previewOptions).then((res) => {
+        if (!res.ok) {
+          setGenPreview(null);
+          return;
+        }
+        setGenPreview(res.payslip);
         if (paygFallbackPct > 0 && !paygEdited) {
-          setGenPayg((slip.tax_cents / 100).toFixed(2));
+          setGenPayg((res.payslip.tax_cents / 100).toFixed(2));
         }
       });
     }, 250);
@@ -2925,7 +2929,9 @@ function PayrollView() {
                   }
                   const res = await window.api.payroll.generatePayslip(genEmp, previewOptions);
                   if (!res.ok || !res.payslip) {
-                    showToast(res.error || 'Could not generate payslip');
+                    const detail =
+                      res.errors?.join(' ') || res.error || 'Could not generate payslip';
+                    showToast(detail);
                     return;
                   }
                   setGenOpen(false);

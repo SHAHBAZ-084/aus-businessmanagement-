@@ -16,6 +16,8 @@ import * as inspectionSvc from './services/inspections';
 import * as historySvc from './services/history';
 import * as accSvc from './services/accounts';
 import * as paySvc from './services/payroll';
+import * as payrollCfg from './services/payrollConfig';
+import * as payrollLists from './services/payrollLists';
 import * as reportSvc from './services/reports';
 import * as notifSvc from './services/notifications';
 import * as docSvc from './services/documents';
@@ -158,6 +160,12 @@ export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
   'payroll:previewPayslip',
   'payroll:generatePayslip',
   'payroll:listPayslipsPage',
+  'payroll:adminSnapshot',
+  'payroll:saveSettings',
+  'payrollLists:save',
+  'payrollLists:remove',
+  'payrollLists:hide',
+  'payrollLists:restore',
   'search:query',
   'reports:dashboard',
   'reports:run',
@@ -357,6 +365,12 @@ const handlers: Record<string, Handler> = {
     paySvc.generatePayslip(employeeId, options),
   'payroll:listPayslipsPage': (businessId, query) =>
     paySvc.listPayslipsPage(businessId, query || {}),
+  'payroll:adminSnapshot': () => payrollCfg.getPayrollAdminSnapshot(),
+  'payroll:saveSettings': (partial) => payrollCfg.savePayrollSettings(partial),
+  'payrollLists:save': (item) => payrollLists.savePayrollListItem(item),
+  'payrollLists:remove': (id) => payrollLists.removePayrollListItem(id),
+  'payrollLists:hide': (id) => payrollLists.hidePayrollListItem(id),
+  'payrollLists:restore': (id) => payrollLists.restorePayrollListItem(id),
   'search:query': (businessId, q, limit) => searchSvc.searchBusiness(businessId, q, limit),
   'reports:dashboard': (businessId) => reportSvc.getDashboardData(businessId),
   'reports:run': (reportKey, businessId, filters) =>

@@ -352,7 +352,9 @@ function recordBillPayment(
 function applyOpeningYtdTenPeriods(db: Database.Database, employeeContactIds: number[]): void {
   const openingDate = '2026-07-01';
   for (const contactId of employeeContactIds) {
-    const slip = previewPayslip(contactId, {}, db);
+    const slipRes = previewPayslip(contactId, {}, db);
+    if (!slipRes.ok) continue;
+    const slip = slipRes.payslip;
     db.prepare(
       `UPDATE employee_profiles
        SET opening_date = ?, opening_ytd_gross_cents = ?, opening_ytd_tax_cents = ?, opening_ytd_super_cents = ?

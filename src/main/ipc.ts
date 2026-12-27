@@ -13,6 +13,8 @@ import * as inspectionSvc from './services/inspections';
 import * as historySvc from './services/history';
 import * as accSvc from './services/accounts';
 import * as paySvc from './services/payroll';
+import * as payrollCfg from './services/payrollConfig';
+import * as payrollLists from './services/payrollLists';
 import * as reportSvc from './services/reports';
 import * as notifSvc from './services/notifications';
 import * as backupSvc from './services/backup';
@@ -350,6 +352,14 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   handle('payroll:listPayslipsPage', (_e, businessId: number, query?) =>
     paySvc.listPayslipsPage(businessId, query || {})
   );
+  handle('payroll:adminSnapshot', () => payrollCfg.getPayrollAdminSnapshot());
+  handle('payroll:saveSettings', (_e, partial: Record<string, unknown>) =>
+    payrollCfg.savePayrollSettings(partial)
+  );
+  handle('payrollLists:save', (_e, item) => payrollLists.savePayrollListItem(item));
+  handle('payrollLists:remove', (_e, id: number) => payrollLists.removePayrollListItem(id));
+  handle('payrollLists:hide', (_e, id: number) => payrollLists.hidePayrollListItem(id));
+  handle('payrollLists:restore', (_e, id: number) => payrollLists.restorePayrollListItem(id));
 
   // Search (FTS5) — prefers dbWorker readonly connection
   handle('search:query', async (_e, businessId: number, q: string, limit?: number) =>

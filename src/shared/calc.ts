@@ -8,6 +8,7 @@ import {
   TaxMethod,
   TaxScaleRow,
 } from './types';
+import { leaveTypeMeta, payItemMeta, PaygMethodSetting } from './payrollSettings';
 import { WEEKDAY_NAMES } from './constants';
 
 export function roundHalfUp(value: number): number {
@@ -270,12 +271,35 @@ export function splitLeaveHoursInPeriod(
   return Number((days * hoursPerDay).toFixed(4));
 }
 
+function calcPaygFromScaleRows(
+  grossCents: number,
+  periodDays: number,
+  rows: TaxScaleRow[],
+  extraWithholdingCents: number
+): number {
+  const safeDays = Math.max(1, periodDays);
+  const weeklyGross = (grossCents / 100) * (7 / safeDays);
+  for (const row of rows) {
+    const limit = row.less_than;
+    if (limit === null || weeklyGross < limit) {
+      const taxWeekly = row.a * weeklyGross - row.b;
+      const taxPeriod = Math.max(0, taxWeekly) * (safeDays / 7);
+      return roundHalfUp(taxPeriod * 100) + extraWithholdingCents;
+    }
+  }
+  const last = rows[rows.length - 1];
+  const taxWeekly = last.a * weeklyGross - last.b;
+  const taxPeriod = Math.max(0, taxWeekly) * (safeDays / 7);
+  return roundHalfUp(taxPeriod * 100) + extraWithholdingCents;
+}
+
 export function calcPayg(params: {
   grossCents: number;
   periodDays: number;
   scaleRows: TaxScaleRow[] | null;
   extraWithholdingCents: number;
   fallbackPct: number;
+  paygMethod: PaygMethodSetting;
   overrideDollars?: number | null;
 }): { taxCents: number; method: TaxMethod } {
   if (
@@ -284,21 +308,42 @@ export function calcPayg(params: {
     !Number.isNaN(params.overrideDollars)
   ) {
     return {
-      taxCents: roundHalfUp(params.overrideDollars * 100),
+      taxCents: roundHalfUp(params.overrideDollars * 100) + params.extraWithholdingCents,
       method: 'override',
     };
   }
+  if (params.paygMethod === 'tax_scale' && params.scaleRows && params.scaleRows.length > 0) {
+    return {
+      taxCents: calcPaygFromScaleRows(
+        params.grossCents,
+        params.periodDays,
+        params.scaleRows,
+        params.extraWithholdingCents
+      ),
+      method: 'table',
+    };
+  }
   return {
-    taxCents: roundHalfUp((params.grossCents * (params.fallbackPct || 0)) / 100),
+    taxCents:
+      roundHalfUp((params.grossCents * params.fallbackPct) / 100) + params.extraWithholdingCents,
     method: 'fallback',
   };
 }
 
+/** Worked example for Admin when enabling tax scales (fortnightly pay). */
+export const PAYG_TAX_SCALE_WORKED_EXAMPLE = [
+  'Example (fortnightly pay, 14 days): gross $2,665.00 on the payslip.',
+  'Step 1 — weekly equivalent: $2,665 × 7 ÷ 14 = $1,332.50.',
+  'Step 2 — find the scale row where weekly earnings are less than the row limit; tax for the week = a × weekly − b (values from the row).',
+  'Step 3 — fortnightly PAYG = weekly tax × 14 ÷ 7, rounded to cents.',
+  'If an employee has extra withholding on their card, that amount is added after the scale tax.',
+].join('\n');
+
 export function getFinancialYearStartForDate(dateISO: string, fyStartMMDD: string): string {
   const [y, m, d] = dateISO.split('-').map(Number);
   const [fyM, fyD] = fyStartMMDD.split('-').map(Number);
-  const fyMonth = fyM || 7;
-  const fyDay = fyD || 1;
+  const fyMonth = fyM;
+  const fyDay = fyD;
   const startYear = m > fyMonth || (m === fyMonth && d >= fyDay) ? y : y - 1;
   return `${startYear}-${String(fyMonth).padStart(2, '0')}-${String(fyDay).padStart(2, '0')}`;
 }
@@ -330,7 +375,7 @@ export function getLatestPayPeriod(
   anchorISO: string,
   cycleDays: number
 ): { periodStart: string; periodEnd: string; datePaid: string } {
-  const safeCycle = Math.max(1, cycleDays || 14);
+  const safeCycle = Math.max(1, cycleDays);
   const diff = diffDaysISO(todayISO, anchorISO);
   // Latest period ending on or before todayISO
   const periodsElapsed = Math.floor((diff + 1) / safeCycle) - 1;
@@ -346,7 +391,7 @@ export function getNextPayRunDate(
   cycleDays: number,
   offsetDays: number
 ): { periodStart: string; periodEnd: string; datePaid: string } {
-  const safeCycle = Math.max(1, cycleDays || 14);
+  const safeCycle = Math.max(1, cycleDays);
   const latest = getLatestPayPeriod(todayISO, anchorISO, safeCycle);
   let start = latest.periodStart;
   let end = latest.periodEnd;
@@ -363,13 +408,14 @@ export function getNextPayRunDate(
 export function calcPayslipEngine(params: {
   payTypeBasis: 'Hourly' | 'Salary';
   payTypeLoadingPct: number;
-  payTypeLeaveEntitled: boolean;
+  employeePayTypeId: number | null;
   rateCents: number;
-  defaultHours: number;
+  defaultOrdinaryHours: number;
   hoursByPayItemId: Record<number, number>;
   payItems: ListItem[];
   leaveTypes: ListItem[];
   unpaidLeaveHours: number;
+  paidLeaveHoursForAccrual: number;
   takenLeaveHoursByTypeId: Record<number, number>;
   openingYtd: {
     inSameFy: boolean;
@@ -388,6 +434,7 @@ export function calcPayslipEngine(params: {
   scaleRows: TaxScaleRow[] | null;
   extraWithholdingCents: number;
   paygOverrideDollars?: number | null;
+  paygMethod: PaygMethodSetting;
   settings: Pick<
     SettingsMap,
     | 'hours_per_day'
@@ -430,16 +477,29 @@ export function calcPayslipEngine(params: {
 
   const lines: PayslipLine[] = [];
   let unpaidHoursRemoved = 0;
+  const firstAccrualItemId = activeItems.find((item) => {
+    const m = payItemMeta(JSON.parse(item.meta_json || '{}'));
+    return m.leave_accrual === true;
+  })?.id;
 
   activeItems.forEach((item, idx) => {
-    const meta = JSON.parse(item.meta_json || '{}');
-    const multiplier = Number(meta.multiplier ?? 1);
+    const meta = payItemMeta(JSON.parse(item.meta_json || '{}'));
+    const multiplier = Number(meta.multiplier ?? 0);
     const ote = Boolean(meta.ote);
     const showZero = Boolean(meta.show_when_zero) || idx === 0;
     let h = Number(params.hoursByPayItemId[item.id] ?? 0);
-    if (idx === 0 && params.payTypeBasis === 'Salary' && params.unpaidLeaveHours > 0) {
-      unpaidHoursRemoved = Math.min(h, params.unpaidLeaveHours);
-      h = Math.max(0, h - params.unpaidLeaveHours);
+    if (
+      firstAccrualItemId != null &&
+      item.id === firstAccrualItemId &&
+      params.unpaidLeaveHours > 0
+    ) {
+      const alreadyReduced = Math.max(0, params.defaultOrdinaryHours - h);
+      const remove = Math.max(
+        0,
+        Math.min(params.unpaidLeaveHours - alreadyReduced, h)
+      );
+      unpaidHoursRemoved = remove;
+      h = Math.max(0, h - remove);
     }
     if (h > 0 || showZero) {
       const lineRateExact = baseRateExact * multiplier;
@@ -475,8 +535,23 @@ export function calcPayslipEngine(params: {
     scaleRows: params.scaleRows,
     extraWithholdingCents: params.extraWithholdingCents,
     fallbackPct: params.settings.payg_fallback_pct,
+    paygMethod: params.paygMethod,
     overrideDollars: params.paygOverrideDollars,
   });
+
+  let hItems = 0;
+  for (const item of activeItems) {
+    const m = payItemMeta(JSON.parse(item.meta_json || '{}'));
+    if (!m.leave_accrual) continue;
+    const line = lines.find((l) => l.pay_item_id === item.id);
+    if (line) hItems += line.hours;
+  }
+  hItems = Number(hItems.toFixed(4));
+  const defaultOrd = params.defaultOrdinaryHours;
+  const hPaid = Number(params.paidLeaveHoursForAccrual.toFixed(4));
+  const accrualHours = Number(
+    (hItems + Math.min(hPaid, Math.max(0, defaultOrd - hItems))).toFixed(4)
+  );
 
   const netCents = grossCents - payg.taxCents;
   const leave: PayslipLeaveRow[] = [];
@@ -490,10 +565,13 @@ export function calcPayslipEngine(params: {
     });
 
   for (const lt of leaveSorted) {
-    const meta = JSON.parse(lt.meta_json || '{}');
-    if (!meta.has_balance || !meta.show_on_payslip) continue;
-    const perHour = calcLeaveAccrualPerHour(meta, params.settings);
-    const accrued = params.payTypeLeaveEntitled ? Number((hours * perHour).toFixed(4)) : 0;
+    const meta = leaveTypeMeta(JSON.parse(lt.meta_json || '{}'));
+    if (!meta.has_balance) continue;
+    const earns =
+      params.employeePayTypeId != null &&
+      meta.accrual_pay_type_ids.includes(params.employeePayTypeId);
+    const perHour = earns ? calcLeaveAccrualPerHour(meta as Record<string, unknown>, params.settings) : 0;
+    const accrued = earns ? Number((accrualHours * perHour).toFixed(4)) : 0;
     const taken = Number((params.takenLeaveHoursByTypeId[lt.id] || 0).toFixed(4));
     const before = params.leaveBalanceBeforeByTypeId[lt.id] || 0;
     const remaining = Number((before + accrued - taken).toFixed(4));
@@ -503,7 +581,7 @@ export function calcPayslipEngine(params: {
       accrued,
       taken,
       remaining,
-      show_on_payslip: true,
+      show_on_payslip: Boolean(meta.show_on_payslip),
     });
   }
 

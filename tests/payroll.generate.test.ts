@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb } from './helpers/testDb';
+import { seedPayrollConfig } from './helpers/seedPayrollConfig';
 import { generatePayslip } from '../src/main/services/payroll';
 
 describe('generate payslip', () => {
@@ -9,6 +10,7 @@ describe('generate payslip', () => {
 
   beforeAll(() => {
     process.env.CN_TODAY = '2026-12-22';
+    const { payTypeId, payItemId: seededPayItemId } = seedPayrollConfig(ctx.db);
     const emp = ctx.db
       .prepare(
         `INSERT INTO contacts (folio_code, business_id, type, name, first_name, last_name)
@@ -18,17 +20,11 @@ describe('generate payslip', () => {
     employeeId = Number(emp.lastInsertRowid);
     ctx.db
       .prepare(
-        `INSERT INTO employee_profiles (contact_id, employee_no, rate_cents, default_hours)
-         VALUES (?, '14849901', 3500, 76)`
+        `INSERT INTO employee_profiles (contact_id, employee_no, pay_type_item_id, rate_cents, default_hours)
+         VALUES (?, '14849901', ?, 3500, 76)`
       )
-      .run(employeeId);
-    const item = ctx.db
-      .prepare(
-        `INSERT INTO list_items (list_key, name, active, sort, meta_json)
-         VALUES ('pay_items', 'Ordinary hours', 1, 1, '{"multiplier":1}')`
-      )
-      .run();
-    payItemId = Number(item.lastInsertRowid);
+      .run(employeeId, payTypeId);
+    payItemId = seededPayItemId;
     ctx.db
       .prepare(
         `INSERT INTO pay_periods (business_id, period_start, period_end, closed)

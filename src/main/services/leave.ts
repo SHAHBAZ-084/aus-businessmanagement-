@@ -2,8 +2,9 @@ import Database from 'better-sqlite3';
 import { getDb } from '../db';
 import { LeaveEntry } from '../../shared/types';
 import { countWorkingDays } from '../../shared/calc';
-import { getAllSettings } from './settings';
 import { listPublicHolidays } from './holidays';
+import { loadStoredPayrollSettings } from './payrollConfig';
+import { resolvePayrollSettings } from '../../shared/payrollValidation';
 import { addAudit } from './audit';
 
 export function listLeaveEntries(
@@ -53,16 +54,17 @@ export function previewLeaveWorkingDays(
   db: Database.Database = getDb()
 ): { working_days: number; hours: number } {
   if (!firstDay || !lastDay || lastDay < firstDay) return { working_days: 0, hours: 0 };
-  const settings = getAllSettings(db);
+  const resolved = resolvePayrollSettings(loadStoredPayrollSettings(db));
+  if (!resolved) return { working_days: 0, hours: 0 };
   const holidays = new Set(listPublicHolidays(db).map((h) => h.date));
   const days = countWorkingDays(
     firstDay,
     lastDay,
-    settings.working_days || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
-    Boolean(settings.leave_excludes_holidays),
+    resolved.working_days,
+    resolved.leave_excludes_holidays,
     holidays
   );
-  const hours = Number((days * Number(settings.hours_per_day || 7.6)).toFixed(2));
+  const hours = Number((days * resolved.hours_per_day).toFixed(2));
   return { working_days: days, hours };
 }
 

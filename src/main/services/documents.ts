@@ -431,8 +431,10 @@ export function renderPayslipHtml(
   const accLast4 = (contact?.pay_account || '').slice(-4);
   const bankMasked = `${bsbClean} - *****${accLast4}`;
 
-  const annualRow = payslip.leave.find((l) => l.name.toLowerCase().includes('annual'));
-  const lslRow = payslip.leave.find((l) => l.name.toLowerCase().includes('long service'));
+  const visibleLeave = payslip.leave.filter((l) => l.show_on_payslip);
+  const annualRow = visibleLeave.find((l) => l.name.toLowerCase().includes('annual'));
+  const lslRow = visibleLeave.find((l) => l.name.toLowerCase().includes('long service'));
+  const leaveHours = (n: number) => `${n.toFixed(2)} hours`;
 
   if (tplRow && !tplRow.is_default && tplRow.file_path) {
     const abs = path.join(getSubFilesDir('templates'), path.basename(tplRow.file_path));
@@ -469,13 +471,11 @@ export function renderPayslipHtml(
           'super.fund':
             superFund || (hideEmptySuper ? '' : 'NO FUND SUPPLIED'),
           'super.member': superMember,
-          'leave.annual.accrued': annualRow ? `${annualRow.accrued.toFixed(2)} hours` : '0.00 hours',
-          'leave.annual.taken': annualRow ? `${annualRow.taken} hours` : '0 hours',
-          'leave.annual.remaining': annualRow
-            ? `${f2(annualRow.remaining).replace(/\.00$/, '')} hours`
-            : '0 hours',
-          'leave.lsl.accrued': lslRow ? `${lslRow.accrued.toFixed(2)} hours` : '0.00 hours',
-          'leave.lsl.remaining': lslRow ? `${lslRow.remaining.toFixed(1)} hours` : '0.0 hours',
+          'leave.annual.accrued': annualRow ? leaveHours(annualRow.accrued) : '',
+          'leave.annual.taken': annualRow ? leaveHours(annualRow.taken) : '',
+          'leave.annual.remaining': annualRow ? leaveHours(annualRow.remaining) : '',
+          'leave.lsl.accrued': lslRow ? leaveHours(lslRow.accrued) : '',
+          'leave.lsl.remaining': lslRow ? leaveHours(lslRow.remaining) : '',
         },
         {
           wages: payslip.lines.map((l, idx) => ({
@@ -522,16 +522,13 @@ export function renderPayslipHtml(
     : '';
   const empHtml = [empUpper, ...addressLines].map((line) => escapeHtml(line)).join('<br>');
 
-  const leaveRowsHtml = payslip.leave
+  const leaveRowsHtml = visibleLeave
     .map((l) => {
-      const rem = l.name.toLowerCase().includes('long service')
-        ? `${l.remaining.toFixed(1)} hours`
-        : `${f2(l.remaining).replace(/\.?0+$/, '')} hours`;
       return `<tr>
         <td>${escapeHtml(l.name)}</td>
         <td>${l.accrued.toFixed(2)} hours</td>
-        <td>${Number(l.taken.toFixed(2))} hours</td>
-        <td>${rem}</td>
+        <td>${l.taken.toFixed(2)} hours</td>
+        <td>${l.remaining.toFixed(2)} hours</td>
       </tr>`;
     })
     .join('');

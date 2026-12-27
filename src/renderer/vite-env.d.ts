@@ -448,15 +448,23 @@ interface WindowApi {
     previewPayslip: (
       employeeId: number,
       options: Record<string, unknown>
-    ) => Promise<Payslip>;
+    ) => Promise<{ ok: true; payslip: Payslip } | { ok: false; errors: string[] }>;
     generatePayslip: (
       employeeId: number,
       options: Record<string, unknown>
-    ) => Promise<OkResult<{ payslip?: Payslip }>>;
+    ) => Promise<OkResult<{ payslip?: Payslip; errors?: string[] }>>;
     listPayslipsPage: (
       businessId: number,
       query?: Record<string, unknown>
     ) => Promise<ListPageResult<Payslip>>;
+    adminSnapshot: () => Promise<Record<string, unknown>>;
+    saveSettings: (partial: Record<string, unknown>) => Promise<OkResult>;
+  };
+  payrollLists: {
+    save: (item: Record<string, unknown>) => Promise<OkResult<{ item?: ListItem }>>;
+    remove: (id: number) => Promise<OkResult<{ inUse?: boolean }>>;
+    hide: (id: number) => Promise<OkResult>;
+    restore: (id: number) => Promise<OkResult>;
   };
   search: {
     query: (

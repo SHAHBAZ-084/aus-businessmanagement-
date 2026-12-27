@@ -29,17 +29,24 @@ const baseSettings = {
   payg_fallback_pct: 20,
 };
 
-function avaPayslip(scaleRows: TaxScaleRow[] | null) {
+function avaPayslip(scaleRows: TaxScaleRow[] | null, paygMethod: 'fallback' | 'tax_scale' = 'fallback') {
   return calcPayslipEngine({
     payTypeBasis: 'Hourly',
     payTypeLoadingPct: 0,
-    payTypeLeaveEntitled: true,
+    employeePayTypeId: 1,
     rateCents: 3250,
-    defaultHours: 0,
+    defaultOrdinaryHours: 76,
     hoursByPayItemId: { 1: 76, 2: 4 },
-    payItems,
+    payItems: payItems.map((p) => ({
+      ...p,
+      meta_json:
+        p.id === 1
+          ? JSON.stringify({ multiplier: 1, ote: true, leave_accrual: false, show_when_zero: true })
+          : p.meta_json,
+    })),
     leaveTypes: [],
     unpaidLeaveHours: 0,
+    paidLeaveHoursForAccrual: 0,
     takenLeaveHoursByTypeId: {},
     openingYtd: { inSameFy: true, grossCents: 0, taxCents: 0, superCents: 0 },
     savedFyYtd: {
@@ -52,6 +59,7 @@ function avaPayslip(scaleRows: TaxScaleRow[] | null) {
     periodDays: 14,
     scaleRows,
     extraWithholdingCents: 0,
+    paygMethod,
     settings: baseSettings,
   });
 }
@@ -84,9 +92,10 @@ describe('PAYG ignores tax scales and extra withholding', () => {
       scaleRows: testScale,
       extraWithholdingCents: 5_000,
       fallbackPct: 20,
+      paygMethod: 'fallback',
     });
     expect(payg.method).toBe('fallback');
-    expect(payg.taxCents).toBe(53_300);
+    expect(payg.taxCents).toBe(58_300);
 
     const slip = avaPayslip(testScale);
     expect(slip.taxMethod).toBe('fallback');
@@ -100,13 +109,24 @@ describe('R-13 casual loading', () => {
     const slip = calcPayslipEngine({
       payTypeBasis: 'Hourly',
       payTypeLoadingPct: 25,
-      payTypeLeaveEntitled: false,
+      employeePayTypeId: 3,
       rateCents: 3000,
-      defaultHours: 0,
+      defaultOrdinaryHours: 10,
       hoursByPayItemId: { 1: 10 },
-      payItems: [payItems[0]],
+      payItems: [
+        {
+          ...payItems[0],
+          meta_json: JSON.stringify({
+            multiplier: 1,
+            ote: true,
+            leave_accrual: true,
+            show_when_zero: true,
+          }),
+        },
+      ],
       leaveTypes: [],
       unpaidLeaveHours: 0,
+      paidLeaveHoursForAccrual: 0,
       takenLeaveHoursByTypeId: {},
       openingYtd: { inSameFy: true, grossCents: 0, taxCents: 0, superCents: 0 },
       savedFyYtd: { grossCents: 0, taxCents: 0, superCents: 0, byPayItemId: {} },
@@ -114,6 +134,7 @@ describe('R-13 casual loading', () => {
       periodDays: 7,
       scaleRows: null,
       extraWithholdingCents: 0,
+      paygMethod: 'fallback',
       settings: baseSettings,
     });
     expect(slip.baseRateCents).toBe(3750);

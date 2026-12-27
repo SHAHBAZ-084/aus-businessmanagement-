@@ -115,9 +115,25 @@ export function seedFirstRunDefaults(db: Database.Database): void {
       'INSERT INTO users (username, password_hash, admin_password_hash) VALUES (?, ?, ?)'
     ).run('admin', hash, hash);
 
-    // 2. Settings
+    const PAYROLL_SETTINGS_SKIP = new Set([
+      'hours_per_day',
+      'working_days',
+      'standard_hours_per_week',
+      'weeks_per_year',
+      'pay_cycle_days',
+      'pay_cycle_anchor',
+      'date_paid_offset_days',
+      'financial_year_start',
+      'super_pct',
+      'leave_excludes_holidays',
+      'payg_fallback_pct',
+      'payg_method',
+    ]);
+
+    // 2. Settings (payroll keys left unset until Admin configures them)
     const insSet = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
     for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
+      if (PAYROLL_SETTINGS_SKIP.has(k)) continue;
       insSet.run(k, JSON.stringify(v));
     }
 
@@ -145,66 +161,6 @@ export function seedFirstRunDefaults(db: Database.Database): void {
       ['Supervisor'],
       ['Office admin'],
       ['Manager'],
-    ]);
-
-    seedList('pay_types', [
-      ['Hourly', { basis: 'Hourly', loading_pct: 0, leave_entitled: true }],
-      ['Salary', { basis: 'Salary', loading_pct: 0, leave_entitled: true }],
-      ['Casual', { basis: 'Hourly', loading_pct: 25, leave_entitled: false }],
-    ]);
-
-    seedList('pay_items', [
-      ['Permanent Ordinary Hours', { multiplier: 1, ote: true, show_when_zero: true }],
-      ['Overtime', { multiplier: 1.5, ote: false, show_when_zero: false }],
-      ['Saturday', { multiplier: 1.25, ote: true, show_when_zero: false }],
-      ['Sunday / public holiday', { multiplier: 2, ote: true, show_when_zero: false }],
-    ]);
-
-    seedList('leave_types', [
-      [
-        'Annual leave',
-        {
-          paid: true,
-          accrual_amount: 4,
-          accrual_unit: 'weeks per year',
-          has_balance: true,
-          show_on_payslip: true,
-          payslip_order: 1,
-        },
-      ],
-      [
-        'Sick leave',
-        {
-          paid: true,
-          accrual_amount: 10,
-          accrual_unit: 'days per year',
-          has_balance: true,
-          show_on_payslip: false,
-          payslip_order: 2,
-        },
-      ],
-      [
-        'Long Service Leave',
-        {
-          paid: true,
-          accrual_amount: 8.6667,
-          accrual_unit: 'weeks per 10 years',
-          has_balance: true,
-          show_on_payslip: true,
-          payslip_order: 3,
-        },
-      ],
-      [
-        'Unpaid leave',
-        {
-          paid: false,
-          accrual_amount: 0,
-          accrual_unit: 'none',
-          has_balance: false,
-          show_on_payslip: false,
-          payslip_order: 4,
-        },
-      ],
     ]);
 
     seedList('document_types', [
@@ -284,16 +240,6 @@ export function seedFirstRunDefaults(db: Database.Database): void {
         ).run(bizId, name, charging, feeType, valueCents, account);
       }
     }
-
-    // Public holidays (section 17.1)
-    db.prepare(`INSERT OR IGNORE INTO public_holidays (date, name) VALUES (?, ?)`).run(
-      '2026-12-25',
-      'Christmas Day'
-    );
-    db.prepare(`INSERT OR IGNORE INTO public_holidays (date, name) VALUES (?, ?)`).run(
-      '2026-12-28',
-      'Boxing Day (observed)'
-    );
 
     // Backup defaults (section 17.1)
     db.prepare(`UPDATE settings SET value = ? WHERE key = 'backup_folder'`).run(

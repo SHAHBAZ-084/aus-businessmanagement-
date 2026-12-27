@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb } from './helpers/testDb';
+import { seedPayrollConfig } from './helpers/seedPayrollConfig';
 import { renderPayslipHtml } from '../src/main/services/documents';
 import { generatePayslip } from '../src/main/services/payroll';
 import { formatMoney } from '../src/shared/calc';
@@ -9,9 +10,12 @@ describe('built-in payslip layout', () => {
   const ctx = createTestDb('payslip-layout');
   let employeeId = 0;
   let payItemId = 0;
+  let payTypeId = 0;
 
   beforeAll(() => {
     process.env.CN_TODAY = '2026-12-27';
+    const seeded = seedPayrollConfig(ctx.db);
+    payTypeId = seeded.payTypeId;
     ctx.db
       .prepare(`UPDATE businesses SET abn = '123', address = '1 Test St' WHERE id = 1`)
       .run();
@@ -24,17 +28,16 @@ describe('built-in payslip layout', () => {
     employeeId = Number(emp.lastInsertRowid);
     ctx.db
       .prepare(
-        `INSERT INTO employee_profiles (contact_id, employee_no, rate_cents, default_hours, address1, address2)
-         VALUES (?, '00001', 3500, 10, '10 Main St', '')`
+        `INSERT INTO employee_profiles (contact_id, employee_no, pay_type_item_id, rate_cents, default_hours, address1, address2)
+         VALUES (?, '00001', ?, 3500, 10, '10 Main St', '')`
       )
-      .run(employeeId);
+      .run(employeeId, payTypeId);
     const item = ctx.db
       .prepare(
-        `INSERT INTO list_items (list_key, name, active, sort, meta_json)
-         VALUES ('pay_items', 'Ordinary hours', 1, 1, '{"multiplier":1}')`
+        `SELECT id FROM list_items WHERE list_key = 'pay_items' AND active = 1 ORDER BY sort LIMIT 1`
       )
-      .run();
-    payItemId = Number(item.lastInsertRowid);
+      .get() as { id: number };
+    payItemId = Number(item.id);
   });
 
   afterAll(() => {
@@ -85,7 +88,7 @@ describe('built-in payslip layout', () => {
     const salaryType = ctx.db
       .prepare(
         `INSERT INTO list_items (list_key, name, active, sort, meta_json)
-         VALUES ('pay_types', 'Salary', 1, 2, '{"basis":"Salary"}')`
+         VALUES ('pay_types', 'Salary', 1, 2, '{"basis":"Salary","loading_pct":0,"leave_entitled":true}')`
       )
       .run();
     const salaryEmp = ctx.db
@@ -95,13 +98,30 @@ describe('built-in payslip layout', () => {
       )
       .run();
     const salaryId = Number(salaryEmp.lastInsertRowid);
+    const salaryTypeId = Number(salaryType.lastInsertRowid);
     ctx.db
       .prepare(
         `INSERT INTO employee_profiles
          (contact_id, employee_no, pay_type_item_id, rate_cents, default_hours, address1, address2)
          VALUES (?, '00002', ?, 8700000, 10, '2 High St', 'Brisbane QLD 4000')`
       )
-      .run(salaryId, Number(salaryType.lastInsertRowid));
+      .run(salaryId, salaryTypeId);
+    const leaveTypeRow = ctx.db
+      .prepare(`SELECT id FROM list_items WHERE list_key = 'leave_types' LIMIT 1`)
+      .get() as { id: number };
+    ctx.db
+      .prepare(`UPDATE list_items SET meta_json = ? WHERE id = ?`)
+      .run(
+        JSON.stringify({
+          paid: true,
+          accrual_amount: 4,
+          accrual_unit: 'weeks per year',
+          has_balance: true,
+          show_on_payslip: true,
+          accrual_pay_type_ids: [payTypeId, salaryTypeId],
+        }),
+        leaveTypeRow.id
+      );
 
     const generated = generatePayslip(
       salaryId,

@@ -271,6 +271,15 @@ const api = {
       ipcRenderer.invoke('payroll:generatePayslip', employeeId, options),
     listPayslipsPage: (businessId: number, query?: Record<string, unknown>) =>
       ipcRenderer.invoke('payroll:listPayslipsPage', businessId, query),
+    adminSnapshot: () => ipcRenderer.invoke('payroll:adminSnapshot'),
+    saveSettings: (partial: Record<string, unknown>) =>
+      ipcRenderer.invoke('payroll:saveSettings', partial),
+  },
+  payrollLists: {
+    save: (item: Record<string, unknown>) => ipcRenderer.invoke('payrollLists:save', item),
+    remove: (id: number) => ipcRenderer.invoke('payrollLists:remove', id),
+    hide: (id: number) => ipcRenderer.invoke('payrollLists:hide', id),
+    restore: (id: number) => ipcRenderer.invoke('payrollLists:restore', id),
   },
   search: {
     query: (businessId: number, q: string, limit?: number) =>

@@ -37,6 +37,8 @@ export interface SettingsMap {
   financial_year_start: string;
   super_pct: number;
   leave_excludes_holidays: boolean;
+  /** manual | fallback | tax_scale — set in Admin → Payroll and leave */
+  payg_method?: 'manual' | 'fallback' | 'tax_scale';
   payg_fallback_pct: number;
   gst_pct: number;
   default_price_mode: PriceMode;
