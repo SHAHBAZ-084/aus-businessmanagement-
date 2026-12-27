@@ -29,8 +29,9 @@ const PAYSLIP_CSS = `.pp.ps{font-family:Arial,Helvetica,sans-serif;color:#111;fo
 .pp.ps .top{display:flex;justify-content:space-between;align-items:flex-start}
 .pp.ps .left{width:48%}
 .pp.ps .right{width:46%}
-.pp.ps .logo{max-width:180px;max-height:90px;display:block}
-.pp.ps .emp{margin:120px 0 0 40px;line-height:2;font-weight:400}
+.pp.ps .logo{display:block;height:130px;width:auto;max-width:260px;object-fit:contain;object-position:left top;margin:0 0 0 6px}
+.pp.ps .emp{margin:80px 0 0 40px;line-height:2;font-weight:400}
+.pp.ps .left:not(:has(.logo)) .emp{margin-top:120px}
 .pp.ps .pbx{float:none;width:auto;background:#f4f4f4;padding:14px 16px}
 .pp.ps .pbx b{display:block;font-size:14px;margin-bottom:8px}
 .pp.ps .psm{width:auto;padding:10px 16px}

@@ -59,7 +59,9 @@ describe('built-in payslip layout', () => {
 
     expect(isBuiltInPayslipHtml(html)).toBe(true);
     expect(html).toContain('<style>');
-    expect(html).toContain('.pp.ps .emp{margin:120px 0 0 40px;line-height:2;font-weight:400}');
+    expect(html).toContain('.pp.ps .logo{display:block;height:130px;width:auto;max-width:260px;object-fit:contain;object-position:left top;margin:0 0 0 6px}');
+    expect(html).toContain('.pp.ps .emp{margin:80px 0 0 40px;line-height:2;font-weight:400}');
+    expect(html).toContain('.pp.ps .left:not(:has(.logo)) .emp{margin-top:120px}');
     expect(html).toContain('class="top"');
     expect(html).toContain('class="emp">JANE CITIZEN<br>10 Main St</div>');
     expect(html).not.toContain('10 Main St<br><br>');
