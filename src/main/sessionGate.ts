@@ -68,6 +68,7 @@ export const ADMIN_ELEVATED_CHANNELS = new Set<string>([
   'portfolio:removeAccounts',
   'contacts:deletePermanent',
   'audit:exportCsv',
+  'jobs:delete',
 ]);
 
 export function isSessionUnlocked(): boolean {

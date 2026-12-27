@@ -141,7 +141,7 @@ function mapRow(row: Record<string, unknown>): HistoryRow {
     due_time: String(row.due_time || ''),
     summary: String(row.summary || ''),
     property_id: row.property_id == null ? null : Number(row.property_id),
-    property_address: String(row.property_address || ''),
+    property_address: String(row.property_address || '').trim() || '–',
     person_id: row.person_id == null ? null : Number(row.person_id),
     person_name: String(row.person_name || 'Unassigned'),
     status,

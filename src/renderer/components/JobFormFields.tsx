@@ -1,6 +1,13 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { PRIORITIES_JOB } from '../../shared/constants';
 import { JobChecklistItem, JobCustomField } from '../../shared/jobTemplates';
+import {
+  ACCESS_CONTACT_PRESETS,
+  JOB_DROPDOWN_OTHER,
+  REPORTED_BY_PRESETS,
+  jobDropdownSave,
+  jobDropdownUi,
+} from '../../shared/jobFormAccess';
 import { Property } from '../../shared/types';
 import { AsyncSelect } from './AsyncSelect';
 import { FieldRow, Segmented } from './UI';
@@ -56,6 +63,38 @@ export function JobFormFields({
   setChecklist: (next: JobChecklistItem[]) => void;
   templateSelect?: React.ReactNode;
 }) {
+  const [accessSelect, setAccessSelect] = useState('');
+  const [accessOther, setAccessOther] = useState('');
+  const [reportedSelect, setReportedSelect] = useState('');
+  const [reportedOther, setReportedOther] = useState('');
+
+  useEffect(() => {
+    const access = jobDropdownUi(form.access, ACCESS_CONTACT_PRESETS);
+    setAccessSelect(access.select);
+    setAccessOther(access.otherText);
+    const reported = jobDropdownUi(form.reported_by, REPORTED_BY_PRESETS);
+    setReportedSelect(reported.select);
+    setReportedOther(reported.otherText);
+  }, [form.access, form.reported_by]);
+
+  const setAccessFromUi = (select: string, otherText: string) => {
+    setAccessSelect(select);
+    setAccessOther(otherText);
+    setForm({
+      ...form,
+      access: jobDropdownSave(select, otherText, ACCESS_CONTACT_PRESETS),
+    });
+  };
+
+  const setReportedFromUi = (select: string, otherText: string) => {
+    setReportedSelect(select);
+    setReportedOther(otherText);
+    setForm({
+      ...form,
+      reported_by: jobDropdownSave(select, otherText, REPORTED_BY_PRESETS),
+    });
+  };
+
   return (
     <>
       <h2 className="sc">What</h2>
@@ -73,7 +112,7 @@ export function JobFormFields({
         value={form.description}
         onChange={(e) => setForm({ ...form, description: e.target.value })}
       />
-      <b>Priority *</b>
+      <b>Priority</b>
       <Segmented
         options={[...PRIORITIES_JOB]}
         value={form.priority}
@@ -91,11 +130,13 @@ export function JobFormFields({
       </FieldRow>
 
       <h2 className="sc">Where</h2>
-      <FieldRow label="Property *">
+      <FieldRow label="Property">
         <select
           className="in"
           value={form.property_id || ''}
-          onChange={(e) => setForm({ ...form, property_id: Number(e.target.value) })}
+          onChange={(e) =>
+            setForm({ ...form, property_id: e.target.value ? Number(e.target.value) : 0 })
+          }
         >
           <option value="">Select or search...</option>
           {properties.map((p) => (
@@ -117,30 +158,56 @@ export function JobFormFields({
           ) : null;
         })()
       ) : null}
-      <FieldRow label="Access *">
+      <FieldRow label="Access contact">
         <select
           className="in"
-          value={form.access}
-          onChange={(e) => setForm({ ...form, access: e.target.value })}
+          value={accessSelect}
+          onChange={(e) => setAccessFromUi(e.target.value, accessOther)}
         >
           <option value="">Select...</option>
-          <option>Client</option>
-          <option>Key held</option>
-          <option>Tenant</option>
+          {ACCESS_CONTACT_PRESETS.map((opt) => (
+            <option key={opt} value={opt}>
+              {opt}
+            </option>
+          ))}
+          <option value={JOB_DROPDOWN_OTHER}>{JOB_DROPDOWN_OTHER}</option>
         </select>
       </FieldRow>
-      <FieldRow label="Reported by *">
+      {accessSelect === JOB_DROPDOWN_OTHER ? (
+        <FieldRow label="Access contact (other)">
+          <input
+            className="in"
+            maxLength={100}
+            value={accessOther}
+            onChange={(e) => setAccessFromUi(accessSelect, e.target.value)}
+          />
+        </FieldRow>
+      ) : null}
+      <FieldRow label="Reported by">
         <select
           className="in"
-          value={form.reported_by}
-          onChange={(e) => setForm({ ...form, reported_by: e.target.value })}
+          value={reportedSelect}
+          onChange={(e) => setReportedFromUi(e.target.value, reportedOther)}
         >
           <option value="">Select...</option>
-          <option>Client</option>
-          <option>Owner</option>
-          <option>Staff</option>
+          {REPORTED_BY_PRESETS.map((opt) => (
+            <option key={opt} value={opt}>
+              {opt}
+            </option>
+          ))}
+          <option value={JOB_DROPDOWN_OTHER}>{JOB_DROPDOWN_OTHER}</option>
         </select>
       </FieldRow>
+      {reportedSelect === JOB_DROPDOWN_OTHER ? (
+        <FieldRow label="Reported by (other)">
+          <input
+            className="in"
+            maxLength={100}
+            value={reportedOther}
+            onChange={(e) => setReportedFromUi(reportedSelect, e.target.value)}
+          />
+        </FieldRow>
+      ) : null}
 
       <h2 className="sc">Who</h2>
       <FieldRow label="Employee or contractor">
@@ -202,7 +269,7 @@ export function JobFormFields({
         <>
           <h2 className="sc">Template fields</h2>
           {customFields.map((field) => (
-            <FieldRow key={field.id} label={`${field.label}${field.required ? ' *' : ''}`}>
+            <FieldRow key={field.id} label={field.label}>
               {field.type === 'yesno' ? (
                 <select
                   className="in"

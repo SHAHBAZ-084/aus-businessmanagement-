@@ -51,9 +51,16 @@ export function PayrollLeaveAdmin() {
   } | null>(null);
   const [holidayDate, setHolidayDate] = useState('');
   const [holidayName, setHolidayName] = useState('');
+  const [snapLoadError, setSnapLoadError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
-    setSnap(await window.api.payroll.adminSnapshot());
+    setSnapLoadError(null);
+    try {
+      setSnap((await window.api.payroll.adminSnapshot()) as Snapshot);
+    } catch (err) {
+      setSnap(null);
+      setSnapLoadError(err instanceof Error ? err.message : String(err));
+    }
   }, []);
 
   useEffect(() => {
@@ -152,6 +159,20 @@ export function PayrollLeaveAdmin() {
     if (!res.ok) showToast(res.error || 'Could not remove');
     else bumpRefresh();
   };
+
+  if (snapLoadError) {
+    return (
+      <>
+        <h1 className="ti">Payroll and leave</h1>
+        <p className="or2" role="alert" style={{ maxWidth: 560 }}>
+          {snapLoadError}
+        </p>
+        <button type="button" className="b bl" onClick={() => void reload()}>
+          Retry
+        </button>
+      </>
+    );
+  }
 
   if (!snap) return <h1 className="ti">Payroll and leave</h1>;
 

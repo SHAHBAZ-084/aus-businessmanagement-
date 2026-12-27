@@ -10,7 +10,16 @@ import {
   isOverdueDueDate,
   sumDocumentLines,
 } from '../../shared/calc';
-import { nextInvoiceLineDescription } from '../../shared/invoicePresets';
+import {
+  nextInvoiceLineDescription,
+  nextInvoiceLineUnitPrice,
+  presetTexts,
+  unitPriceForNewDefaultLine,
+  lineUnitPriceMatchesPresetAnyMode,
+  formatPresetUnitPriceField,
+  findDescriptionPreset,
+} from '../../shared/invoicePresets';
+import { ChartAccountDescriptionPreset } from '../../shared/types';
 import {
   Bill,
   Invoice,
@@ -1385,6 +1394,7 @@ function AddInvoiceForm({
       type: string;
       mnemonic?: string | null;
       descriptions?: string[];
+      description_presets?: ChartAccountDescriptionPreset[];
     }>
   >([]);
   const [contactMode, setContactMode] = useState<'Owner' | 'Company'>('Owner');
@@ -1448,13 +1458,20 @@ function AddInvoiceForm({
       if (!editInvoiceNumber && income[0] && !chartAccountId) {
         setChartAccountId(income[0].id);
         setChartAccountLabel(chartCategoryLabel(income[0]));
-        const presets = income[0].descriptions || [];
-        if (presets[0]) {
+        const presets = income[0].description_presets || [];
+        const presetTextsList = presetTexts(presets);
+        if (presetTextsList[0]) {
+          const gstRate =
+            (t.find((x) => x.name === 'GST')?.rate_pct ?? Number(settings?.gst_pct)) || 10;
           setLines((ls) =>
             ls.map((line) =>
               line.description.trim()
                 ? line
-                : { ...line, description: nextInvoiceLineDescription('', [], presets) }
+                : {
+                    ...line,
+                    description: nextInvoiceLineDescription('', [], presetTextsList),
+                    unit_price: unitPriceForNewDefaultLine(presets, taxInc, Number(gstRate)),
+                  }
             )
           );
         }
@@ -1542,6 +1559,33 @@ function AddInvoiceForm({
   const propertyAddressEmpty = !propertyId || !String(selectedProperty?.address || '').trim();
 
   const priceMode: PriceMode = taxInc ? 'inclusive' : 'exclusive';
+  const defaultGstRate =
+    (taxCodes.find((t) => t.name === 'GST')?.rate_pct ?? Number(settings?.gst_pct)) || 10;
+
+  const accountPresets = (accountId: number): ChartAccountDescriptionPreset[] =>
+    chartAccounts.find((account) => account.id === accountId)?.description_presets || [];
+
+  useEffect(() => {
+    if (editInvoiceNumber) return;
+    setLines((ls) =>
+      ls.map((line) => {
+        const presets = accountPresets(chartAccountId);
+        const code = taxCodes.find((t) => t.id === line.tax_code_id);
+        const rate = code?.rate_pct ?? defaultGstRate;
+        if (!lineUnitPriceMatchesPresetAnyMode(line.unit_price, line.description, presets, Number(rate))) {
+          return line;
+        }
+        const preset = findDescriptionPreset(presets, line.description);
+        if (!preset || preset.unit_price_cents == null) return line;
+        return {
+          ...line,
+          unit_price: formatPresetUnitPriceField(preset.unit_price_cents, taxInc, Number(rate)),
+        };
+      })
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refresh preset display when tax mode changes
+  }, [taxInc, editInvoiceNumber]);
+
   const computed = lines.map((l) => {
     const code = taxCodes.find((t) => t.id === l.tax_code_id);
     const rate = code?.rate_pct ?? (settings?.gst_pct || 10);
@@ -1704,14 +1748,40 @@ function AddInvoiceForm({
               setChartAccountId(nextId);
               setChartAccountLabel(item?.label || '');
               setLines((ls) =>
-                ls.map((line) => ({
-                  ...line,
-                  description: nextInvoiceLineDescription(
+                ls.map((line) => {
+                  if (editInvoiceNumber) {
+                    return {
+                      ...line,
+                      description: nextInvoiceLineDescription(
+                        line.description,
+                        presetTexts(previous?.description_presets || []),
+                        presetTexts(next?.description_presets || [])
+                      ),
+                    };
+                  }
+                  const prevPresets = previous?.description_presets || [];
+                  const nextPresets = next?.description_presets || [];
+                  const nextDescription = nextInvoiceLineDescription(
                     line.description,
-                    previous?.descriptions || [],
-                    next?.descriptions || []
-                  ),
-                }))
+                    presetTexts(prevPresets),
+                    presetTexts(nextPresets)
+                  );
+                  const code = taxCodes.find((tc) => tc.id === line.tax_code_id);
+                  const rate = code?.rate_pct ?? defaultGstRate;
+                  return {
+                    ...line,
+                    description: nextDescription,
+                    unit_price: nextInvoiceLineUnitPrice(
+                      line.unit_price,
+                      line.description,
+                      nextDescription,
+                      prevPresets,
+                      nextPresets,
+                      taxInc,
+                      Number(rate)
+                    ),
+                  };
+                })
               );
             }}
           />
@@ -1823,8 +1893,25 @@ function AddInvoiceForm({
                     chartAccounts.find((account) => account.id === chartAccountId)?.descriptions || []
                   }
                   onChange={(description) => {
+                    const presets = accountPresets(chartAccountId);
+                    const code = taxCodes.find((t) => t.id === l.tax_code_id);
+                    const rate = code?.rate_pct ?? defaultGstRate;
                     const next = [...lines];
-                    next[i] = { ...l, description };
+                    next[i] = {
+                      ...l,
+                      description,
+                      unit_price: editInvoiceNumber
+                        ? l.unit_price
+                        : nextInvoiceLineUnitPrice(
+                            l.unit_price,
+                            l.description,
+                            description,
+                            presets,
+                            presets,
+                            taxInc,
+                            Number(rate)
+                          ),
+                    };
                     setLines(next);
                   }}
                 />
@@ -1886,18 +1973,24 @@ function AddInvoiceForm({
           type="button"
           className="b ol"
           onClick={() =>
-            setLines([
-              ...lines,
-              {
-                description:
-                  chartAccounts.find((account) => account.id === chartAccountId)?.descriptions?.[0] ||
-                  '',
-                quantity: 1 as string | number,
-                unit_price: '',
-                tax_code_id: taxCodes.find((t) => t.name === 'GST')?.id || 0,
-                line_mode: 'qty',
-              },
-            ])
+            (() => {
+              const presets = accountPresets(chartAccountId);
+              const gstId = taxCodes.find((t) => t.name === 'GST')?.id || 0;
+              const gstRate =
+                taxCodes.find((t) => t.id === gstId)?.rate_pct ?? defaultGstRate;
+              setLines([
+                ...lines,
+                {
+                  description: presets[0]?.description || '',
+                  quantity: 1 as string | number,
+                  unit_price: editInvoiceNumber
+                    ? ''
+                    : unitPriceForNewDefaultLine(presets, taxInc, Number(gstRate)),
+                  tax_code_id: gstId,
+                  line_mode: 'qty' as const,
+                },
+              ]);
+            })()
           }
         >
           Add line
@@ -2729,6 +2822,7 @@ function PayrollView() {
   const [genPayg, setGenPayg] = useState('');
   const [paygEdited, setPaygEdited] = useState(false);
   const [genPreview, setGenPreview] = useState<Payslip | null>(null);
+  const [genPreviewErrors, setGenPreviewErrors] = useState<string[]>([]);
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [previewSlip, setPreviewSlip] = useState<Payslip | null>(null);
   const [savedNote, setSavedNote] = useState(false);
@@ -2828,8 +2922,10 @@ function PayrollView() {
       void window.api.payroll.previewPayslip(genEmp, previewOptions).then((res) => {
         if (!res.ok) {
           setGenPreview(null);
+          setGenPreviewErrors(res.errors);
           return;
         }
+        setGenPreviewErrors([]);
         setGenPreview(res.payslip);
         if (paygFallbackPct > 0 && !paygEdited) {
           setGenPayg((res.payslip.tax_cents / 100).toFixed(2));
@@ -2853,6 +2949,8 @@ function PayrollView() {
           onClick={() => {
             setPaygEdited(false);
             setGenPayg('');
+            setGenPreview(null);
+            setGenPreviewErrors([]);
             setGenOpen(true);
           }}
         >
@@ -3012,7 +3110,27 @@ function PayrollView() {
               }}
             />
           </FieldRow>
-          {genPreview ? (
+          {genPreviewErrors.length > 0 ? (
+            <div
+              style={{
+                background: 'var(--hv)',
+                borderRadius: 8,
+                padding: 12,
+                marginTop: 8,
+                border: '1px solid var(--or2, #c2410c)',
+              }}
+              role="alert"
+            >
+              <p className="or2" style={{ margin: '0 0 8px', fontWeight: 600 }}>
+                Fix these before generating:
+              </p>
+              <ul style={{ margin: 0, paddingLeft: 20 }}>
+                {genPreviewErrors.map((err) => (
+                  <li key={err}>{err}</li>
+                ))}
+              </ul>
+            </div>
+          ) : genPreview ? (
             <div style={{ background: 'var(--hv)', borderRadius: 8, padding: 12, marginTop: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span>Gross earnings</span>

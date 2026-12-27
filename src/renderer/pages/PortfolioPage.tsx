@@ -246,6 +246,7 @@ function ChartView() {
       description: string;
       mnemonic?: string | null;
       descriptions?: string[];
+      description_presets?: Array<{ description: string; unit_price_cents: number | null }>;
     }>
   >([]);
   const [selected, setSelected] = useState<number[]>([]);
@@ -260,8 +261,9 @@ function ChartView() {
     hidden: 'No',
     description: '',
     mnemonic: '',
-    descriptions: [] as string[],
+    description_presets: [] as Array<{ description: string; unit_price: string }>,
     newDescription: '',
+    newUnitPrice: '',
   };
   const [form, setForm] = useState(emptyForm);
 
@@ -292,8 +294,19 @@ function ChartView() {
       hidden: a.hidden ? 'Yes' : 'No',
       description: a.description || '',
       mnemonic: a.mnemonic || '',
-      descriptions: [...(a.descriptions || [])],
+      description_presets: (a.description_presets?.length
+        ? a.description_presets
+        : (a.descriptions || []).map((description) => ({
+            description,
+            unit_price_cents: null as number | null,
+          }))
+      ).map((p) => ({
+        description: p.description,
+        unit_price:
+          p.unit_price_cents != null ? (p.unit_price_cents / 100).toFixed(2) : '',
+      })),
       newDescription: '',
+      newUnitPrice: '',
     });
     setOpen(true);
   };
@@ -304,33 +317,50 @@ function ChartView() {
       showToast('Description cannot be empty');
       return;
     }
-    if (form.descriptions.some((item) => item.toLowerCase() === text.toLowerCase())) {
+    if (
+      form.description_presets.some(
+        (item) => item.description.toLowerCase() === text.toLowerCase()
+      )
+    ) {
       showToast('That description is already on this account');
       return;
     }
-    setForm({ ...form, descriptions: [...form.descriptions, text], newDescription: '' });
+    setForm({
+      ...form,
+      description_presets: [
+        ...form.description_presets,
+        { description: text, unit_price: form.newUnitPrice },
+      ],
+      newDescription: '',
+      newUnitPrice: '',
+    });
   };
 
   const movePreset = (index: number, direction: -1 | 1) => {
-    const next = [...form.descriptions];
+    const next = [...form.description_presets];
     const target = index + direction;
     if (target < 0 || target >= next.length) return;
     const current = next[index];
     next[index] = next[target];
     next[target] = current;
-    setForm({ ...form, descriptions: next });
+    setForm({ ...form, description_presets: next });
   };
 
   const saveAccount = async () => {
     const pending = form.newDescription.trim();
-    const descriptions = pending ? [...form.descriptions, pending] : form.descriptions;
-    if (descriptions.some((item) => !item.trim())) {
+    const presets = pending
+      ? [
+          ...form.description_presets,
+          { description: pending, unit_price: form.newUnitPrice },
+        ]
+      : form.description_presets;
+    if (presets.some((item) => !item.description.trim())) {
       showToast('Description cannot be empty');
       return;
     }
     const seen = new Set<string>();
-    for (const item of descriptions) {
-      const key = item.trim().toLowerCase();
+    for (const item of presets) {
+      const key = item.description.trim().toLowerCase();
       if (seen.has(key)) {
         showToast('That description is already on this account');
         return;
@@ -348,7 +378,10 @@ function ChartView() {
       hidden: form.hidden === 'Yes' ? 1 : 0,
       description: form.description,
       mnemonic: form.mnemonic,
-      descriptions: descriptions.map((item) => item.trim()),
+      description_presets: presets.map((item) => ({
+        description: item.description.trim(),
+        unit_price: item.unit_price,
+      })),
       system: 0,
     });
     if (!res?.ok) {
@@ -520,16 +553,28 @@ function ChartView() {
           </FieldRow>
           <b>Invoice descriptions</b>
           <p className="mu">The first description is the default on Add invoice.</p>
-          {form.descriptions.map((item, index) => (
-            <div className="row" key={index} style={{ marginTop: 6 }}>
+          {form.description_presets.map((item, index) => (
+            <div className="row" key={index} style={{ marginTop: 6, flexWrap: 'wrap', gap: 6 }}>
               <input
                 className="in"
-                value={item}
+                style={{ flex: '1 1 200px' }}
+                value={item.description}
                 aria-label={`Invoice description ${index + 1}`}
                 onChange={(e) => {
-                  const next = [...form.descriptions];
-                  next[index] = e.target.value;
-                  setForm({ ...form, descriptions: next });
+                  const next = [...form.description_presets];
+                  next[index] = { ...next[index], description: e.target.value };
+                  setForm({ ...form, description_presets: next });
+                }}
+              />
+              <NonNegativeInput
+                ariaLabel={`Unit price for description ${index + 1}`}
+                step="0.01"
+                className="in"
+                value={item.unit_price}
+                onValue={(value) => {
+                  const next = [...form.description_presets];
+                  next[index] = { ...next[index], unit_price: value };
+                  setForm({ ...form, description_presets: next });
                 }}
               />
               <button
@@ -543,7 +588,7 @@ function ChartView() {
               <button
                 type="button"
                 className="b ol"
-                disabled={index === form.descriptions.length - 1}
+                disabled={index === form.description_presets.length - 1}
                 onClick={() => movePreset(index, 1)}
               >
                 Down
@@ -554,7 +599,7 @@ function ChartView() {
                 onClick={() =>
                   setForm({
                     ...form,
-                    descriptions: form.descriptions.filter((_, i) => i !== index),
+                    description_presets: form.description_presets.filter((_, i) => i !== index),
                   })
                 }
               >
@@ -562,12 +607,23 @@ function ChartView() {
               </button>
             </div>
           ))}
-          <div className="row" style={{ marginTop: 6 }}>
+          <p className="mu" style={{ margin: '4px 0 0' }}>
+            Unit price is optional (GST exclusive). Leave blank for no preset.
+          </p>
+          <div className="row" style={{ marginTop: 6, flexWrap: 'wrap', gap: 6 }}>
             <input
               className="in"
+              style={{ flex: '1 1 200px' }}
               placeholder="Add a description"
               value={form.newDescription}
               onChange={(e) => setForm({ ...form, newDescription: e.target.value })}
+            />
+            <NonNegativeInput
+              ariaLabel="Unit price for new description"
+              step="0.01"
+              className="in"
+              value={form.newUnitPrice}
+              onValue={(value) => setForm({ ...form, newUnitPrice: value })}
             />
             <button type="button" className="b ol" onClick={addPreset}>
               Add

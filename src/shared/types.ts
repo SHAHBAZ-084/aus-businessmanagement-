@@ -242,10 +242,10 @@ export interface Job {
   business_id: number;
   summary: string;
   description: string;
-  property_id: number;
+  property_id: number | null;
   property_address?: string;
   property_building?: string;
-  client_id: number;
+  client_id: number | null;
   client_name?: string;
   assigned_contact_id: number | null;
   assigned_name?: string;
@@ -459,6 +459,12 @@ export interface Fee {
   active: number;
 }
 
+export interface ChartAccountDescriptionPreset {
+  description: string;
+  /** GST-exclusive cents; null means no preset unit price. */
+  unit_price_cents: number | null;
+}
+
 export interface ChartAccount {
   id: number;
   business_id: number;
@@ -472,6 +478,7 @@ export interface ChartAccount {
   description: string;
   mnemonic?: string | null;
   descriptions?: string[];
+  description_presets?: ChartAccountDescriptionPreset[];
 }
 
 export interface TemplateRecord {

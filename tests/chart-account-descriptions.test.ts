@@ -6,7 +6,11 @@ import {
 } from '../src/main/services/portfolio';
 import { createInvoice, getInvoiceByNumber } from '../src/main/services/accounts';
 import {
+  formatPresetUnitPriceField,
+  lineUnitPriceMatchesPresetAnyMode,
   nextInvoiceLineDescription,
+  nextInvoiceLineUnitPrice,
+  normalizeAccountDescriptionPresets,
   normalizeAccountDescriptions,
 } from '../src/shared/invoicePresets';
 import { ADMIN_ELEVATED_CHANNELS } from '../src/main/sessionGate';
@@ -170,5 +174,62 @@ describe('chart account invoice descriptions', () => {
     expect(nextInvoiceLineDescription('Old default', ['Old default'], [])).toBe('');
     expect(normalizeAccountDescriptions(['One', 'Two']).ok).toBe(true);
     expect(ADMIN_ELEVATED_CHANNELS.has('portfolio:saveAccount')).toBe(true);
+  });
+
+  it('stores optional GST-exclusive preset unit prices with descriptions', () => {
+    const { db } = ctx;
+    const saved = saveChartAccount(
+      {
+        business_id: 1,
+        number: 420,
+        name: 'Strata',
+        type: 'Income',
+        description_presets: [
+          { description: 'Admin fee', unit_price_cents: 10000 },
+          { description: 'Extra visit', unit_price: null },
+        ],
+      },
+      db
+    );
+    expect(saved.ok).toBe(true);
+    expect(saved.account?.description_presets).toEqual([
+      { description: 'Admin fee', unit_price_cents: 10000 },
+      { description: 'Extra visit', unit_price_cents: null },
+    ]);
+    const negative = saveChartAccount(
+      {
+        business_id: 1,
+        number: 421,
+        name: 'Bad',
+        type: 'Income',
+        description_presets: [{ description: 'X', unit_price_cents: -100 }],
+      },
+      db
+    );
+    expect(negative.ok).toBe(false);
+  });
+
+  it('applies preset unit prices on new invoices without changing stored presets when the user types', () => {
+    const presets = [
+      { description: 'Weekly clean', unit_price_cents: 10000 },
+      { description: 'Deep clean', unit_price_cents: 20000 },
+    ];
+    const excl = formatPresetUnitPriceField(10000, false, 10);
+    expect(excl).toBe('100.00');
+    const inc = formatPresetUnitPriceField(10000, true, 10);
+    expect(inc).toBe('110.00');
+    expect(
+      nextInvoiceLineUnitPrice('', '', 'Weekly clean', [], presets, false, 10)
+    ).toBe('100.00');
+    expect(
+      nextInvoiceLineUnitPrice('99.00', 'Weekly clean', 'Deep clean', presets, presets, false, 10)
+    ).toBe('99.00');
+    expect(
+      nextInvoiceLineUnitPrice('100.00', 'Weekly clean', 'Deep clean', presets, presets, false, 10)
+    ).toBe('200.00');
+    expect(normalizeAccountDescriptionPresets(['Legacy text']).ok).toBe(true);
+    expect(lineUnitPriceMatchesPresetAnyMode('100.00', 'Weekly clean', presets, 10)).toBe(true);
+    expect(lineUnitPriceMatchesPresetAnyMode('110.00', 'Weekly clean', presets, 10)).toBe(true);
+    expect(lineUnitPriceMatchesPresetAnyMode('99.00', 'Weekly clean', presets, 10)).toBe(false);
   });
 });

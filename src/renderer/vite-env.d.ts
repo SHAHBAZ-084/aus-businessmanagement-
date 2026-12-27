@@ -177,6 +177,13 @@ interface WindowApi {
     hold: (no: number) => Promise<OkResult<{ job?: Job }>>;
     resume: (no: number) => Promise<OkResult<{ job?: Job }>>;
     cancel: (no: number, reason: string) => Promise<OkResult<{ job?: Job; warning?: string }>>;
+    assessDelete: (
+      no: number
+    ) => Promise<{ can_delete: boolean; links: string[]; message: string | null }>;
+    delete: (
+      no: number,
+      typedJobNo: string
+    ) => Promise<OkResult<{ links?: string[]; suggest_cancel?: boolean }>>;
     saveTemplate: (input: Record<string, unknown>) => Promise<OkResult<{ id?: number }>>;
     copyTemplate: (id: number) => Promise<OkResult<{ id?: number }>>;
     archiveTemplate: (id: number) => Promise<OkResult>;

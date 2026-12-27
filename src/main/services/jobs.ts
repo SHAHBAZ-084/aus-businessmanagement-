@@ -19,6 +19,20 @@ import { getAllSettings, nextCounter } from './settings';
 import { getEffectiveTaxRate } from './tax';
 import { isNegativeTypedValue, negativeCustomFieldError } from '../../shared/nonNegative';
 import { parseJobSnapshot } from '../../shared/jobTemplates';
+import { parseInspectionSnapshot } from '../../shared/inspections';
+import { normalizeJobDropdownStored } from '../../shared/jobFormAccess';
+
+function allocateJobNumber(db: Database.Database): number {
+  for (let attempt = 0; attempt < 10_000; attempt++) {
+    const no = nextCounter('next_job_no', db);
+    const inJobs = db.prepare('SELECT 1 AS x FROM jobs WHERE job_no = ?').get(no);
+    const retired = db
+      .prepare('SELECT 1 AS x FROM retired_job_numbers WHERE job_no = ?')
+      .get(no);
+    if (!inJobs && !retired) return no;
+  }
+  throw new Error('Could not allocate job number');
+}
 
 const JOB_LIST_COLS = `j.job_no, j.business_id, j.summary, j.description, j.property_id, j.client_id,
   j.assigned_contact_id, j.created_at, j.created_at AS created_date, j.due_date, j.due_time, j.status, j.priority,
@@ -300,8 +314,8 @@ function createLinkedTask(
     jobNo: number;
     businessId: number;
     summary: string;
-    propertyId: number;
-    clientId: number;
+    propertyId: number | null;
+    clientId: number | null;
     assigneeId: number;
     dueDate: string;
     dueTime?: string;
@@ -341,8 +355,8 @@ function syncLinkedTask(jobNo: number, db: Database.Database): void {
     .get(jobNo) as
     | {
         summary: string;
-        property_id: number;
-        client_id: number;
+        property_id: number | null;
+        client_id: number | null;
         assigned_contact_id: number | null;
         due_date: string | null;
         due_time: string;
@@ -397,7 +411,8 @@ function syncLinkedTask(jobNo: number, db: Database.Database): void {
 
 export function createJob(
   input: {
-    property_id: number;
+    business_id?: number;
+    property_id?: number | null;
     assigned_contact_id?: number | null;
     due_date?: string | null;
     due_time?: string | null;
@@ -420,24 +435,34 @@ export function createJob(
   db: Database.Database = getDb()
 ): { ok: boolean; error?: string; job?: Job; warnings?: string[] } {
   const summary = (input.summary || '').trim();
-  if (!input.property_id) {
-    return { ok: false, error: 'Choose a property' };
-  }
   const access =
-    input.access === undefined || input.access === null ? 'Client' : String(input.access).trim();
+    input.access === undefined || input.access === null
+      ? ''
+      : normalizeJobDropdownStored(String(input.access));
   const reportedBy =
     input.reported_by === undefined || input.reported_by === null
-      ? 'Client'
-      : String(input.reported_by).trim();
-  if (!access || !reportedBy) {
-    return { ok: false, error: 'Choose access and who reported the job' };
+      ? ''
+      : normalizeJobDropdownStored(String(input.reported_by));
+  const propertyId = input.property_id ? Number(input.property_id) : null;
+  let businessId = Number(input.business_id || 0);
+  let clientId: number | null = null;
+  if (propertyId) {
+    const prop = db
+      .prepare('SELECT id, business_id, owner_contact_id FROM properties WHERE id = ?')
+      .get(propertyId) as
+      | { id: number; business_id: number; owner_contact_id: number }
+      | undefined;
+    if (!prop) return { ok: false, error: 'Property not found' };
+    businessId = prop.business_id;
+    clientId = prop.owner_contact_id;
+  } else if (!businessId) {
+    return { ok: false, error: 'Business not set' };
+  } else {
+    const biz = db.prepare('SELECT id FROM businesses WHERE id = ?').get(businessId) as
+      | { id: number }
+      | undefined;
+    if (!biz) return { ok: false, error: 'Business not found' };
   }
-  const prop = db
-    .prepare('SELECT id, business_id, owner_contact_id FROM properties WHERE id = ?')
-    .get(input.property_id) as
-    | { id: number; business_id: number; owner_contact_id: number }
-    | undefined;
-  if (!prop) return { ok: false, error: 'Choose a property' };
   const dueTimeNorm = normalizeJobDueTime(input.due_date, input.due_time);
   if (!dueTimeNorm.ok) return { ok: false, error: dueTimeNorm.error };
 
@@ -496,7 +521,7 @@ export function createJob(
   }
 
   const jobNo = db.transaction(() => {
-    const no = nextCounter('next_job_no', db);
+    const no = allocateJobNumber(db);
     db.prepare(
       `INSERT INTO jobs
        (job_no, business_id, summary, description, property_id, client_id, assigned_contact_id,
@@ -506,11 +531,11 @@ export function createJob(
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?, ?, '', ?, ?, ?, ?, ?)`
     ).run(
       no,
-      prop.business_id,
+      businessId,
       summary,
       input.description || '',
-      prop.id,
-      prop.owner_contact_id,
+      propertyId,
+      clientId,
       input.assigned_contact_id || null,
       input.due_date || null,
       dueTimeNorm.dueTime,
@@ -535,10 +560,10 @@ export function createJob(
       createLinkedTask(
         {
           jobNo: no,
-          businessId: prop.business_id,
+          businessId,
           summary,
-          propertyId: prop.id,
-          clientId: prop.owner_contact_id,
+          propertyId,
+          clientId,
           assigneeId: input.assigned_contact_id,
           dueDate: input.due_date || getTodayISO(),
           dueTime: dueTimeNorm.dueTime,
@@ -556,7 +581,7 @@ export function createJob(
         insPhoto.run(no, fullPath, kind);
       });
     }
-    addAudit(`Admin created job #${no}`, prop.business_id, db);
+    addAudit(`Admin created job #${no}`, businessId, db);
     return no;
   }).immediate();
 
@@ -686,6 +711,20 @@ export function advanceJob(
 
   if (job.status === 4) {
     const quoteNeeded = Number(job.quote_needed ?? 1) === 1;
+    if (!quoteNeeded && !payload.no_charge) {
+      if (!job.client_id || !job.property_id) {
+        return {
+          ok: false,
+          error: 'Set a property on this job before creating an invoice',
+        };
+      }
+    }
+    if (quoteNeeded && (!job.client_id || !job.property_id)) {
+      return {
+        ok: false,
+        error: 'Set a property on this job before creating an invoice',
+      };
+    }
     if (!quoteNeeded && payload.no_charge) {
       db.prepare('UPDATE jobs SET status = 5 WHERE job_no = ?').run(jobNo);
       addAudit(`Job "${job.summary}": ${fromStatus} -> ${JOB_STATUSES[5]}`, job.business_id, db);
@@ -1232,7 +1271,7 @@ export function updateJob(
   input: {
     summary?: string;
     description?: string;
-    property_id?: number;
+    property_id?: number | null;
     priority?: string;
     reported_by?: string;
     access?: string;
@@ -1252,9 +1291,14 @@ export function updateJob(
   if (!job) return { ok: false, error: 'Job not found' };
   if (job.status === 5 || job.status === 7) return { ok: false, error: 'This job is closed' };
   const summary = (input.summary ?? job.summary ?? '').trim();
-  const access = (input.access ?? job.access).trim();
-  const reportedBy = (input.reported_by ?? job.reported_by).trim();
-  if (!access || !reportedBy) return { ok: false, error: 'Choose access and who reported the job' };
+  const access =
+    input.access === undefined
+      ? normalizeJobDropdownStored(job.access)
+      : normalizeJobDropdownStored(input.access);
+  const reportedBy =
+    input.reported_by === undefined
+      ? normalizeJobDropdownStored(job.reported_by)
+      : normalizeJobDropdownStored(input.reported_by);
   if (input.estimated_hours != null && (isNegativeTypedValue(input.estimated_hours) || Number(input.estimated_hours) < 0)) {
     return { ok: false, error: 'Estimated hours must be 0 or more' };
   }
@@ -1263,11 +1307,22 @@ export function updateJob(
     const fieldError = negativeCustomFieldError(snap.custom_fields, snap.values);
     if (fieldError) return { ok: false, error: fieldError };
   }
-  const propertyId = input.property_id ?? job.property_id;
-  const prop = db
-    .prepare('SELECT id, owner_contact_id FROM properties WHERE id = ?')
-    .get(propertyId) as { id: number; owner_contact_id: number } | undefined;
-  if (!prop) return { ok: false, error: 'Choose a property' };
+  const propertyId =
+    input.property_id !== undefined
+      ? input.property_id
+        ? Number(input.property_id)
+        : null
+      : job.property_id;
+  let clientId: number | null = null;
+  let resolvedPropertyId: number | null = propertyId;
+  if (propertyId) {
+    const prop = db
+      .prepare('SELECT id, owner_contact_id FROM properties WHERE id = ?')
+      .get(propertyId) as { id: number; owner_contact_id: number } | undefined;
+    if (!prop) return { ok: false, error: 'Property not found' };
+    clientId = prop.owner_contact_id;
+    resolvedPropertyId = prop.id;
+  }
   const assigned =
     input.assigned_contact_id === undefined ? job.assigned_contact_id : input.assigned_contact_id;
   const nextDueDate = input.due_date === undefined ? job.due_date : input.due_date;
@@ -1286,8 +1341,8 @@ export function updateJob(
     ).run(
       summary,
       input.description ?? job.description,
-      prop.id,
-      prop.owner_contact_id,
+      resolvedPropertyId,
+      clientId,
       input.priority || job.priority,
       reportedBy,
       access,
@@ -1437,4 +1492,157 @@ export function openJobPhoto(
   if (!SAFE_JOB_PHOTO.has(ext)) return { ok: false, error: 'This file type cannot be opened' };
   if (!fs.existsSync(row.file_path)) return { ok: false, error: 'Photo is missing' };
   return { ok: true, path: row.file_path };
+}
+
+export function collectJobDeleteLinks(
+  jobNo: number,
+  db: Database.Database = getDb()
+): string[] {
+  const links: string[] = [];
+  const invoices = db
+    .prepare(
+      `SELECT number FROM invoices WHERE job_no = ? ORDER BY id ASC`
+    )
+    .all(jobNo) as Array<{ number: string }>;
+  for (const inv of invoices) {
+    links.push(`Invoice ${inv.number}`);
+  }
+  const bills = db
+    .prepare(`SELECT bill_no FROM bills WHERE job_no = ? ORDER BY bill_no ASC`)
+    .all(jobNo) as Array<{ bill_no: number }>;
+  for (const b of bills) {
+    links.push(`Bill #${b.bill_no}`);
+  }
+  const tasks = db
+    .prepare(
+      `SELECT task_no, kind FROM tasks WHERE job_no = ? ORDER BY task_no ASC`
+    )
+    .all(jobNo) as Array<{ task_no: number; kind: string }>;
+  for (const t of tasks) {
+    links.push(t.kind === 'inspection' ? `Inspection task #${t.task_no}` : `Task #${t.task_no}`);
+  }
+  const jobRow = db
+    .prepare(
+      `SELECT inspection_task_no FROM jobs WHERE job_no = ?`
+    )
+    .get(jobNo) as { inspection_task_no: number | null } | undefined;
+  if (jobRow?.inspection_task_no) {
+    links.push(`Inspection #${jobRow.inspection_task_no} (created this job)`);
+  }
+  const txnViaInvoice = db
+    .prepare(
+      `SELECT DISTINCT t.audit_no, t.type
+       FROM transactions t
+       INNER JOIN invoices i ON i.id = t.invoice_id
+       WHERE i.job_no = ?
+       ORDER BY t.audit_no ASC`
+    )
+    .all(jobNo) as Array<{ audit_no: number; type: string }>;
+  for (const t of txnViaInvoice) {
+    links.push(`Transaction #${t.audit_no} (${t.type})`);
+  }
+  const txnViaBill = db
+    .prepare(
+      `SELECT DISTINCT t.audit_no, t.type
+       FROM transactions t
+       INNER JOIN bills b ON b.bill_no = t.bill_no
+       WHERE b.job_no = ?
+       ORDER BY t.audit_no ASC`
+    )
+    .all(jobNo) as Array<{ audit_no: number; type: string }>;
+  for (const t of txnViaBill) {
+    links.push(`Transaction #${t.audit_no} (${t.type})`);
+  }
+  const inspections = db
+    .prepare(
+      `SELECT task_no, template_snapshot_json FROM tasks WHERE kind = 'inspection'`
+    )
+    .all() as Array<{ task_no: number; template_snapshot_json: string }>;
+  for (const insp of inspections) {
+    try {
+      const snap = parseInspectionSnapshot(insp.template_snapshot_json);
+      for (const item of snap.checklist || []) {
+        if (Number(item.job_no) === jobNo) {
+          links.push(`Inspection #${insp.task_no} (item links this job)`);
+          break;
+        }
+      }
+    } catch {
+      // ignore bad snapshot
+    }
+  }
+  return links;
+}
+
+export function assessJobDelete(
+  jobNo: number,
+  db: Database.Database = getDb()
+): { can_delete: boolean; links: string[]; message: string | null } {
+  const job = getJob(jobNo, db);
+  if (!job) {
+    return { can_delete: false, links: [], message: 'Job not found' };
+  }
+  const links = collectJobDeleteLinks(jobNo, db);
+  const unique = [...new Set(links)];
+  if (unique.length) {
+    return {
+      can_delete: false,
+      links: unique,
+      message:
+        'This job is linked to other records. Use Cancel job to close it instead of deleting.',
+    };
+  }
+  return { can_delete: true, links: [], message: null };
+}
+
+export function deleteJob(
+  jobNo: number,
+  typedJobNo: string,
+  db: Database.Database = getDb()
+): {
+  ok: boolean;
+  error?: string;
+  links?: string[];
+  suggest_cancel?: boolean;
+} {
+  const job = getJob(jobNo, db);
+  if (!job) return { ok: false, error: 'Job not found' };
+  if (String(typedJobNo).trim() !== String(jobNo)) {
+    return { ok: false, error: 'Job number does not match' };
+  }
+  const assessment = assessJobDelete(jobNo, db);
+  if (!assessment.can_delete) {
+    return {
+      ok: false,
+      error: assessment.message || 'This job cannot be deleted',
+      links: assessment.links,
+      suggest_cancel: true,
+    };
+  }
+  const photoPaths = (
+    db.prepare('SELECT file_path FROM job_photos WHERE job_no = ?').all(jobNo) as Array<{
+      file_path: string;
+    }>
+  ).map((p) => p.file_path);
+  const summary = job.summary || '';
+  const quote = formatMoney(job.quote_total_cents || 0);
+
+  db.transaction(() => {
+    db.prepare('INSERT OR IGNORE INTO retired_job_numbers (job_no) VALUES (?)').run(jobNo);
+    db.prepare('DELETE FROM jobs WHERE job_no = ?').run(jobNo);
+    addAudit(
+      `Admin deleted job #${jobNo} "${summary}" (quote ${quote})`,
+      job.business_id,
+      db
+    );
+  })();
+
+  for (const fp of photoPaths) {
+    try {
+      if (fs.existsSync(fp)) fs.unlinkSync(fp);
+    } catch {
+      // best-effort file cleanup
+    }
+  }
+  return { ok: true };
 }

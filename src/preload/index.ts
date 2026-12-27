@@ -113,6 +113,9 @@ const api = {
     hold: (no: number) => ipcRenderer.invoke('jobs:hold', no),
     resume: (no: number) => ipcRenderer.invoke('jobs:resume', no),
     cancel: (no: number, reason: string) => ipcRenderer.invoke('jobs:cancel', no, reason),
+    assessDelete: (no: number) => ipcRenderer.invoke('jobs:assessDelete', no),
+    delete: (no: number, typedJobNo: string) =>
+      ipcRenderer.invoke('jobs:delete', no, typedJobNo),
     saveTemplate: (input: Record<string, unknown>) => ipcRenderer.invoke('jobs:saveTemplate', input),
     copyTemplate: (id: number) => ipcRenderer.invoke('jobs:copyTemplate', id),
     archiveTemplate: (id: number) => ipcRenderer.invoke('jobs:archiveTemplate', id),

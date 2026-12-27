@@ -2,11 +2,11 @@ import fs from 'fs';
 import path from 'path';
 import Database from 'better-sqlite3';
 import { getDb, getSubFilesDir } from '../db';
-import { ChartAccount, Fee, TemplateRecord } from '../../shared/types';
+import { ChartAccount, ChartAccountDescriptionPreset, Fee, TemplateRecord } from '../../shared/types';
 import { getTodayISO } from '../../shared/calc';
 import { addAudit } from './audit';
 import { isNegativeTypedValue } from '../../shared/nonNegative';
-import { normalizeAccountDescriptions } from '../../shared/invoicePresets';
+import { normalizeAccountDescriptionPresets } from '../../shared/invoicePresets';
 
 function feeSelectSql(): string {
   return `SELECT f.id, f.business_id, f.name, f.charging, f.type, f.value_cents, f.price_mode,
@@ -121,19 +121,26 @@ export function removeFee(
 function descriptionsByAccount(
   businessId: number,
   db: Database.Database
-): Map<number, string[]> {
+): Map<number, ChartAccountDescriptionPreset[]> {
   const rows = db
     .prepare(
-      `SELECT account_id, description
+      `SELECT account_id, description, unit_price_cents
        FROM chart_account_descriptions
        WHERE business_id = ?
        ORDER BY sort ASC, id ASC`
     )
-    .all(businessId) as Array<{ account_id: number; description: string }>;
-  const map = new Map<number, string[]>();
+    .all(businessId) as Array<{
+    account_id: number;
+    description: string;
+    unit_price_cents: number | null;
+  }>;
+  const map = new Map<number, ChartAccountDescriptionPreset[]>();
   for (const row of rows) {
     const list = map.get(row.account_id) || [];
-    list.push(row.description);
+    list.push({
+      description: row.description,
+      unit_price_cents: row.unit_price_cents == null ? null : Number(row.unit_price_cents),
+    });
     map.set(row.account_id, list);
   }
   return map;
@@ -142,7 +149,7 @@ function descriptionsByAccount(
 function replaceAccountDescriptions(
   businessId: number,
   accountId: number,
-  descriptions: string[],
+  presets: ChartAccountDescriptionPreset[],
   db: Database.Database
 ): void {
   db.prepare('DELETE FROM chart_account_descriptions WHERE account_id = ? AND business_id = ?').run(
@@ -150,11 +157,17 @@ function replaceAccountDescriptions(
     businessId
   );
   const insert = db.prepare(
-    `INSERT INTO chart_account_descriptions (business_id, account_id, description, sort)
-     VALUES (?, ?, ?, ?)`
+    `INSERT INTO chart_account_descriptions (business_id, account_id, description, sort, unit_price_cents)
+     VALUES (?, ?, ?, ?, ?)`
   );
-  descriptions.forEach((description, index) => {
-    insert.run(businessId, accountId, description, index);
+  presets.forEach((preset, index) => {
+    insert.run(
+      businessId,
+      accountId,
+      preset.description,
+      index,
+      preset.unit_price_cents
+    );
   });
 }
 
@@ -165,21 +178,37 @@ export function listChartAccounts(
   const rows = db
     .prepare('SELECT * FROM chart_accounts WHERE business_id = ? ORDER BY number ASC, id ASC')
     .all(businessId) as ChartAccount[];
-  const descriptions = descriptionsByAccount(businessId, db);
-  return rows.map((row) => ({ ...row, descriptions: descriptions.get(row.id) || [] }));
+  const presetMap = descriptionsByAccount(businessId, db);
+  return rows.map((row) => {
+    const description_presets = presetMap.get(row.id) || [];
+    return {
+      ...row,
+      description_presets,
+      descriptions: description_presets.map((p) => p.description),
+    };
+  });
 }
 
 export function saveChartAccount(
-  input: Partial<ChartAccount> & { business_id: number; descriptions?: string[] },
+  input: Partial<ChartAccount> & {
+    business_id: number;
+    descriptions?: string[];
+    description_presets?: ChartAccountDescriptionPreset[];
+  },
   db: Database.Database = getDb()
 ): { ok: boolean; error?: string; account?: ChartAccount } {
   const name = (input.name || '').trim();
   if (!name) return { ok: false, error: 'Type an account name' };
-  const presets =
-    input.descriptions === undefined
-      ? null
-      : normalizeAccountDescriptions(input.descriptions);
-  if (presets && !presets.ok) return { ok: false, error: presets.error };
+  let presetPayload: ChartAccountDescriptionPreset[] | null = null;
+  if (input.description_presets !== undefined) {
+    const normalized = normalizeAccountDescriptionPresets(input.description_presets);
+    if (!normalized.ok) return { ok: false, error: normalized.error };
+    presetPayload = normalized.presets;
+  } else if (input.descriptions !== undefined) {
+    const normalized = normalizeAccountDescriptionPresets(input.descriptions);
+    if (!normalized.ok) return { ok: false, error: normalized.error };
+    presetPayload = normalized.presets;
+  }
   const number = Number(input.number || 0);
   const type = input.type || 'Expense';
   const taxMode = input.tax_mode || 'Inclusive';
@@ -232,7 +261,7 @@ export function saveChartAccount(
          WHERE business_id = ? AND (chart_account_id = ? OR chart_account = ?)`
       ).run(name, input.business_id, input.id, previous.name);
     }
-    if (presets) replaceAccountDescriptions(input.business_id, input.id, presets.descriptions, db);
+    if (presetPayload) replaceAccountDescriptions(input.business_id, input.id, presetPayload, db);
     addAudit(`Admin updated account ${name}`, input.business_id, db);
     const account = listChartAccounts(input.business_id, db).find((row) => row.id === input.id);
     return { ok: true, account };
@@ -245,7 +274,7 @@ export function saveChartAccount(
     )
     .run(input.business_id, number, name, type, taxMode, category, hidden, description, mnemonic);
   const newId = Number(res.lastInsertRowid);
-  if (presets) replaceAccountDescriptions(input.business_id, newId, presets.descriptions, db);
+  if (presetPayload) replaceAccountDescriptions(input.business_id, newId, presetPayload, db);
   addAudit(`Admin added account ${name}`, input.business_id, db);
   const account = listChartAccounts(input.business_id, db).find((row) => row.id === newId);
   return { ok: true, account };

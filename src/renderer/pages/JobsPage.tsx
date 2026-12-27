@@ -15,7 +15,6 @@ import { NonNegativeInput } from '../components/NonNegativeInput';
 import {
   buildJobSnapshot,
   emptyFieldValues,
-  missingRequiredFields,
   normalizeChecklist,
   normalizeCustomFields,
   parseJobSnapshot,
@@ -89,6 +88,14 @@ export function JobsPage() {
     estimated_hours: '',
   });
   const [form, setForm] = useState<JobFormState>(emptyForm);
+  const [editError, setEditError] = useState('');
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteJobNo, setDeleteJobNo] = useState(0);
+  const [deleteJobSummary, setDeleteJobSummary] = useState('');
+  const [deleteTyped, setDeleteTyped] = useState('');
+  const [deleteError, setDeleteError] = useState('');
+  const [deleteLinks, setDeleteLinks] = useState<string[]>([]);
+  const [deleteBlocked, setDeleteBlocked] = useState(false);
 
   const tab = tabs.jb || 'Active';
   const biz = businesses.find((b) => b.id === activeBusinessId);
@@ -180,13 +187,9 @@ export function JobsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- open once from inspection link
   }, [openJobNo]);
 
-  const startEdit = async () => {
-    if (!activeJob) return;
-    const j = await window.api.jobs.get(activeJob.job_no);
-    if (!j) return;
-    setActiveJob(j);
+  const populateEditForm = (j: Job) => {
     setForm({
-      property_id: j.property_id,
+      property_id: j.property_id || 0,
       assigned_contact_id: j.assigned_contact_id,
       start_date: j.start_date || '',
       due_date: j.due_date || '',
@@ -205,12 +208,115 @@ export function JobsPage() {
     setCustomFields(snap.custom_fields);
     setFieldValues(snap.values);
     setChecklist(snap.checklist);
+  };
+
+  const startEdit = async () => {
+    if (!activeJob) return;
+    setEditError('');
+    const j = await window.api.jobs.get(activeJob.job_no);
+    if (!j) {
+      setEditError('Job not found');
+      return;
+    }
+    if (j.status === 5 || j.status === 7) {
+      setEditError('This job is closed');
+      return;
+    }
+    setActiveJob(j);
+    populateEditForm(j);
     setQuoteEditOpen(false);
     setEditOpen(true);
   };
 
+  const startEditFromList = async (jobNo: number, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setEditError('');
+    try {
+      const j = await window.api.jobs.get(jobNo);
+      if (!j) {
+        setEditError('Job not found');
+        return;
+      }
+      if (j.status === 5 || j.status === 7) {
+        setEditError('This job is closed');
+        return;
+      }
+      setActiveJob(j);
+      populateEditForm(j);
+      setQuoteEditOpen(false);
+      setEditOpen(true);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Could not open job');
+    }
+  };
+
+  const openDeleteDialog = async (jobNo: number, summary: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setDeleteError('');
+    setDeleteLinks([]);
+    setDeleteTyped('');
+    setDeleteJobNo(jobNo);
+    setDeleteJobSummary(summary);
+    try {
+      const assessment = await window.api.jobs.assessDelete(jobNo);
+      setDeleteBlocked(!assessment.can_delete);
+      setDeleteLinks(assessment.links);
+      if (!assessment.can_delete && assessment.message) {
+        setDeleteError(assessment.message);
+      }
+      setDeleteOpen(true);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Could not check job');
+      setDeleteOpen(true);
+    }
+  };
+
+  const confirmDeleteJob = async () => {
+    if (!deleteJobNo) return;
+    setDeleteError('');
+    try {
+      const res = await window.api.jobs.delete(deleteJobNo, deleteTyped.trim());
+      if (!res.ok) {
+        if (res.error?.includes('Admin sign in')) {
+          const pwd = window.prompt('Admin password required to delete a job');
+          if (!pwd) {
+            setDeleteError('Admin sign in required');
+            return;
+          }
+          const login = await window.api.auth.adminLogin(pwd);
+          if (!login.ok) {
+            setDeleteError('Wrong admin password');
+            return;
+          }
+          const retry = await window.api.jobs.delete(deleteJobNo, deleteTyped.trim());
+          if (!retry.ok) {
+            setDeleteError(retry.error || 'Could not delete job');
+            if (retry.links?.length) setDeleteLinks(retry.links);
+            return;
+          }
+        } else {
+          setDeleteError(res.error || 'Could not delete job');
+          if (res.links?.length) setDeleteLinks(res.links);
+          return;
+        }
+      }
+      setDeleteOpen(false);
+      setActiveJob(null);
+      bumpRefresh();
+      showToast(`Job #${deleteJobNo} deleted`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not delete job';
+      if (/Admin sign in/i.test(msg)) {
+        setDeleteError('Admin sign in required. Open Admin and sign in, then try again.');
+      } else {
+        setDeleteError(msg);
+      }
+    }
+  };
+
   const closeEdit = () => {
     setEditOpen(false);
+    setEditError('');
     if (activeJob) {
       const snap = parseJobSnapshot(activeJob.template_snapshot_json);
       setCustomFields(snap.custom_fields);
@@ -259,22 +365,10 @@ export function JobsPage() {
 
   const saveEdit = async () => {
     if (!activeJob) return;
-    if (!form.property_id) {
-      showToast('Choose a property');
-      return;
-    }
-    if (!form.access.trim() || !form.reported_by.trim()) {
-      showToast('Choose access and who reported the job');
-      return;
-    }
-    const requiredError = missingRequiredFields(customFields, fieldValues);
-    if (requiredError) {
-      showToast(requiredError);
-      return;
-    }
     const snap = parseJobSnapshot(activeJob.template_snapshot_json);
     const res = await window.api.jobs.update(activeJob.job_no, {
       ...form,
+      property_id: form.property_id || null,
       estimated_hours: Number(form.estimated_hours || 0),
       quote_needed: form.quote_needed ? 1 : 0,
       template_snapshot_json: JSON.stringify(
@@ -291,7 +385,7 @@ export function JobsPage() {
       ),
     });
     if (!res.ok) {
-      showToast(res.error || 'Could not save job');
+      setEditError(res.error || 'Could not save job');
       return;
     }
     if (res.warnings?.length) showToast(res.warnings.join(' '));
@@ -382,22 +476,11 @@ export function JobsPage() {
   };
 
   const createJob = async (andOpen = false) => {
-    if (!form.property_id) {
-      showToast('Choose a property');
-      return;
-    }
-    if (!form.access.trim() || !form.reported_by.trim()) {
-      showToast('Choose access and who reported the job');
-      return;
-    }
-    const requiredError = missingRequiredFields(customFields, fieldValues);
-    if (requiredError) {
-      showToast(requiredError);
-      return;
-    }
     const selected = presets.find((p) => p.id === selectedPreset);
     const res = await window.api.jobs.create({
       ...form,
+      business_id: activeBusinessId,
+      property_id: form.property_id || null,
       estimated_hours: Number(form.estimated_hours || 0),
       quote_needed: form.quote_needed ? 1 : 0,
       template_id: selectedPreset || null,
@@ -624,6 +707,7 @@ export function JobsPage() {
               'Priority',
               'Status',
               '>Quote',
+              '',
             ]}
             rows={filtered.map((j) => ({
               key: j.job_no,
@@ -638,6 +722,28 @@ export function JobsPage() {
                 <Pill key="p" label={j.priority} />,
                 <Pill key="s" label={JOB_STATUSES[j.status] || 'Unknown'} />,
                 j.quote_total_cents ? formatMoney(j.quote_total_cents) : '–',
+                <span key="acts" style={{ display: 'flex', gap: 4 }} onClick={(e) => e.stopPropagation()}>
+                  {j.status !== 5 && j.status !== 7 ? (
+                    <>
+                      <button
+                        type="button"
+                        className="b ol"
+                        onClick={(e) => void startEditFromList(j.job_no, e)}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="b ol"
+                        onClick={(e) => void openDeleteDialog(j.job_no, j.summary || '', e)}
+                      >
+                        Delete
+                      </button>
+                    </>
+                  ) : (
+                    <span className="mu">–</span>
+                  )}
+                </span>,
               ],
             }))}
           />
@@ -724,6 +830,11 @@ export function JobsPage() {
             </>
           }
         >
+          {editError ? (
+            <p className="or2" role="alert" style={{ marginTop: 0 }}>
+              {editError}
+            </p>
+          ) : null}
           <JobFormFields
             form={form}
             setForm={setForm}
@@ -737,6 +848,86 @@ export function JobsPage() {
             checklist={checklist}
             setChecklist={setChecklist}
           />
+        </Modal>
+      ) : null}
+
+      {editError && !editOpen ? (
+        <p className="or2" role="alert" style={{ margin: '8px 0' }}>
+          {editError}
+        </p>
+      ) : null}
+
+      {deleteOpen ? (
+        <Modal
+          title={deleteBlocked ? `Cannot delete job #${deleteJobNo}` : `Delete job #${deleteJobNo}`}
+          onClose={() => {
+            setDeleteOpen(false);
+            setDeleteError('');
+            setDeleteLinks([]);
+          }}
+          width={520}
+          footer={
+            deleteBlocked ? (
+              <button type="button" className="b ol" onClick={() => setDeleteOpen(false)}>
+                Close
+              </button>
+            ) : (
+              <>
+                <button type="button" className="b ol" onClick={() => setDeleteOpen(false)}>
+                  Cancel
+                </button>
+                <button type="button" className="b bl" onClick={() => void confirmDeleteJob()}>
+                  Delete job
+                </button>
+              </>
+            )
+          }
+        >
+          {deleteBlocked ? (
+            <>
+              <p>{deleteError || 'This job cannot be deleted.'}</p>
+              {deleteLinks.length ? (
+                <ul style={{ margin: '8px 0', paddingLeft: 20 }}>
+                  {deleteLinks.map((link) => (
+                    <li key={link}>{link}</li>
+                  ))}
+                </ul>
+              ) : null}
+              <p className="mu">
+                Use <b>Cancel job</b> on the job detail screen to close the job without removing
+                linked records.
+              </p>
+            </>
+          ) : (
+            <>
+              <p>
+                Delete job #{deleteJobNo}
+                {deleteJobSummary ? ` – ${deleteJobSummary}` : ''}? Job photos will be removed.
+                This cannot be undone and the job number will not be reused.
+              </p>
+              <FieldRow label="Type job number to confirm">
+                <input
+                  className="in"
+                  aria-label="Confirm job number"
+                  value={deleteTyped}
+                  onChange={(e) => setDeleteTyped(e.target.value)}
+                  placeholder={String(deleteJobNo)}
+                />
+              </FieldRow>
+              {deleteError ? (
+                <p className="or2" role="alert">
+                  {deleteError}
+                </p>
+              ) : null}
+              {deleteLinks.length ? (
+                <ul className="or2" style={{ paddingLeft: 20 }}>
+                  {deleteLinks.map((link) => (
+                    <li key={link}>{link}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </>
+          )}
         </Modal>
       ) : null}
 
@@ -778,11 +969,11 @@ export function JobsPage() {
             <tbody>
               <tr>
                 <td>Property</td>
-                <td>{activeJob.property_address}</td>
+                <td>{activeJob.property_address || '–'}</td>
               </tr>
               <tr>
                 <td>Client</td>
-                <td>{activeJob.client_name}</td>
+                <td>{activeJob.client_name || '–'}</td>
               </tr>
               <tr>
                 <td>Priority</td>
@@ -924,6 +1115,15 @@ export function JobsPage() {
             <div className="row" style={{ marginBottom: 8 }}>
               <button type="button" className="b ol" onClick={() => void startEdit()}>
                 Edit
+              </button>
+              <button
+                type="button"
+                className="b ol"
+                onClick={() =>
+                  void openDeleteDialog(activeJob.job_no, activeJob.summary || '')
+                }
+              >
+                Delete
               </button>
               {activeJob.status === 6 ? (
                 <button

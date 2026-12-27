@@ -1087,6 +1087,8 @@ export function runCustomReport(
       .all(businessId) as Array<Record<string, unknown>>;
     rawRows.forEach((r) => {
       r.Summary = String(r.Summary || '–');
+      r.Property = String(r.Property || '–').split(',')[0];
+      r.Client = String(r.Client || '–');
       r.Status = JOB_STATUSES[Number(r.StatusCode)];
       r.Due = formatJobDue(String(r.Due || ''), String(r.DueTime || ''));
       delete r.DueTime;
