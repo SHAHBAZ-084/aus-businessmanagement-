@@ -1223,45 +1223,11 @@ a.lk,
   border-top-color: transparent;
 }
 
-.pp.ps {
-  font-family: Arial, Helvetica, sans-serif;
-  font-size: 12px;
-  padding: 22px 26px;
-}
-
-.pp.ps .pbx {
-  float: right;
-  width: 46%;
-  background: #f4f4f4;
-  padding: 12px 14px;
-  font-size: 12.5px;
-}
-
-.pp.ps .pbx b {
-  display: block;
-  margin-bottom: 6px;
-  font-size: 13.5px;
-}
-
 .pp .r2 {
   display: flex;
   justify-content: space-between;
   gap: 10px;
   padding: 2px 0;
-}
-
-.pp.ps .pcl {
-  display: flex;
-  justify-content: space-between;
-  gap: 20px;
-  clear: both;
-  padding-top: 14px;
-}
-
-.pp.ps .psm {
-  width: 46%;
-  padding: 0 14px;
-  font-size: 12.5px;
 }
 
 .pp .pt3 {
@@ -1281,7 +1247,8 @@ a.lk,
 
 .pp .pt3 th.h {
   text-align: left;
-  font-size: 15px;
+  font-size: 16px;
+  font-weight: 700;
 }
 
 .pp .pt3 td {

@@ -6,7 +6,8 @@ import { getDb, getSubFilesDir } from '../db';
 import { Business, Contact, Invoice, Payslip } from '../../shared/types';
 // Invoice used when overlaying snapshot party/property onto the live row
 import { formatDateAU, formatDueDate, formatMoney, getTodayISO } from '../../shared/calc';
-import { PRINT_LAYOUT_CSS, renderDocumentHeader } from '../../shared/printLayout';
+import { renderDocumentHeader } from '../../shared/printLayout';
+import { isBuiltInPayslipHtml, wrapPrintHtml } from '../../shared/printHtml';
 import { getBusiness } from './businesses';
 import { getAllSettings } from './settings';
 import { getInvoiceByNumber, getBill } from './accounts';
@@ -23,6 +24,18 @@ import { getPayslip } from './payroll';
 import { getContact } from './contacts';
 import { getInspection, resizeInspectionPhoto } from './inspections';
 import { INSPECTION_REPEAT_LABELS, isInspectionRepeat } from '../../shared/inspections';
+
+const PAYSLIP_CSS = `.pp.ps{font-family:Arial,Helvetica,sans-serif;color:#111;font-size:12px}
+.pp.ps .top{display:flex;justify-content:space-between;align-items:flex-start}
+.pp.ps .left{width:48%}
+.pp.ps .right{width:46%}
+.pp.ps .logo{max-width:180px;max-height:90px;display:block}
+.pp.ps .emp{margin:120px 0 0 40px;line-height:2;font-weight:400}
+.pp.ps .pbx{float:none;width:auto;background:#f4f4f4;padding:14px 16px}
+.pp.ps .pbx b{display:block;font-size:14px;margin-bottom:8px}
+.pp.ps .psm{width:auto;padding:10px 16px}
+.pp.ps .r2{display:flex;justify-content:space-between;gap:12px;line-height:1.9}
+.pp.ps .psm .r2 span:last-child{font-weight:700;text-align:right}`;
 
 function escapeHtml(s: string): string {
   return String(s || '')
@@ -389,7 +402,12 @@ export function renderPayslipHtml(
       : undefined;
   const snap = snapRow?.doc_snapshot_json
     ? (JSON.parse(snapRow.doc_snapshot_json) as {
-        party?: { super_fund?: string | null; member_number?: string | null };
+        party?: {
+          super_fund?: string | null;
+          member_number?: string | null;
+          pay_type_basis?: string | null;
+          pay_rate_cents?: string | null;
+        };
         hide_empty_super?: boolean;
       })
     : null;
@@ -475,7 +493,33 @@ export function renderPayslipHtml(
   const legalUpper = (biz.legal_name || biz.name).toUpperCase();
   const empUpper = (contact?.name || '').toUpperCase();
   const fund = superFund || (hideEmptySuper ? '' : 'NO FUND SUPPLIED');
-  const baseRate = payslip.base_rate_cents || payslip.lines[0]?.rate_cents || 0;
+  const hourlyRate = payslip.base_rate_cents || payslip.lines[0]?.rate_cents || 0;
+  const savedBasis = snap?.party?.pay_type_basis;
+  const savedRate = Number(snap?.party?.pay_rate_cents);
+  const payBasis =
+    savedBasis === 'Salary' || savedBasis === 'Hourly'
+      ? savedBasis
+      : payslip.id <= 0
+        ? emp?.pay_type_basis === 'Salary'
+          ? 'Salary'
+          : 'Hourly'
+        : 'Hourly';
+  const payRateCents =
+    savedBasis === 'Salary' || savedBasis === 'Hourly'
+      ? Number.isFinite(savedRate)
+        ? savedRate
+        : 0
+      : payslip.id <= 0 && payBasis === 'Salary'
+        ? emp?.rate_cents || 0
+        : hourlyRate;
+  const basePayLabel = `${formatMoney(payRateCents)} ${payBasis === 'Salary' ? 'Per Annum' : 'Per Hour'}`;
+  const addressLines = [emp?.address1, emp?.address2]
+    .map((line) => String(line || '').trim())
+    .filter(Boolean);
+  const logoHtml = biz.logo_data_url
+    ? `<img class="logo" src="${biz.logo_data_url}" alt="">`
+    : '';
+  const empHtml = [empUpper, ...addressLines].map((line) => escapeHtml(line)).join('<br>');
 
   const leaveRowsHtml = payslip.leave
     .map((l) => {
@@ -491,37 +535,32 @@ export function renderPayslipHtml(
     })
     .join('');
 
-  return `<div class="pp ps">
-    ${renderDocumentHeader({
-      branch: biz,
-      title: 'PAYSLIP',
-      detail: `${formatDateAU(payslip.period_start)} – ${formatDateAU(payslip.period_end)}`,
-      generatedDate: getTodayISO(),
-    })}
-    <div class="pbx">
-      <b>${escapeHtml(legalUpper)}</b>
-      <div class="r2"><span>ABN:</span><span>${escapeHtml(biz.abn)}</span></div>
-      <div class="r2"><span>Period Starting:</span><span>${formatDateAU(payslip.period_start)}</span></div>
-      <div class="r2"><span>Period Ending:</span><span>${formatDateAU(payslip.period_end)}</span></div>
-      <div class="r2"><span>Date Paid:</span><span>${formatDateAU(payslip.date_paid)}</span></div>
-      <div class="r2"><span>Employee Id:</span><span>${escapeHtml(emp?.employee_no || '')}</span></div>
-    </div>
-    <div class="pcl">
-      <div style="padding-top:42px;font-size:12.5px">
-        ${escapeHtml(empUpper)}<br><br>
-        ${escapeHtml(emp?.address1 || '')}<br><br>
-        ${escapeHtml(emp?.address2 || '')}
+  return `<style>${PAYSLIP_CSS}</style><div class="pp ps">
+    <div class="top">
+      <div class="left">
+        ${logoHtml}
+        <div class="emp">${empHtml}</div>
       </div>
-      <div class="psm">
-        <div class="r2"><span>Job Title:</span><span>${escapeHtml(emp?.role_name || '')}</span></div>
-        <div class="r2"><span>Base Pay Rate:</span><span>${formatMoney(baseRate)}</span></div>
-        <div class="r2"><span>Hours Paid:</span><span>${payslip.hours.toFixed(2)}</span></div>
-        <div class="r2"><span>Gross Earnings:</span><span>${formatMoney(payslip.gross_cents)}</span></div>
-        <div class="r2"><span>Net Payment:</span><span>${formatMoney(payslip.net_cents)}</span></div>
-        <div class="r2"><span>Super Payments:</span><span>${formatMoney(payslip.super_cents)}</span></div>
+      <div class="right">
+        <div class="pbx">
+          <b>${escapeHtml(legalUpper)}</b>
+          <div class="r2"><span>ABN:</span><span>${escapeHtml(biz.abn)}</span></div>
+          <div class="r2"><span>Period Starting:</span><span>${formatDateAU(payslip.period_start)}</span></div>
+          <div class="r2"><span>Period Ending:</span><span>${formatDateAU(payslip.period_end)}</span></div>
+          <div class="r2"><span>Date Paid:</span><span>${formatDateAU(payslip.date_paid)}</span></div>
+          <div class="r2"><span>Employee Id:</span><span>${escapeHtml(emp?.employee_no || '')}</span></div>
+        </div>
+        <div class="psm">
+          <div class="r2"><span>Job Title:</span><span>${escapeHtml(emp?.role_name || '')}</span></div>
+          <div class="r2"><span>Base Pay Rate:</span><span>${escapeHtml(basePayLabel)}</span></div>
+          <div class="r2"><span>Hours Paid:</span><span>${payslip.hours.toFixed(2)}</span></div>
+          <div class="r2"><span>Gross Earnings:</span><span>${formatMoney(payslip.gross_cents)}</span></div>
+          <div class="r2"><span>Net Payment:</span><span>${formatMoney(payslip.net_cents)}</span></div>
+          <div class="r2"><span>Super Payments:</span><span>${formatMoney(payslip.super_cents)}</span></div>
+        </div>
       </div>
     </div>
-    <table class="pt3" style="margin-top:26px">
+    <table class="pt3" style="margin-top:20px">
       <tr><th class="h" style="width:40%">Pay Slip Components</th><th>Hours/Units</th><th>Rate</th><th>This Pay</th><th>Year To Date</th></tr>
       <tr class="bar"><td colspan="5" style="padding:3px"></td></tr>
       <tr class="hh"><td colspan="5">Wages and Earnings</td></tr>
@@ -649,58 +688,6 @@ function renderContactCardHtml(c: Contact, db: Database.Database): string {
   </div>`;
 }
 
-function wrapPrintHtml(innerHtml: string, landscape = false): string {
-  return `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<style>
-  ${PRINT_LAYOUT_CSS}
-  @page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: 14mm 12mm 16mm; }
-  body { margin: 0; font-family: "Nunito Sans", "Segoe UI", Arial, sans-serif; color: #111; background: #fff; }
-  .pp { background: #fff; color: #111; font-size: 13.5px; }
-  .pp .inv-head { display: grid; grid-template-columns: minmax(0, 1fr) max-content; column-gap: 16px; align-items: start; margin: 6px 0 16px; }
-  .pp .inv-head .tt { text-align: center; font-size: 24px; font-weight: 800; margin: 0; padding-top: 6px; }
-  .pp .tt { text-align: center; font-size: 24px; font-weight: 800; margin: 0; }
-  .pp .sb { text-align: center; font-weight: 700; font-size: 12px; margin-top: 4px; }
-  .pp .inv-head .ri { width: max-content; max-width: 48vw; text-align: left; }
-  .pp .ri { flex: 0 0 auto; align-self: flex-start; width: max-content; max-width: 48%; margin: 0 0 0 auto; text-align: left; }
-  .pp .inv-logo { margin: 0 0 8px; display: block; }
-  .pp .inv-logo img { display: block; height: 96px; max-width: 220px; width: auto; object-fit: contain; object-position: left top; }
-  .pp .ri .ri-meta { text-align: left; margin-top: 20px; }
-  .pp .ri .ri-meta > div { text-align: left; white-space: nowrap; }
-  .pp .ri .inv-gap { height: 8px; }
-  .pp .inv-head .inv-to { margin: 0; min-width: 0; text-align: left; line-height: 1.45; overflow-wrap: break-word; }
-  .pp table { width: 100%; border-collapse: collapse; margin: 16px 0; }
-  .pp th { text-align: left; border-bottom: 2px solid #888; padding: 6px 4px; }
-  .pp td { padding: 8px 4px; }
-  .pp .r { text-align: right; }
-  .pp .tot { text-align: right; border-top: 1px solid #888; padding-top: 8px; }
-  .pp .tot-table { width: 100%; border-collapse: collapse; margin: 0 0 8px; }
-  .pp .tot-table td { padding: 6px 4px; border-top: 1px solid #888; vertical-align: baseline; }
-  .pp .tot-table tr:first-child td { border-top: 1px solid #888; }
-  .pp .tot-table td.tot-gap { width: 50%; padding-left: 0; padding-right: 0; }
-  .pp .tot-table tr + tr td.tot-gap { border-top-color: transparent; }
-  .pp.ps { font-family: Arial, Helvetica, sans-serif; font-size: 12px; }
-  .pp.ps .pbx { float: right; width: 46%; background: #f4f4f4; padding: 12px 14px; font-size: 12.5px; }
-  .pp.ps .pbx b { display: block; margin-bottom: 6px; font-size: 13.5px; }
-  .pp .r2 { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; }
-  .pp.ps .pcl { display: flex; justify-content: space-between; gap: 20px; clear: both; padding-top: 14px; }
-  .pp.ps .psm { width: 46%; padding: 0 14px; font-size: 12.5px; }
-  .pp .pt3 { width: 100%; border-collapse: collapse; margin: 14px 0 0; font-size: 12px; }
-  .pp .pt3 th { text-align: right; font-size: 12.5px; padding: 3px 6px; border: 0; font-weight: 700; }
-  .pp .pt3 th.h { text-align: left; font-size: 15px; }
-  .pp .pt3 td { padding: 3px 6px; text-align: right; }
-  .pp .pt3 td:first-child { text-align: left; }
-  .pp .pt3 tr.bar td { background: #f4f4f4; padding: 5px 6px; font-weight: 700; }
-  .pp .pt3 tr.hh td { font-weight: 700; padding-top: 12px; font-size: 13px; }
-  .pp .pt3 tr.nn td { white-space: nowrap; font-size: 10.5px; padding-left: 20px; font-weight: 700; }
-</style>
-</head>
-<body>${innerHtml}</body>
-</html>`;
-}
-
 export function renderInspectionReportHtml(
   taskNo: number,
   db: Database.Database = getDb()
@@ -820,6 +807,7 @@ async function createHiddenPrintWindow(html: string, landscape = false): Promise
 
 export async function printDocumentHtml(html: string): Promise<{ ok: boolean }> {
   const win = await createHiddenPrintWindow(html);
+  const payslip = isBuiltInPayslipHtml(html);
   return new Promise((resolve) => {
     win.webContents.print(
       {
@@ -827,6 +815,7 @@ export async function printDocumentHtml(html: string): Promise<{ ok: boolean }> 
         printBackground: true,
         header: '',
         footer: '',
+        ...(payslip ? { margins: { marginType: 'none' as const } } : {}),
       },
       (success) => {
       win.destroy();
@@ -841,7 +830,13 @@ export async function saveDocumentPdf(
   options?: { landscape?: boolean; pageNumbers?: boolean }
 ): Promise<{ ok: boolean; filePath?: string; canceled?: boolean }> {
   const landscape = Boolean(options?.landscape);
-  const pageNumbers = options?.pageNumbers !== false;
+  const payslip = isBuiltInPayslipHtml(html);
+  const pageNumbers = payslip ? false : options?.pageNumbers !== false;
+  const margins = payslip
+    ? { top: 0, bottom: 0, left: 0, right: 0 }
+    : pageNumbers
+      ? { top: 0.55, bottom: 0.7, left: 0.5, right: 0.5 }
+      : { top: 0.59, bottom: 0.59, left: 0.59, right: 0.59 };
   const res = await dialog.showSaveDialog({
     title: 'Save as PDF',
     defaultPath: suggestedName,
@@ -856,14 +851,13 @@ export async function saveDocumentPdf(
       pageSize: 'A4',
       landscape,
       printBackground: true,
+      preferCSSPageSize: payslip,
       displayHeaderFooter: pageNumbers,
       headerTemplate: '<span></span>',
       footerTemplate: pageNumbers
         ? '<div style="width:100%;font-size:9px;color:#444;text-align:center;padding:0 12mm;"><span class="pageNumber"></span> / <span class="totalPages"></span></div>'
         : '<span></span>',
-      margins: pageNumbers
-        ? { top: 0.55, bottom: 0.7, left: 0.5, right: 0.5 }
-        : { top: 0.59, bottom: 0.59, left: 0.59, right: 0.59 },
+      margins,
     });
     fs.writeFileSync(res.filePath, pdfBuf);
     return { ok: true, filePath: res.filePath };

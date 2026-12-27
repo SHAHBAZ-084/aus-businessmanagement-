@@ -183,6 +183,15 @@ export function buildBillSnapshot(billNo: number, db: Database.Database): DocSna
   };
 }
 
+function payslipHourlyRateCents(payslip: Record<string, unknown>): number {
+  try {
+    const lines = JSON.parse(String(payslip.lines_json || '[]')) as Array<{ rate_cents?: number }>;
+    return Number(lines[0]?.rate_cents || 0);
+  } catch {
+    return 0;
+  }
+}
+
 export function buildPayslipSnapshot(
   payslipId: number,
   db: Database.Database
@@ -225,6 +234,12 @@ export function buildPayslipSnapshot(
       member_number: emp?.employee?.super_member_no || '',
       bsb: emp?.pay_bsb || '',
       account: emp?.pay_account || '',
+      pay_type_basis: emp?.employee?.pay_type_basis === 'Salary' ? 'Salary' : 'Hourly',
+      pay_rate_cents: String(
+        emp?.employee?.pay_type_basis === 'Salary'
+          ? emp.employee.rate_cents || 0
+          : payslipHourlyRateCents(p)
+      ),
     },
     property: { address: null, building_name: null },
     gst_text: '',

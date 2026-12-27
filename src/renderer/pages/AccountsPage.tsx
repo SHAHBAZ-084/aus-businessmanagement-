@@ -46,6 +46,8 @@ import { DateField } from '../components/DateField';
 import { DescriptionCombobox } from '../components/DescriptionCombobox';
 import { NonNegativeInput } from '../components/NonNegativeInput';
 import { isNegativeTypedValue, pastedTextIsNegative } from '../../shared/nonNegative';
+import { isBuiltInPayslipHtml } from '../../shared/printHtml';
+import { PayslipA4Preview } from '../components/PayslipA4Preview';
 import { useAppStore } from '../store/useAppStore';
 import {
   contactPickerLabel,
@@ -3051,7 +3053,7 @@ function PayrollView() {
             setPreviewSlip(null);
             setSavedNote(false);
           }}
-          width={780}
+          width={860}
           footer={
             <>
               <span>
@@ -3085,7 +3087,11 @@ function PayrollView() {
             </>
           }
         >
-          <div dangerouslySetInnerHTML={{ __html: previewHtml }} />
+          {isBuiltInPayslipHtml(previewHtml) ? (
+            <PayslipA4Preview html={previewHtml} />
+          ) : (
+            <div dangerouslySetInnerHTML={{ __html: previewHtml }} />
+          )}
         </Modal>
       ) : null}
     </>
