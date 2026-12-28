@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import { seedFirstRunDefaults } from '../seed/defaults';
+import { ensurePayrollDefaults } from '../seed/payrollDefaults';
 import { logDbError, mapSqliteError } from './db/log';
 import {
   getDataDir,
@@ -60,6 +61,7 @@ export function initDatabase(): Database.Database {
 
   runMigrations(db);
   seedFirstRunDefaults(db);
+  ensurePayrollDefaults(db);
 
   dbInstance = db;
   startOptimizeTimer();
