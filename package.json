@@ -7,8 +7,10 @@
     "dev": "concurrently -k \"vite\" \"wait-on tcp:5173 && tsc -p tsconfig.electron.json && node scripts/run-electron-dev.mjs\"",
     "build": "vite build && tsc -p tsconfig.electron.json",
     "preview": "vite preview",
-    "package": "npm run build && electron-builder --win",
-    "package:dir": "npm run build && electron-builder --win dir",
+    "test:sqlite-electron": "node scripts/test-sqlite-electron.mjs",
+    "package:dir": "npm run build && npm run test:sqlite-electron && electron-builder --win dir",
+    "package": "npm run build && npm run test:sqlite-electron && electron-builder --win",
+    "verify:package": "node scripts/verify-packaged-native.mjs && node scripts/smoke-packaged-exe.mjs",
     "seed:demo": "tsx src/seed/run-demo.ts",
     "seed:volume": "tsx src/seed/run-volume.ts",
     "seed:stress": "node scripts/seed-stress.mjs",
@@ -48,6 +50,9 @@
     "appId": "com.propertybusinessmanagement.app",
     "productName": "Property Business Management",
     "npmRebuild": false,
+    "asarUnpack": [
+      "node_modules/better-sqlite3/**"
+    ],
 
     "directories": {
       "output": "release"

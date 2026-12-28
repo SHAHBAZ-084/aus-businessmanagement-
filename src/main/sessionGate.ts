@@ -20,6 +20,7 @@ export const PUBLIC_IPC_CHANNELS = new Set<string>([
   'auth:getUsername',
   'auth:lock',
   'settings:getAll',
+  'app:reloadMain',
 ]);
 
 /**

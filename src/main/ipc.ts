@@ -1,5 +1,6 @@
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { logAppEvent } from './appLog';
+import { loadMainApplication } from './loadMainApp';
 import * as authSvc from './services/auth';
 import * as settingsSvc from './services/settings';
 import * as bizSvc from './services/businesses';
@@ -43,6 +44,19 @@ function handle(channel: string, listener: (...args: any[]) => any): void {
 }
 
 export function registerIpcHandlers(onRestartRequested?: () => void): void {
+  handle('app:reloadMain', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) {
+      return { ok: false, error: 'No window' };
+    }
+    return loadMainApplication(win.webContents)
+      .then(() => ({ ok: true as const }))
+      .catch((err) => {
+        logAppEvent('main', 'app:reloadMain failed', err);
+        return { ok: false as const, error: String(err) };
+      });
+  });
+
   // Auth
   handle('auth:login', (_e, username: string, password: string) => {
     const res = authSvc.verifyLogin(username, password);

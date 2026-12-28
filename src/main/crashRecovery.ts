@@ -3,6 +3,7 @@ import path from 'path';
 import { app, BrowserWindow, dialog, WebContents } from 'electron';
 import { APP_TITLE } from '../shared/constants';
 import { logAppEvent } from './appLog';
+import { isRecoveryPageUrl, loadMainApplication } from './loadMainApp';
 
 /** Chromium net::Error — navigation cancelled; not a real failure. */
 const ERR_ABORTED = -3;
@@ -15,7 +16,13 @@ function recoveryHtml(message: string): string {
 button{font-size:15px;padding:10px 18px;cursor:pointer}</style></head>
 <body><div class="box"><h1>Something went wrong</h1><p>${safe}</p>
 <p><button type="button" id="pbm-reload">Reload</button></p></div>
-<script>document.getElementById('pbm-reload').addEventListener('click',function(){location.reload();});</script>
+<script>
+document.getElementById('pbm-reload').addEventListener('click',function(){
+  if(window.api&&window.api.app&&window.api.app.reloadMain){
+    void window.api.app.reloadMain();
+  }
+});
+</script>
 </body></html>`;
 }
 
@@ -42,24 +49,34 @@ export function showReloadPage(wc: WebContents, message: string): void {
   }
 }
 
+function reloadMainFromWindow(win: BrowserWindow): void {
+  if (win.isDestroyed()) return;
+  void loadMainApplication(win.webContents).catch((err) => {
+    logAppEvent('main', 'reloadMainFromWindow failed', err);
+    showReloadPage(win.webContents, 'Could not reload the app. Close and open the program again.');
+  });
+}
+
 export function attachWebContentsRecovery(win: BrowserWindow): void {
   const wc = win.webContents;
 
   wc.on('render-process-gone', (_event, details) => {
     logAppEvent('renderer', 'render-process-gone', details);
     showReloadPage(wc, 'The app window stopped. Use Reload to try again.');
-    void dialog.showMessageBox(win, {
-      type: 'warning',
-      title: APP_TITLE,
-      message: 'The app window stopped unexpectedly.',
-      detail: String(details.reason || 'crashed'),
-      buttons: ['Reload', 'Close'],
-      defaultId: 0,
-    }).then((res) => {
-      if (res.response === 0 && !wc.isDestroyed()) {
-        wc.reload();
-      }
-    });
+    void dialog
+      .showMessageBox(win, {
+        type: 'warning',
+        title: APP_TITLE,
+        message: 'The app window stopped unexpectedly.',
+        detail: String(details.reason || 'crashed'),
+        buttons: ['Reload', 'Close'],
+        defaultId: 0,
+      })
+      .then((res) => {
+        if (res.response === 0) {
+          reloadMainFromWindow(win);
+        }
+      });
   });
 
   wc.on('unresponsive', () => {
@@ -73,8 +90,8 @@ export function attachWebContentsRecovery(win: BrowserWindow): void {
         defaultId: 1,
       })
       .then((res) => {
-        if (res.response === 0 && !wc.isDestroyed()) {
-          wc.reload();
+        if (res.response === 0) {
+          reloadMainFromWindow(win);
         }
       });
   });
@@ -86,11 +103,69 @@ export function attachWebContentsRecovery(win: BrowserWindow): void {
   wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
     if (!isMainFrame) return;
     if (code === ERR_ABORTED) return;
+    if (url && isRecoveryPageUrl(url)) return;
     if (recoveryFilePath && url && String(url).startsWith('file://') && url.includes('reload.html')) {
       return;
     }
     logAppEvent('renderer', `did-fail-load ${code}`, { desc, url });
     showReloadPage(wc, `Could not load the app (${desc}).`);
+  });
+}
+
+function formatProcessError(reason: unknown): string {
+  if (reason instanceof Error) {
+    return `${reason.name}: ${reason.message}`;
+  }
+  return String(reason);
+}
+
+function focusedBrowserWindow(): BrowserWindow | undefined {
+  const focused = BrowserWindow.getFocusedWindow();
+  if (focused && !focused.isDestroyed()) return focused;
+  return BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
+}
+
+let processErrorDialogOpen = false;
+let lastRejectionDialogAt = 0;
+
+function showProcessErrorDialog(
+  kind: 'uncaughtException' | 'unhandledRejection',
+  reason: unknown
+): void {
+  if (processErrorDialogOpen) return;
+  const win = focusedBrowserWindow();
+  const summary = formatProcessError(reason);
+  const detail =
+    kind === 'uncaughtException'
+      ? `${summary}\n\nYour data is saved on this PC. Try Reload or close and open the app again.`
+      : `${summary}\n\nYour data is saved on this PC. You can keep working; details are in the log file.`;
+  processErrorDialogOpen = true;
+  const show = win
+    ? dialog.showMessageBox(win, {
+        type: kind === 'uncaughtException' ? 'error' : 'warning',
+        title: APP_TITLE,
+        message:
+          kind === 'uncaughtException'
+            ? 'The app hit an unexpected error.'
+            : 'A background operation failed.',
+        detail,
+        buttons: kind === 'uncaughtException' ? ['Reload', 'Close'] : ['OK'],
+        defaultId: 0,
+      })
+    : dialog.showMessageBox({
+        type: 'error',
+        title: APP_TITLE,
+        message: 'The app hit an unexpected error.',
+        detail,
+        buttons: ['OK'],
+      });
+  void show.finally(() => {
+    processErrorDialogOpen = false;
+  });
+  void show.then((res) => {
+    if (kind === 'uncaughtException' && res.response === 0 && win) {
+      reloadMainFromWindow(win);
+    }
   });
 }
 
@@ -101,9 +176,15 @@ export function registerAppProcessRecovery(): void {
 
   process.on('uncaughtException', (err) => {
     logAppEvent('main', 'uncaughtException', err);
+    showProcessErrorDialog('uncaughtException', err);
   });
 
   process.on('unhandledRejection', (reason) => {
     logAppEvent('main', 'unhandledRejection', reason);
+    const now = Date.now();
+    if (now - lastRejectionDialogAt > 60_000) {
+      lastRejectionDialogAt = now;
+      showProcessErrorDialog('unhandledRejection', reason);
+    }
   });
 }

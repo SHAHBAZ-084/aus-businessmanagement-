@@ -393,6 +393,9 @@ const api = {
     listPage: (query?: Record<string, unknown>) => ipcRenderer.invoke('audit:listPage', query),
     exportCsv: (query?: Record<string, unknown>) => ipcRenderer.invoke('audit:exportCsv', query),
   },
+  app: {
+    reloadMain: () => ipcRenderer.invoke('app:reloadMain'),
+  },
 };
 
 contextBridge.exposeInMainWorld('api', api);

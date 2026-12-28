@@ -2,6 +2,7 @@ import path from 'path';
 import { app, BrowserWindow, dialog, session } from 'electron';
 import { setAppLogDir, logAppEvent } from './appLog';
 import { attachWebContentsRecovery, registerAppProcessRecovery } from './crashRecovery';
+import { loadMainApplication } from './loadMainApp';
 import { initDatabase, closeDb } from './db';
 import { shouldStartHttpBridge, startHttpBridge } from './httpBridge';
 import { registerIpcHandlers } from './ipc';
@@ -60,26 +61,18 @@ function createMainWindow(): void {
   });
 
   mainWindow.webContents.on('preload-error', (_event, _path, error) => {
+    logAppEvent('main', 'preload-error', error);
     console.error('Preload failed:', error);
   });
 
   attachWebContentsRecovery(mainWindow);
 
-  const devUrl = process.env.VITE_DEV_SERVER_URL || (!app.isPackaged ? 'http://localhost:5173' : '');
-  if (devUrl && process.env.ELECTRON_LOAD_DIST !== '1') {
-    void mainWindow.loadURL(devUrl).catch((err) => {
-      console.error('Failed to load Vite URL:', err);
-    });
-    if (!app.isPackaged) {
-      mainWindow.webContents.openDevTools({ mode: 'detach' });
-    }
-  } else {
-    // Packaged: files live inside app.asar at dist/index.html (next to dist-electron/)
-    const distHtml = path.join(app.getAppPath(), 'dist', 'index.html');
-    void mainWindow.loadFile(distHtml).catch((err) => {
-      console.error('Failed to load dist HTML:', distHtml, err);
-      dialog.showErrorBox(APP_TITLE, `Could not open the app UI:\n${distHtml}\n\n${err}`);
-    });
+  void loadMainApplication(mainWindow.webContents).catch((err) => {
+    console.error('Failed to load app UI:', err);
+    dialog.showErrorBox(APP_TITLE, `Could not open the app UI:\n\n${err}`);
+  });
+  if (!app.isPackaged && process.env.ELECTRON_LOAD_DIST !== '1') {
+    mainWindow.webContents.openDevTools({ mode: 'detach' });
   }
 
   mainWindow.on('closed', () => {
@@ -112,8 +105,8 @@ if (gotSingleInstanceLock) {
     return;
   }
   registerIpcHandlers(() => {
-    if (mainWindow) {
-      mainWindow.webContents.reload();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      void loadMainApplication(mainWindow.webContents);
     }
   });
   setSessionLockListener(() => {

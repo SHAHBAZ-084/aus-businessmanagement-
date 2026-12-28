@@ -666,6 +666,9 @@ interface WindowApi {
     ) => Promise<ListPageResult<AuditEntry>>;
     exportCsv: (query?: Record<string, unknown>) => Promise<string>;
   };
+  app: {
+    reloadMain: () => Promise<{ ok: boolean; error?: string }>;
+  };
 }
 
 declare global {
