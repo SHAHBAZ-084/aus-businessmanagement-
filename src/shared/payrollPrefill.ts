@@ -72,20 +72,38 @@ export function prefillPayslipHours(input: PrefillPayslipHoursInput): PrefillPay
   const ordinaryId = input.day_type_pay_items.ordinary_pay_item_id;
   const isDaily = input.pay_type_basis === 'Daily';
   const isCasualBasis = input.pay_type_basis === 'Casual';
+  const pat = input.active_pattern;
 
   if (input.pay_type_basis === 'Salary') {
-    const periodDays = Math.max(1, diffDaysISO(input.period_end, input.period_start) + 1);
+    const { start, end } = clipPeriodToEmployment(
+      input.period_start,
+      input.period_end,
+      input.start_date,
+      input.end_date
+    );
+    let workingDays = 0;
+    if (end >= start) {
+      for (const date of listDatesInclusive(start, end)) {
+        if (input.holiday_dates.has(date)) continue;
+        if (pat && !pat.is_casual) {
+          const cycle_week = cycleWeekForDate(pat.effective_from, date, pat.cycle_weeks);
+          const weekday = weekdayNameForDate(date);
+          if (hoursOnPatternDay(pat.pattern, weekday, cycle_week) > 0) workingDays += 1;
+        } else {
+          const weekday = weekdayNameForDate(date);
+          if (input.working_days.includes(weekday)) workingDays += 1;
+        }
+      }
+    }
     const ord =
       ordinaryId != null
-        ? Number(((input.standard_hours_per_week * periodDays) / 7).toFixed(2))
+        ? Number((workingDays * input.hours_per_day).toFixed(2))
         : 0;
     if (ordinaryId != null) {
       hoursMap[ordinaryId] = ord;
     }
     return { hours_by_pay_item_id: hoursMap, roster_days, allocations, warnings, scaled_default_total: ord };
   }
-
-  const pat = input.active_pattern;
   if (isCasualBasis || pat?.is_casual) {
     return {
       hours_by_pay_item_id: hoursMap,

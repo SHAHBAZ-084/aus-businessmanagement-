@@ -96,6 +96,9 @@ export function assemblePayslipHoursAndAmounts(input: {
       start_date: input.emp.start_date,
       end_date: input.emp.end_date,
       weeks_per_year: input.settings.weeks_per_year,
+      working_days: input.settings.working_days,
+      holiday_dates: input.holidayDates,
+      active_pattern: pat,
       rateCentsForDate: rateForDate,
       periodKind: kind,
     });

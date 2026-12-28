@@ -1,8 +1,15 @@
 import { ListItem } from './types';
 import { payItemMeta } from './payrollSettings';
-import { roundHalfUp } from './calc';
+import { addDaysISO, formatMoney, roundHalfUp } from './calc';
 import type { HourAllocation } from './payrollPrefill';
-import { SalaryPeriodKind } from './salaryPeriod';
+import {
+  detectSalaryPeriodKind,
+  isOneMonthSalaryPeriod,
+  periodEndOneMonthFromStart,
+  SalaryPeriodKind,
+} from './salaryPeriod';
+import { countSalaryWorkingDays } from './salaryWorkingDays';
+import type { WorkPatternRow } from './workPattern';
 
 export function sumHoursByPayItem(allocations: HourAllocation[]): Record<number, number> {
   const out: Record<number, number> = {};
@@ -88,6 +95,129 @@ function employmentDays(
   return diffDaysInclusive(start, end);
 }
 
+export type SalaryGrossInput = {
+  period_start: string;
+  period_end: string;
+  start_date: string;
+  end_date: string;
+  working_days: string[];
+  holiday_dates: Set<string>;
+  active_pattern: WorkPatternRow | null;
+  rateCentsForDate: (dateISO: string) => number;
+  periodKind?: SalaryPeriodKind;
+};
+
+export type SalaryGrossBreakdown = {
+  grossCents: number;
+  amountLabel: string;
+  lines: string[];
+};
+
+function employmentClip(
+  periodStart: string,
+  periodEnd: string,
+  startDate: string,
+  endDate: string
+): { start: string; end: string; factor: number } {
+  let start = periodStart;
+  let end = periodEnd;
+  if (startDate && startDate > start) start = startDate;
+  if (endDate && endDate < end) end = endDate;
+  if (end < start) return { start: periodEnd, end: periodStart, factor: 0 };
+  const periodDays = diffDaysInclusive(periodStart, periodEnd);
+  const employed = employmentDays(periodStart, periodEnd, startDate, endDate);
+  const factor = periodDays > 0 ? employed / periodDays : 0;
+  return { start, end, factor };
+}
+
+/** Annual salary gross for the period with a read-only explanation. */
+export function salaryGrossBreakdown(input: SalaryGrossInput): SalaryGrossBreakdown {
+  const kind =
+    input.periodKind ?? detectSalaryPeriodKind(input.period_start, input.period_end);
+  const { start, end, factor } = employmentClip(
+    input.period_start,
+    input.period_end,
+    input.start_date,
+    input.end_date
+  );
+  if (factor <= 0 || end < start) {
+    return { grossCents: 0, amountLabel: formatMoney(0), lines: ['No employed days in this period.'] };
+  }
+
+  const annual = input.rateCentsForDate(start);
+  const wdPerWeek = Math.max(1, input.working_days.length);
+  const paidDaysPerYear = wdPerWeek * 52;
+  const dailyRate = annual / paidDaysPerYear;
+  const lines: string[] = [];
+  let gross = 0;
+
+  if (kind === 'month') {
+    gross = (annual / 12) * factor;
+    lines.push(`One month: annual ÷ 12 = ${formatMoney(roundHalfUp(annual / 12))}`);
+    if (factor < 1) {
+      lines.push(`Employed ${Math.round(factor * 100)}% of period: × ${factor.toFixed(4)}`);
+    }
+  } else if (kind === 'week') {
+    gross = (annual / 52) * factor;
+    lines.push(`7 days: annual ÷ 52 = ${formatMoney(roundHalfUp(annual / 52))}`);
+    if (factor < 1) {
+      lines.push(`Employed share of period: × ${factor.toFixed(4)}`);
+    }
+  } else if (kind === 'fortnight') {
+    gross = (annual / 26) * factor;
+    lines.push(`14 days: annual ÷ 26 = ${formatMoney(roundHalfUp(annual / 26))}`);
+    if (factor < 1) {
+      lines.push(`Employed share of period: × ${factor.toFixed(4)}`);
+    }
+  } else {
+    let cursor = start;
+    let monthBlocks = 0;
+    while (cursor <= end) {
+      const monthEnd = periodEndOneMonthFromStart(cursor);
+      if (monthEnd <= end && isOneMonthSalaryPeriod(cursor, monthEnd)) {
+        gross += annual / 12;
+        monthBlocks += 1;
+        cursor = addDaysISO(monthEnd, 1);
+      } else {
+        break;
+      }
+    }
+    if (monthBlocks > 0) {
+      lines.push(
+        `${monthBlocks} full month(s): ${monthBlocks} × annual ÷ 12 = ${formatMoney(
+          roundHalfUp((annual / 12) * monthBlocks)
+        )}`
+      );
+    }
+    if (cursor <= end) {
+      const days = countSalaryWorkingDays({
+        period_start: cursor,
+        period_end: end,
+        start_date: input.start_date,
+        end_date: input.end_date,
+        working_days: input.working_days,
+        holiday_dates: input.holiday_dates,
+        active_pattern: input.active_pattern,
+      });
+      const tail = days * dailyRate;
+      gross += tail;
+      lines.push(
+        `${days} working day(s) × ${formatMoney(roundHalfUp(dailyRate))} (annual ÷ ${paidDaysPerYear}) = ${formatMoney(roundHalfUp(tail))}`
+      );
+    }
+    if (lines.length === 0) {
+      lines.push('No salary accrual for this period.');
+    }
+  }
+
+  const grossCents = roundHalfUp(gross);
+  return {
+    grossCents,
+    amountLabel: formatMoney(grossCents),
+    lines,
+  };
+}
+
 /** Annual salary cents pro-rated for employed days with optional mid-period rate rows. */
 export function salaryGrossCentsForPeriod(input: {
   period_start: string;
@@ -95,40 +225,21 @@ export function salaryGrossCentsForPeriod(input: {
   start_date: string;
   end_date: string;
   weeks_per_year: number;
+  working_days: string[];
+  holiday_dates: Set<string>;
+  active_pattern: WorkPatternRow | null;
   rateCentsForDate: (dateISO: string) => number;
   periodKind: SalaryPeriodKind;
 }): number {
-  let start = input.period_start;
-  let end = input.period_end;
-  if (input.start_date && input.start_date > start) start = input.start_date;
-  if (input.end_date && input.end_date < end) end = input.end_date;
-  if (end < start) return 0;
-
-  const weeks = Math.max(1, input.weeks_per_year);
-  const periodDays = diffDaysInclusive(input.period_start, input.period_end);
-  const employed = employmentDays(input.period_start, input.period_end, input.start_date, input.end_date);
-  const factor = periodDays > 0 ? employed / periodDays : 0;
-  const annual = input.rateCentsForDate(start);
-
-  if (input.periodKind === 'month') {
-    return roundHalfUp((annual / 12) * factor);
-  }
-  if (input.periodKind === 'week') {
-    return roundHalfUp((annual / weeks) * factor);
-  }
-  if (input.periodKind === 'fortnight') {
-    return roundHalfUp(((annual / weeks) * 2) * factor);
-  }
-
-  let total = 0;
-  let cur = start;
-  let guard = 0;
-  while (cur <= end && guard++ < 400) {
-    const annualDay = input.rateCentsForDate(cur);
-    total += annualDay / (weeks * 7);
-    const [y, m, d] = cur.split('-').map(Number);
-    const next = new Date(Date.UTC(y, m - 1, d + 1));
-    cur = `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-${String(next.getUTCDate()).padStart(2, '0')}`;
-  }
-  return roundHalfUp(total);
+  return salaryGrossBreakdown({
+    period_start: input.period_start,
+    period_end: input.period_end,
+    start_date: input.start_date,
+    end_date: input.end_date,
+    working_days: input.working_days,
+    holiday_dates: input.holiday_dates,
+    active_pattern: input.active_pattern,
+    rateCentsForDate: input.rateCentsForDate,
+    periodKind: input.periodKind,
+  }).grossCents;
 }

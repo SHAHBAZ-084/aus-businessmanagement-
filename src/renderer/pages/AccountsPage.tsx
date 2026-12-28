@@ -32,11 +32,8 @@ import {
   Transaction,
 } from '../../shared/types';
 import { TABLE_PAGE_SIZE } from '../../shared/paging';
-import {
-  detectSalaryPeriodKind,
-  salaryPeriodLabel,
-  type SalaryPeriodKind,
-} from '../../shared/salaryPeriod';
+import { periodEndOneMonthFromStart } from '../../shared/salaryPeriod';
+import { salaryGrossBreakdown, type SalaryGrossBreakdown } from '../../shared/payrollHourlyAmounts';
 import {
   effectiveWorkPatternOnDate,
   explainZeroPrefillHours,
@@ -2864,7 +2861,7 @@ function PayrollView() {
   const [payslipReplaceConfirmOpen, setPayslipReplaceConfirmOpen] = useState(false);
   const [payrollConfigured, setPayrollConfigured] = useState(true);
   const [genPayBasis, setGenPayBasis] = useState<string>('Hourly');
-  const [genSalaryPeriod, setGenSalaryPeriod] = useState<SalaryPeriodKind>('other');
+  const [genSalaryBreakdown, setGenSalaryBreakdown] = useState<SalaryGrossBreakdown | null>(null);
   const lastPrefillRef = useRef<Record<number, number>>({});
   const hoursTouchedRef = useRef<Set<number>>(new Set());
   const fullHoursResetRef = useRef(false);
@@ -2980,8 +2977,6 @@ function PayrollView() {
       exclude_payslip_id: editPayslipId || undefined,
       confirm_blank_tax_super: confirmBlankTaxSuper || undefined,
       confirm_high_hours: confirmHighHours || undefined,
-      salary_period_kind:
-        genPayBasis === 'Salary' ? genSalaryPeriod : undefined,
     };
   }, [
     genStart,
@@ -2995,8 +2990,6 @@ function PayrollView() {
     editPayslipId,
     confirmBlankTaxSuper,
     confirmHighHours,
-    genPayBasis,
-    genSalaryPeriod,
   ]);
 
   const loadPayslipIntoForm = useCallback(
@@ -3128,16 +3121,39 @@ function PayrollView() {
       hoursTouchedRef.current = new Set();
       lastPrefillRef.current = {};
       setGenStart(s.period_start);
-      setGenEnd(s.period_end);
+      setGenEnd(periodEndOneMonthFromStart(s.period_start));
       setGenPaid(s.date_paid);
     });
   }, [genOpen, genEmp]);
 
   useEffect(() => {
-    if (genPayBasis === 'Salary' && genStart && genEnd) {
-      setGenSalaryPeriod(detectSalaryPeriodKind(genStart, genEnd));
+    if (!genOpen || genPayBasis !== 'Salary' || !genEmp || !genStart || !genEnd) {
+      setGenSalaryBreakdown(null);
+      return;
     }
-  }, [genPayBasis, genStart, genEnd]);
+    void (async () => {
+      const workingDays = settings?.working_days ?? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+      const [contact, patterns, holidays] = await Promise.all([
+        window.api.contacts.get(genEmp),
+        window.api.workPattern.list(genEmp),
+        window.api.holidays.list(),
+      ]);
+      const pat = effectiveWorkPatternOnDate(patterns as WorkPatternRow[], genEnd);
+      const holidayDates = new Set(holidays.map((h) => h.date));
+      const rateCents = contact?.employee?.rate_cents ?? 0;
+      const breakdown = salaryGrossBreakdown({
+        period_start: genStart,
+        period_end: genEnd,
+        start_date: contact?.employee?.start_date ?? '',
+        end_date: contact?.employee?.end_date ?? '',
+        working_days: workingDays,
+        holiday_dates: holidayDates,
+        active_pattern: pat,
+        rateCentsForDate: () => rateCents,
+      });
+      setGenSalaryBreakdown(breakdown);
+    })();
+  }, [genOpen, genPayBasis, genEmp, genStart, genEnd, settings]);
 
   useEffect(() => {
     if (!genOpen || !genEmp || !genStart || !genEnd) return;
@@ -3697,24 +3713,6 @@ function PayrollView() {
               {genPeriodFutureWarning}
             </p>
           ) : null}
-          {genPayBasis === 'Salary' ? (
-            <FieldRow label="Salary period">
-              <select
-                className="in"
-                value={genSalaryPeriod}
-                onChange={(e) => setGenSalaryPeriod(e.target.value as SalaryPeriodKind)}
-              >
-                {(['month', 'week', 'fortnight', 'other'] as const).map((k) => (
-                  <option key={k} value={k}>
-                    {salaryPeriodLabel(k)}
-                  </option>
-                ))}
-              </select>
-              <p className="mu" style={{ margin: '6px 0 0' }}>
-                Detected from period dates — change before generating if needed.
-              </p>
-            </FieldRow>
-          ) : null}
           <FieldRow label="Period starting">
             <DateField ariaLabel="Period starting" value={genStart} onChange={setGenStart} />
           </FieldRow>
@@ -3724,6 +3722,28 @@ function PayrollView() {
           <FieldRow label="Date paid">
             <DateField ariaLabel="Date paid" value={genPaid} onChange={setGenPaid} />
           </FieldRow>
+          {genPayBasis === 'Salary' && genSalaryBreakdown ? (
+            <FieldRow label="Salary amount">
+              <div
+                className="mu"
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  background: 'var(--bg2, #f4f5f7)',
+                  width: '100%',
+                }}
+              >
+                <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 6 }}>
+                  {genSalaryBreakdown.amountLabel}
+                </div>
+                <ul style={{ margin: 0, paddingLeft: 18 }}>
+                  {genSalaryBreakdown.lines.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </div>
+            </FieldRow>
+          ) : null}
           {payItems
             .filter((p) => p.active)
             .map((p) => (
