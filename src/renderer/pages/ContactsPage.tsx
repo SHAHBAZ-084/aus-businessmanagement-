@@ -100,9 +100,10 @@ export function ContactsPage() {
   const [leaveForm, setLeaveForm] = useState({
     typeId: 0,
     first: getTodayISO(),
-    last: getTodayISO(),
+    last: '',
     notes: '',
   });
+  const [leaveLowBalanceConfirm, setLeaveLowBalanceConfirm] = useState(false);
   const [leavePreview, setLeavePreview] = useState({ working_days: 0, hours: 0 });
   const [labelItems, setLabelItems] = useState<ListItem[]>([]);
   const [attachments, setAttachments] = useState<Array<{ id: number; file_name: string }>>([]);
@@ -212,6 +213,10 @@ export function ContactsPage() {
   useEffect(() => {
     if (!leaveOpen) return;
     const { first, last } = leaveForm;
+    if (!first || !last) {
+      setLeavePreview({ working_days: 0, hours: 0 });
+      return;
+    }
     if (!first || !last || last < first) {
       setLeavePreview({ working_days: 0, hours: 0 });
       return;
@@ -614,7 +619,8 @@ export function ContactsPage() {
                     className="b pl"
                     onClick={() => {
                       const today = getTodayISO();
-                      setLeaveForm((f) => ({ ...f, first: today, last: today, notes: '' }));
+                      setLeaveForm((f) => ({ ...f, first: today, last: '', notes: '' }));
+                      setLeaveLowBalanceConfirm(false);
                       setLeaveOpen(true);
                     }}
                   >
@@ -879,19 +885,51 @@ export function ContactsPage() {
                   type="button"
                   className="b bl"
                   onClick={async () => {
+                    if (!leaveForm.last) {
+                      showToast('Choose the period ending');
+                      return;
+                    }
                     const res = await window.api.leave.record({
                       contact_id: detail.id,
                       leave_type_item_id: leaveForm.typeId,
                       first_day: leaveForm.first,
                       last_day: leaveForm.last,
                       notes: leaveForm.notes,
+                      confirm_low_balance: leaveLowBalanceConfirm || undefined,
                     });
                     if (!res.ok) {
+                      if (res.needs_confirm && res.warnings?.length) {
+                        const ok = window.confirm(
+                          `${res.warnings.join('\n')}\n\nRecord leave anyway?`
+                        );
+                        if (ok) {
+                          setLeaveLowBalanceConfirm(true);
+                          const again = await window.api.leave.record({
+                            contact_id: detail.id,
+                            leave_type_item_id: leaveForm.typeId,
+                            first_day: leaveForm.first,
+                            last_day: leaveForm.last,
+                            notes: leaveForm.notes,
+                            confirm_low_balance: true,
+                          });
+                          if (!again.ok) {
+                            showToast(again.error || 'Could not save leave');
+                            return;
+                          }
+                          setLeaveLowBalanceConfirm(false);
+                          setLeaveOpen(false);
+                          setLeaveForm((f) => ({ ...f, last: '', notes: '' }));
+                          bumpRefresh();
+                          showToast('Leave recorded and approved');
+                        }
+                        return;
+                      }
                       showToast(res.error || 'Could not save leave');
                       return;
                     }
+                    setLeaveLowBalanceConfirm(false);
                     setLeaveOpen(false);
-                    setLeaveForm((f) => ({ ...f, notes: '' }));
+                    setLeaveForm((f) => ({ ...f, last: '', notes: '' }));
                     bumpRefresh();
                     showToast('Leave recorded and approved');
                   }}
@@ -918,18 +956,20 @@ export function ContactsPage() {
               <DateField
                 ariaLabel="First day"
                 value={leaveForm.first}
-                onChange={(first) => setLeaveForm({ ...leaveForm, first, last: first })}
+                onChange={(first) => setLeaveForm({ ...leaveForm, first })}
               />
             </FieldRow>
-            <FieldRow label="Last day">
+            <FieldRow label="Period ending">
               <DateField
-                ariaLabel="Last day"
+                ariaLabel="Period ending"
                 value={leaveForm.last}
                 onChange={(last) => setLeaveForm({ ...leaveForm, last })}
               />
             </FieldRow>
             <p className="mu">
-              {leavePreview.working_days} working days = {leavePreview.hours} hours
+              {leaveForm.first && leaveForm.last
+                ? `${leavePreview.working_days} working days = ${leavePreview.hours} hours`
+                : 'Choose first day and period ending to preview hours.'}
             </p>
             <FieldRow label="Notes">
               <textarea

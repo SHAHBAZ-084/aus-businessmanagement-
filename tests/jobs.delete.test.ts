@@ -7,7 +7,12 @@ import {
   getJob,
   updateJob,
 } from '../src/main/services/jobs';
-import { assertChannelAllowed, markAdminElevated, markSessionUnlocked, resetSessionGateForTests } from '../src/main/sessionGate';
+import {
+  ADMIN_ELEVATED_CHANNELS,
+  assertChannelAllowed,
+  markSessionUnlocked,
+  resetSessionGateForTests,
+} from '../src/main/sessionGate';
 describe('job delete', () => {
   const ctx = createTestDb('jobs-delete');
   let bareJobNo = 0;
@@ -19,6 +24,14 @@ describe('job delete', () => {
   });
 
   afterAll(() => ctx.close());
+
+  it('accepts confirmation with a leading hash', () => {
+    const created = createJob({ property_id: 1, summary: 'Hash confirm job' }, ctx.db);
+    expect(created.ok).toBe(true);
+    const jobNo = created.job!.job_no;
+    const res = deleteJob(jobNo, `#${jobNo}`, ctx.db);
+    expect(res.ok).toBe(true);
+  });
 
   it('allows delete when nothing is linked', () => {
     const check = assessJobDelete(bareJobNo, ctx.db);
@@ -74,12 +87,11 @@ describe('job delete', () => {
     expect(next.job!.job_no).not.toBe(oldNo);
   });
 
-  it('requires admin elevation on IPC channel', () => {
+  it('allows job delete without admin elevation on IPC channel', () => {
     resetSessionGateForTests();
     markSessionUnlocked();
-    expect(() => assertChannelAllowed('jobs:delete')).toThrow(/Admin sign in/);
-    markAdminElevated();
     expect(() => assertChannelAllowed('jobs:delete')).not.toThrow();
+    expect(ADMIN_ELEVATED_CHANNELS.has('jobs:delete')).toBe(false);
   });
 
   it('updateJob keeps the same job number', () => {

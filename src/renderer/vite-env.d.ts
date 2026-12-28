@@ -145,7 +145,12 @@ interface WindowApi {
       firstDay: string,
       lastDay: string
     ) => Promise<{ working_days: number; hours: number }>;
-    record: (entry: Record<string, unknown>) => Promise<OkResult<{ entry?: LeaveEntry }>>;
+    record: (entry: Record<string, unknown>) => Promise<
+      OkResult<{ entry?: LeaveEntry }> & {
+        needs_confirm?: boolean;
+        warnings?: string[];
+      }
+    >;
     cancel: (id: number) => Promise<OkResult>;
   };
   jobs: {

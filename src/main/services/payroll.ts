@@ -32,6 +32,11 @@ import { validatePayrollConfig, resolvePayrollSettings } from '../../shared/payr
 import { loadStoredPayrollSettings } from './payrollConfig';
 import { resolveValidScaleRowsForDate } from './tax';
 import { assemblePayslipHoursAndAmounts, ordinaryPayItemId } from './payrollBuild';
+import {
+  fullTimeCapForPeriod,
+  payslipHoursTooHighForPeriod,
+  sumEnteredPayUnits,
+} from '../../shared/payrollPeriodHoursCap';
 
 export interface PayslipPreviewOptions {
   period_start?: string;
@@ -45,6 +50,39 @@ export interface PayslipPreviewOptions {
   confirm_blank_tax_super?: boolean;
   /** Salary only: override detected period shape. */
   salary_period_kind?: SalaryPeriodKind;
+  confirm_high_hours?: boolean;
+}
+
+function payslipHoursHighError(
+  employeeId: number,
+  options: PayslipPreviewOptions,
+  db: Database.Database
+): string | null {
+  const contact = getContact(employeeId, db);
+  if (!contact?.employee) return null;
+  const stored = loadStoredPayrollSettings(db);
+  const settings = resolvePayrollSettings(stored, { forPreview: true, allowBlankSuper: true });
+  if (!settings) return null;
+  const suggested = suggestPayslipPeriod(employeeId, db);
+  const periodStart = options.period_start || suggested.period_start;
+  const periodEnd = options.period_end || suggested.period_end;
+  const payType = listItemsByKey('pay_types', true, db).find(
+    (p) => p.id === contact.employee!.pay_type_item_id
+  );
+  const basis = resolveEmployeePayBasis(
+    payTypeMeta((payType?.meta || {}) as Record<string, unknown>)
+  );
+  if (basis === 'Salary' || basis === 'Casual') return null;
+  const cap = fullTimeCapForPeriod(
+    periodStart,
+    periodEnd,
+    settings.working_days,
+    settings.hours_per_day,
+    basis
+  );
+  const entered = sumEnteredPayUnits(options.hours_by_pay_item_id);
+  const msg = payslipHoursTooHighForPeriod(entered, cap);
+  return msg;
 }
 
 function resolveEmployeePayBasis(meta: ReturnType<typeof payTypeMeta>): PayTypeBasis {
@@ -181,7 +219,10 @@ export function listPayslipConfigWarnings(
       paygOverrideDollars: options.payg_override_dollars,
     },
   });
-  return base.warnings;
+  const warnings = [...base.warnings];
+  const high = payslipHoursHighError(employeeId, options, db);
+  if (high) warnings.push(`${high} Confirm before generating.`);
+  return warnings;
 }
 
 export function listPayslipConfigErrors(
@@ -223,6 +264,10 @@ export function listPayslipConfigErrors(
     errors.push(
       'Super % is not set. Confirm you want to generate with $0 super, or set Super % in Admin → Payroll and leave.'
     );
+  }
+  const high = payslipHoursHighError(employeeId, options, db);
+  if (mode === 'generate' && high && !options.confirm_high_hours) {
+    errors.push(`${high} Confirm you want to generate with these hours.`);
   }
   const resolved = resolvePayrollSettings(stored, {
     forPreview,

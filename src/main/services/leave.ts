@@ -6,6 +6,8 @@ import { listPublicHolidays } from './holidays';
 import { loadStoredPayrollSettings } from './payrollConfig';
 import { resolvePayrollSettings } from '../../shared/payrollValidation';
 import { addAudit } from './audit';
+import { computeEmployeeLeaveBalances } from './contacts';
+import { leaveTypeMeta } from '../../shared/payrollSettings';
 
 export function listLeaveEntries(
   businessId: number,
@@ -68,6 +70,31 @@ export function previewLeaveWorkingDays(
   return { working_days: days, hours };
 }
 
+export function findOverlappingLeave(
+  contactId: number,
+  firstDay: string,
+  lastDay: string,
+  db: Database.Database = getDb(),
+  excludeId?: number
+): { id: number; first_day: string; last_day: string } | null {
+  const row = (
+    excludeId
+      ? db.prepare(
+          `SELECT id, first_day, last_day FROM leave_entries
+           WHERE contact_id = ? AND first_day <= ? AND last_day >= ? AND id != ?
+           LIMIT 1`
+        )
+      : db.prepare(
+          `SELECT id, first_day, last_day FROM leave_entries
+           WHERE contact_id = ? AND first_day <= ? AND last_day >= ?
+           LIMIT 1`
+        )
+  ).get(...(excludeId ? [contactId, lastDay, firstDay, excludeId] : [contactId, lastDay, firstDay])) as
+    | { id: number; first_day: string; last_day: string }
+    | undefined;
+  return row || null;
+}
+
 export function recordLeave(
   input: {
     contact_id: number;
@@ -75,13 +102,29 @@ export function recordLeave(
     first_day: string;
     last_day: string;
     notes?: string;
+    confirm_low_balance?: boolean;
   },
   db: Database.Database = getDb()
-): { ok: boolean; error?: string; entry?: LeaveEntry } {
+): {
+  ok: boolean;
+  error?: string;
+  entry?: LeaveEntry;
+  needs_confirm?: boolean;
+  warnings?: string[];
+} {
   if (!input.first_day) return { ok: false, error: 'Choose the first day' };
-  const lastDay = input.last_day || input.first_day;
+  if (!input.last_day) return { ok: false, error: 'Choose the period ending' };
+  const lastDay = input.last_day;
   if (lastDay < input.first_day) {
-    return { ok: false, error: 'Last day cannot be before the first day' };
+    return { ok: false, error: 'Period ending cannot be before the first day' };
+  }
+
+  const overlap = findOverlappingLeave(input.contact_id, input.first_day, lastDay, db);
+  if (overlap) {
+    return {
+      ok: false,
+      error: `Leave dates overlap existing leave (${overlap.first_day} – ${overlap.last_day}).`,
+    };
   }
 
   const { working_days, hours } = previewLeaveWorkingDays(input.first_day, lastDay, db);
@@ -92,9 +135,34 @@ export function recordLeave(
   const contact = db
     .prepare('SELECT id, name, business_id FROM contacts WHERE id = ?')
     .get(input.contact_id) as { id: number; name: string; business_id: number } | undefined;
-  const lt = db
-    .prepare('SELECT name FROM list_items WHERE id = ?')
-    .get(input.leave_type_item_id) as { name: string } | undefined;
+  const ltRow = db
+    .prepare('SELECT name, meta_json FROM list_items WHERE id = ?')
+    .get(input.leave_type_item_id) as { name: string; meta_json: string } | undefined;
+  const ltMeta = leaveTypeMeta(JSON.parse(ltRow?.meta_json || '{}'));
+  const warnings: string[] = [];
+  if (ltMeta.has_balance) {
+    const balances = computeEmployeeLeaveBalances(input.contact_id, db);
+    const bal = balances.find((b) => b.leave_type_item_id === input.leave_type_item_id);
+    const booked = (
+      db
+        .prepare(
+          `SELECT COALESCE(SUM(hours), 0) AS h FROM leave_entries
+           WHERE contact_id = ? AND leave_type_item_id = ?`
+        )
+        .get(input.contact_id, input.leave_type_item_id) as { h: number }
+    ).h;
+    const available = (bal?.balance_hours ?? 0) - booked;
+    if (available + 0.009 < hours) {
+      warnings.push(
+        `Low balance: ${available.toFixed(2)} h available before this leave; you are booking ${hours.toFixed(2)} h.`
+      );
+    }
+  }
+  if (warnings.length && !input.confirm_low_balance) {
+    return { ok: false, needs_confirm: true, warnings, error: warnings.join(' ') };
+  }
+
+  const lt = ltRow;
 
   const res = db
     .prepare(

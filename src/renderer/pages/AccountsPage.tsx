@@ -2831,6 +2831,8 @@ function PayrollView() {
   const [genPreviewWarnings, setGenPreviewWarnings] = useState<string[]>([]);
   const [genBlankSuperConfirmOpen, setGenBlankSuperConfirmOpen] = useState(false);
   const [confirmBlankTaxSuper, setConfirmBlankTaxSuper] = useState(false);
+  const [genHighHoursConfirmOpen, setGenHighHoursConfirmOpen] = useState(false);
+  const [confirmHighHours, setConfirmHighHours] = useState(false);
   const [rosterHint, setRosterHint] = useState('');
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [previewSlip, setPreviewSlip] = useState<Payslip | null>(null);
@@ -2927,6 +2929,7 @@ function PayrollView() {
       payg_override_dollars: useEstimate || paygTrim === '' ? null : Number(paygTrim),
       exclude_payslip_id: editPayslipId || undefined,
       confirm_blank_tax_super: confirmBlankTaxSuper || undefined,
+      confirm_high_hours: confirmHighHours || undefined,
       salary_period_kind:
         genPayBasis === 'Salary' ? genSalaryPeriod : undefined,
     };
@@ -2941,6 +2944,7 @@ function PayrollView() {
     paygFallbackPct,
     editPayslipId,
     confirmBlankTaxSuper,
+    confirmHighHours,
     genPayBasis,
     genSalaryPeriod,
   ]);
@@ -3378,6 +3382,59 @@ function PayrollView() {
         </Modal>
       ) : null}
 
+      {genHighHoursConfirmOpen ? (
+        <Modal
+          title="Hours above full-time maximum"
+          onClose={() => setGenHighHoursConfirmOpen(false)}
+          width={480}
+          footer={
+            <>
+              <button
+                type="button"
+                className="b ol"
+                onClick={() => setGenHighHoursConfirmOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="b bl"
+                onClick={async () => {
+                  setConfirmHighHours(true);
+                  setGenHighHoursConfirmOpen(false);
+                  const res = await window.api.payroll.generatePayslip(genEmp, {
+                    ...previewOptions,
+                    confirm_high_hours: true,
+                  });
+                  if (!res.ok || !res.payslip) {
+                    showToast(res.errors?.join(' ') || res.error || 'Could not generate payslip');
+                    return;
+                  }
+                  setConfirmHighHours(false);
+                  setGenOpen(false);
+                  bumpRefresh();
+                  const html = await window.api.documents.renderPayslipObj(
+                    res.payslip,
+                    genTemplate || undefined
+                  );
+                  setPreviewSlip(res.payslip);
+                  setPreviewHtml(html);
+                  setSavedNote(true);
+                  showToast('Payslip generated');
+                }}
+              >
+                Generate anyway
+              </button>
+            </>
+          }
+        >
+          <p>
+            {genPreviewWarnings.find((w) => w.includes('exceed the full-time maximum')) ||
+              'Entered hours are above the usual maximum for this period.'}
+          </p>
+        </Modal>
+      ) : null}
+
       {genBlankSuperConfirmOpen ? (
         <Modal
           title="Confirm without Super %"
@@ -3472,11 +3529,19 @@ function PayrollView() {
                     setPayslipReplaceConfirmOpen(true);
                     return;
                   }
-                  const needsConfirm =
+                  const needsSuperConfirm =
                     genPreviewWarnings.some((w) => w.includes('Super % is not set')) &&
                     !confirmBlankTaxSuper;
-                  if (needsConfirm) {
+                  if (needsSuperConfirm) {
                     setGenBlankSuperConfirmOpen(true);
+                    return;
+                  }
+                  const needsHoursConfirm =
+                    genPreviewWarnings.some((w) =>
+                      w.includes('exceed the full-time maximum')
+                    ) && !confirmHighHours;
+                  if (needsHoursConfirm) {
+                    setGenHighHoursConfirmOpen(true);
                     return;
                   }
                   const res = await window.api.payroll.generatePayslip(genEmp, previewOptions);
@@ -3487,10 +3552,15 @@ function PayrollView() {
                       setGenBlankSuperConfirmOpen(true);
                       return;
                     }
+                    if (detail.includes('Confirm you want to generate with these hours')) {
+                      setGenHighHoursConfirmOpen(true);
+                      return;
+                    }
                     showToast(detail);
                     return;
                   }
                   setConfirmBlankTaxSuper(false);
+                  setConfirmHighHours(false);
                   setGenOpen(false);
                   bumpRefresh();
                   const html = await window.api.documents.renderPayslipObj(

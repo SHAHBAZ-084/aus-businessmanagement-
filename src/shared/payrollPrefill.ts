@@ -1,5 +1,5 @@
 import { diffDaysISO } from './calc';
-import { noPatternPrefillHours } from './payrollFortnight';
+import { prefillNoPatternWeekdays } from './payrollPrefillNoPattern';
 import { PayTypeBasis } from './payrollSettings';
 import {
   clipPeriodToEmployment,
@@ -97,45 +97,18 @@ export function prefillPayslipHours(input: PrefillPayslipHoursInput): PrefillPay
   }
 
   if (!pat) {
-    if (isDaily) {
-      const workDates = listDatesInclusive(start, end).filter((d) => {
-        const wd = weekdayNameForDate(d);
-        return input.working_days.includes(wd);
-      });
-      for (const d of workDates) {
-        addUnits(ordinaryId, 1, d);
-      }
-      const total = workDates.length;
-      return {
-        hours_by_pay_item_id: hoursMap,
-        roster_days,
-        allocations,
-        warnings,
-        scaled_default_total: total,
-      };
-    }
-
-    const scaled = noPatternPrefillHours(
-      input.default_hours,
-      input.working_days,
-      start,
-      end
-    );
-    if (ordinaryId != null && scaled > 0) {
-      hoursMap[ordinaryId] = scaled;
-      const workDates = listDatesInclusive(start, end).filter((d) => {
-        const wd = weekdayNameForDate(d);
-        return input.working_days.includes(wd);
-      });
-      const perDay = workDates.length > 0 ? scaled / workDates.length : scaled;
-      for (const d of workDates.length ? workDates : [end]) {
-        allocations.push({
-          date: d,
-          pay_item_id: ordinaryId,
-          hours: workDates.length ? perDay : scaled,
-        });
-      }
-    }
+  const scaled = prefillNoPatternWeekdays({
+    start,
+    end,
+    working_days: input.working_days,
+    holiday_dates: input.holiday_dates,
+    default_hours: input.default_hours,
+    pay_type_basis: input.pay_type_basis,
+    day_type_pay_items: input.day_type_pay_items,
+    ordinary_pay_item_id: ordinaryId,
+    addUnits,
+    warnings,
+  });
     return {
       hours_by_pay_item_id: hoursMap,
       roster_days,

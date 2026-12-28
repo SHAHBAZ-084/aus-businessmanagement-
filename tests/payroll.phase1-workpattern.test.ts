@@ -77,7 +77,7 @@ describe('Phase 1 payroll work pattern (worked examples)', () => {
 
   afterAll(() => ctx.close());
 
-  it('no pattern: 76 h per 14-day cycle, 1–28 Dec 2026 with PH 25 & 28 → 152 ordinary h', () => {
+  it('no pattern: 76 h per 14-day cycle, 1–28 Dec 2026 with PH 25 & 28 → 136.8 ordinary, 15.2 PH not worked', () => {
     ctx.db.prepare('DELETE FROM employee_work_patterns WHERE contact_id = ?').run(employeeId);
     ctx.db.prepare('DELETE FROM public_holidays WHERE date IN (?, ?)').run('2026-12-25', '2026-12-28');
     ctx.db
@@ -85,7 +85,8 @@ describe('Phase 1 payroll work pattern (worked examples)', () => {
       .run('2026-12-25', 'Christmas', '2026-12-28', 'Boxing Day Observed');
 
     const pre = prefillPayslipHoursForEmployee(employeeId, '2026-12-01', '2026-12-28', ctx.db);
-    expect(pre.hours_by_pay_item_id[payItemId]).toBe(152);
+    expect(pre.hours_by_pay_item_id[payItemId]).toBe(136.8);
+    expect(pre.hours_by_pay_item_id[phNotWorkedItemId]).toBe(15.2);
   });
 
   it('3-day pattern: PH on rostered Fri and non-rostered Tue → 45.6 ordinary, note on Fri only', () => {
