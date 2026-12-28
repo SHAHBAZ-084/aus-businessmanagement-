@@ -20,7 +20,7 @@ export const DEFAULT_PAYROLL_SCALAR_SETTINGS: Record<string, unknown> = {
   super_pct: 12,
   leave_excludes_holidays: true,
   payg_method: 'fallback',
-  payg_fallback_pct: 20,
+  payg_fallback_pct: 21.46,
 };
 
 type PayItemDef = {

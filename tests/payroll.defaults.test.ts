@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createTestDb } from './helpers/testDb';
 import {
+  DEFAULT_PAYROLL_SCALAR_SETTINGS,
   ensurePayrollDefaults,
   PAY_ITEM_PH_NOT_WORKED,
   PAY_ITEM_SATURDAY,
@@ -18,6 +19,12 @@ describe('payroll defaults', () => {
       const stored = loadStoredPayrollSettings(ctx.db);
       expect(validateStoredPayrollSettings(stored)).toEqual([]);
       expect(resolvePayrollSettings(stored)).not.toBeNull();
+      expect(stored.hours_per_day).toBe(DEFAULT_PAYROLL_SCALAR_SETTINGS.hours_per_day);
+      expect(stored.working_days).toEqual(DEFAULT_PAYROLL_SCALAR_SETTINGS.working_days);
+      expect(stored.financial_year_start).toBe(DEFAULT_PAYROLL_SCALAR_SETTINGS.financial_year_start);
+      expect(stored.super_pct).toBe(DEFAULT_PAYROLL_SCALAR_SETTINGS.super_pct);
+      expect(stored.payg_method).toBe(DEFAULT_PAYROLL_SCALAR_SETTINGS.payg_method);
+      expect(stored.payg_fallback_pct).toBe(DEFAULT_PAYROLL_SCALAR_SETTINGS.payg_fallback_pct);
       expect(stored.pay_item_saturday_id).toBeTruthy();
       expect(stored.pay_item_sunday_id).toBe(stored.pay_item_public_holiday_id);
 
