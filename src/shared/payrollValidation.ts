@@ -47,7 +47,7 @@ export function validateStoredPayrollSettings(
   if (!stored.payg_method) {
     errors.push('Set PAYG method in Admin → Payroll and leave.');
   } else if (stored.payg_method === 'fallback') {
-    if (!isPositiveNumber(stored.payg_fallback_pct)) {
+    if (!isNonNegativeNumber(stored.payg_fallback_pct)) {
       errors.push('Set PAYG fallback % in Admin → Payroll and leave.');
     }
   }
@@ -173,6 +173,7 @@ export function validateEmployeeForPayslip(input: {
   rateCents: number;
   taxScaleId: number | null | undefined;
   paygMethod: PaygMethodSetting | null;
+  paygFallbackPct?: number | null;
   paygOverrideDollars?: number | null;
 }): string[] {
   const errors: string[] = [];
@@ -200,6 +201,15 @@ export function validateEmployeeForPayslip(input: {
     const o = input.paygOverrideDollars;
     if (o === undefined || o === null || Number.isNaN(Number(o))) {
       errors.push('Enter PAYG tax on this payslip (Admin method is manual entry).');
+    }
+  } else if (
+    input.paygMethod === 'fallback' &&
+    input.paygFallbackPct != null &&
+    Number(input.paygFallbackPct) === 0
+  ) {
+    const o = input.paygOverrideDollars;
+    if (o === undefined || o === null || Number.isNaN(Number(o))) {
+      errors.push('Enter PAYG tax on this payslip (fallback % is 0).');
     }
   } else if (input.paygMethod === 'tax_scale') {
     if (!input.taxScaleId) {
@@ -245,6 +255,7 @@ export function validatePayrollConfig(input: {
         rateCents: input.employee.rateCents,
         taxScaleId: input.employee.taxScaleId,
         paygMethod: resolved.payg_method,
+        paygFallbackPct: resolved.payg_fallback_pct,
         paygOverrideDollars: input.employee.paygOverrideDollars,
       })
     );

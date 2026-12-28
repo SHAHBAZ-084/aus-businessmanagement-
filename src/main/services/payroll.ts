@@ -283,6 +283,17 @@ export function listPayslipConfigErrors(
   if (mode === 'generate' && high && !options.confirm_high_hours) {
     errors.push(`${high} Confirm you want to generate with these hours.`);
   }
+  const periodStart = options.period_start || suggestPayslipPeriod(employeeId, db).period_start;
+  const periodEnd = options.period_end || options.period_start || periodStart;
+  if (periodStart && periodEnd && periodEnd >= periodStart) {
+    const excludeId = options.exclude_payslip_id ? Number(options.exclude_payslip_id) : 0;
+    const overlap = findOverlappingPayslip(employeeId, periodStart, periodEnd, db, excludeId);
+    if (overlap) {
+      errors.push(
+        `Payslip dates overlap an existing payslip (${formatDateAU(overlap.period_start)} – ${formatDateAU(overlap.period_end)}).`
+      );
+    }
+  }
   const resolved = resolvePayrollSettings(stored, {
     forPreview,
     allowBlankSuper: Boolean(options.confirm_blank_tax_super),
@@ -311,17 +322,26 @@ export function findOverlappingPayslip(
   employeeId: number,
   periodStart: string,
   periodEnd: string,
-  db: Database.Database = getDb()
+  db: Database.Database = getDb(),
+  excludePayslipId = 0
 ): { id: number; period_start: string; period_end: string } | null {
-  const row = db
-    .prepare(
-      `SELECT id, period_start, period_end FROM payslips
-       WHERE employee_id = ? AND period_start <= ? AND period_end >= ?
-       ORDER BY period_start DESC LIMIT 1`
-    )
-    .get(employeeId, periodEnd, periodStart) as
-    | { id: number; period_start: string; period_end: string }
-    | undefined;
+  const row = (
+    excludePayslipId
+      ? db.prepare(
+          `SELECT id, period_start, period_end FROM payslips
+           WHERE employee_id = ? AND period_start <= ? AND period_end >= ? AND id != ?
+           ORDER BY period_start DESC LIMIT 1`
+        )
+      : db.prepare(
+          `SELECT id, period_start, period_end FROM payslips
+           WHERE employee_id = ? AND period_start <= ? AND period_end >= ?
+           ORDER BY period_start DESC LIMIT 1`
+        )
+  ).get(
+    ...(excludePayslipId
+      ? [employeeId, periodEnd, periodStart, excludePayslipId]
+      : [employeeId, periodEnd, periodStart])
+  ) as { id: number; period_start: string; period_end: string } | undefined;
   return row || null;
 }
 
@@ -490,15 +510,19 @@ function buildPayslipCalculation(
       ? db.prepare(
           `SELECT lines_json, gross_cents, tax_cents, super_cents
            FROM payslips
-           WHERE employee_id = ? AND date_paid >= ? AND date_paid <= ? AND id != ?`
+           WHERE employee_id = ? AND date_paid >= ? AND date_paid <= ?
+             AND period_end < ? AND id != ?`
         )
       : db.prepare(
           `SELECT lines_json, gross_cents, tax_cents, super_cents
            FROM payslips
-           WHERE employee_id = ? AND date_paid >= ? AND date_paid <= ?`
+           WHERE employee_id = ? AND date_paid >= ? AND date_paid <= ?
+             AND period_end < ?`
         )
   ).all(
-    ...(excludeId ? [employeeId, fyStart, fyEnd, excludeId] : [employeeId, fyStart, fyEnd])
+    ...(excludeId
+      ? [employeeId, fyStart, fyEnd, periodStart, excludeId]
+      : [employeeId, fyStart, fyEnd, periodStart])
   ) as Array<{
     lines_json: string;
     gross_cents: number;
@@ -666,9 +690,14 @@ export function generatePayslip(
     return { ok: false, error: 'Enter the ordinary hours' };
   }
 
-  const excludeId = options.exclude_payslip_id ? Number(options.exclude_payslip_id) : 0;
-  const overlap = findOverlappingPayslip(employeeId, slip.period_start, slip.period_end, db);
-  if (overlap && overlap.id !== excludeId) {
+  const overlap = findOverlappingPayslip(
+    employeeId,
+    slip.period_start,
+    slip.period_end,
+    db,
+    0
+  );
+  if (overlap) {
     return {
       ok: false,
       error: `Payslip dates overlap an existing payslip (${formatDateAU(overlap.period_start)} – ${formatDateAU(overlap.period_end)}).`,
@@ -1016,14 +1045,18 @@ export function replacePayslip(
   if (!(firstHours > 0) && !(slip.hours > 0)) {
     return { ok: false, error: 'Enter the ordinary hours' };
   }
-  const dup = db
-    .prepare(
-      `SELECT id FROM payslips
-       WHERE employee_id = ? AND period_start = ? AND period_end = ? AND id != ?`
-    )
-    .get(employeeId, slip.period_start, slip.period_end, payslipId);
-  if (dup) {
-    return { ok: false, error: 'A payslip already exists for this employee and period.' };
+  const overlap = findOverlappingPayslip(
+    employeeId,
+    slip.period_start,
+    slip.period_end,
+    db,
+    payslipId
+  );
+  if (overlap) {
+    return {
+      ok: false,
+      error: `Payslip dates overlap an existing payslip (${formatDateAU(overlap.period_start)} – ${formatDateAU(overlap.period_end)}).`,
+    };
   }
 
   db.transaction(() => {

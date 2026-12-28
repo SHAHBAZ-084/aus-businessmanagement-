@@ -369,15 +369,30 @@ describe('contact forms, payslip tax, and due dates', () => {
       ctx.db
     );
     expect(blank.ok).toBe(false);
-    expect(blank.error).toMatch(/PAYG fallback/i);
+    expect(blank.error).toMatch(/Enter PAYG tax/i);
 
-    saveSettings({ payg_method: 'manual' }, ctx.db);
-    const zero = generatePayslip(
+    const manualTax = generatePayslip(
       employeeId,
       {
         period_start: '2026-12-08',
         period_end: '2026-12-14',
         date_paid: '2026-12-18',
+        hours_by_pay_item_id: { [payItemId]: 10 },
+        payg_override_dollars: 50,
+      },
+      ctx.db
+    );
+    expect(manualTax.ok).toBe(true);
+    expect(manualTax.payslip?.tax_cents).toBe(7_500);
+    expect(manualTax.payslip?.tax_method).toBe('override');
+
+    saveSettings({ payg_method: 'manual' }, ctx.db);
+    const zero = generatePayslip(
+      employeeId,
+      {
+        period_start: '2026-12-22',
+        period_end: '2026-12-28',
+        date_paid: '2026-12-29',
         hours_by_pay_item_id: { [payItemId]: 10 },
         payg_override_dollars: 0,
       },
