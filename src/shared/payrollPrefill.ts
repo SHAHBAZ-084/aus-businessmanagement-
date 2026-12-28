@@ -49,15 +49,22 @@ export type PrefillPayslipHoursResult = {
   scaled_default_total: number;
 };
 
+/** Weekdays on the company working_days list; public holidays are not excluded. */
+function payrollWeekdaysInRange(
+  rangeStart: string,
+  rangeEnd: string,
+  workingDays: string[]
+): number {
+  return countWorkingDays(rangeStart, rangeEnd, workingDays, false, new Set());
+}
+
 function referenceWorkingDaysInPayCycle(
   periodEnd: string,
   payCycleDays: number,
-  workingDays: string[],
-  excludesHolidays: boolean,
-  holidays: Set<string>
+  workingDays: string[]
 ): number {
   const refStart = addDaysISO(periodEnd, -(Math.max(1, payCycleDays) - 1));
-  return countWorkingDays(refStart, periodEnd, workingDays, excludesHolidays, holidays);
+  return payrollWeekdaysInRange(refStart, periodEnd, workingDays);
 }
 
 export function prefillPayslipHours(input: PrefillPayslipHoursInput): PrefillPayslipHoursResult {
@@ -103,19 +110,11 @@ export function prefillPayslipHours(input: PrefillPayslipHoursInput): PrefillPay
     };
   }
   if (!pat) {
-    const wdPeriod = countWorkingDays(
-      start,
-      end,
-      input.working_days,
-      input.leave_excludes_holidays,
-      input.holiday_dates
-    );
+    const wdPeriod = payrollWeekdaysInRange(start, end, input.working_days);
     const wdRef = referenceWorkingDaysInPayCycle(
       input.period_end,
       input.pay_cycle_days,
-      input.working_days,
-      input.leave_excludes_holidays,
-      input.holiday_dates
+      input.working_days
     );
     const scaled =
       wdRef > 0 ? Number(((input.default_hours * wdPeriod) / wdRef).toFixed(2)) : input.default_hours;
@@ -123,9 +122,7 @@ export function prefillPayslipHours(input: PrefillPayslipHoursInput): PrefillPay
       hoursMap[ordinaryId] = scaled;
       const workDates = listDatesInclusive(start, end).filter((d) => {
         const wd = weekdayNameForDate(d);
-        if (!input.working_days.includes(wd)) return false;
-        if (input.leave_excludes_holidays && input.holiday_dates.has(d)) return false;
-        return true;
+        return input.working_days.includes(wd);
       });
       const perDay = workDates.length > 0 ? scaled / workDates.length : scaled;
       for (const d of workDates.length ? workDates : [end]) {
@@ -161,13 +158,15 @@ export function prefillPayslipHours(input: PrefillPayslipHoursInput): PrefillPay
     if (!(h > 0)) continue;
 
     if (isPh) {
-      if (input.day_type_pay_items.public_holiday_pay_item_id) {
-        addHours(input.day_type_pay_items.public_holiday_pay_item_id, h, date);
-      } else {
-        warnings.push(
-          `Public holiday on ${date} has ${h} rostered h — choose a public holiday pay item in Admin → Payroll and leave.`
-        );
+      if (ordinaryId) {
+        addHours(ordinaryId, h, date);
       }
+      const phItem = input.day_type_pay_items.public_holiday_pay_item_id;
+      warnings.push(
+        phItem
+          ? `${date}: public holiday — ${h} h prefilled as ordinary (paid not worked). Move to your public holiday pay item if they worked that day (do not pay both).`
+          : `${date}: public holiday — ${h} h prefilled as ordinary (paid not worked). Set a public holiday pay item in Admin if they worked that day.`
+      );
     } else if (isSunday(date)) {
       if (input.day_type_pay_items.sunday_pay_item_id) {
         addHours(input.day_type_pay_items.sunday_pay_item_id, h, date);

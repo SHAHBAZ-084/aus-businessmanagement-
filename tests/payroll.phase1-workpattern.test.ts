@@ -9,7 +9,6 @@ import {
 } from '../src/main/services/payroll';
 import { saveWorkPattern, saveRateHistoryRow } from '../src/main/services/workPattern';
 import { cycleWeekForDate } from '../src/shared/workPattern';
-import { countWorkingDays } from '../src/shared/calc';
 
 describe('Phase 1 payroll work pattern (worked examples)', () => {
   const ctx = createTestDb('payroll-phase1');
@@ -42,7 +41,7 @@ describe('Phase 1 payroll work pattern (worked examples)', () => {
         `INSERT INTO settings (key, value) VALUES ('pay_cycle_days', ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value`
       )
-      .run(JSON.stringify(10));
+      .run(JSON.stringify(14));
 
     const c = ctx.db
       .prepare(
@@ -62,25 +61,45 @@ describe('Phase 1 payroll work pattern (worked examples)', () => {
 
   afterAll(() => ctx.close());
 
-  it('full-time no pattern: scales default_hours by working days in period vs reference cycle', () => {
-    const pre = prefillPayslipHoursForEmployee(employeeId, '2026-12-01', '2026-12-20', ctx.db);
-    const actual = pre.hours_by_pay_item_id[payItemId];
-    const wdRef = countWorkingDays(
-      '2026-12-11',
-      '2026-12-20',
-      ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
-      true,
-      new Set()
+  it('no pattern: 76 h per 14-day cycle, 1–28 Dec 2026 with PH 25 & 28 → 152 ordinary h', () => {
+    ctx.db.prepare('DELETE FROM employee_work_patterns WHERE contact_id = ?').run(employeeId);
+    ctx.db.prepare('DELETE FROM public_holidays WHERE date IN (?, ?)').run('2026-12-25', '2026-12-28');
+    ctx.db
+      .prepare('INSERT OR IGNORE INTO public_holidays (date, name) VALUES (?, ?), (?, ?)')
+      .run('2026-12-25', 'Christmas', '2026-12-28', 'Boxing Day Observed');
+
+    const pre = prefillPayslipHoursForEmployee(employeeId, '2026-12-01', '2026-12-28', ctx.db);
+    expect(pre.hours_by_pay_item_id[payItemId]).toBe(152);
+  });
+
+  it('3-day pattern: PH on rostered Fri and non-rostered Tue → 45.6 ordinary, note on Fri only', () => {
+    ctx.db.prepare('DELETE FROM employee_work_patterns WHERE contact_id = ?').run(employeeId);
+    ctx.db
+      .prepare('DELETE FROM public_holidays WHERE date IN (?, ?)')
+      .run('2026-12-08', '2026-12-11');
+    ctx.db
+      .prepare('INSERT OR IGNORE INTO public_holidays (date, name) VALUES (?, ?), (?, ?)')
+      .run('2026-12-08', 'Test Tue PH', '2026-12-11', 'Test Fri PH');
+
+    saveWorkPattern(
+      employeeId,
+      {
+        effective_from: '2026-12-01',
+        cycle_weeks: 1,
+        is_casual: false,
+        pattern: {
+          week1: { Mon: 7.6, Wed: 7.6, Fri: 7.6 },
+          week2: {},
+        },
+      },
+      ctx.db
     );
-    const wdPeriod = countWorkingDays(
-      '2026-12-01',
-      '2026-12-20',
-      ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
-      true,
-      new Set()
-    );
-    const expected = Number(((76 * wdPeriod) / wdRef).toFixed(2));
-    expect(actual).toBe(expected);
+
+    const pre = prefillPayslipHoursForEmployee(employeeId, '2026-12-08', '2026-12-21', ctx.db);
+    expect(pre.hours_by_pay_item_id[payItemId]).toBe(45.6);
+    expect(Object.keys(pre.hours_by_pay_item_id).length).toBe(1);
+    expect(pre.warnings.some((w) => w.includes('2026-12-11'))).toBe(true);
+    expect(pre.warnings.some((w) => w.includes('2026-12-08'))).toBe(false);
   });
 
   it('part-time 3-day pattern: expected 22.8 h over 7 days, actual matches', () => {
@@ -104,6 +123,7 @@ describe('Phase 1 payroll work pattern (worked examples)', () => {
   it('2-week roster: week 1 anchor and expected 12 h total', () => {
     expect(cycleWeekForDate('2026-11-24', '2026-11-24', 2)).toBe(1);
     expect(cycleWeekForDate('2026-11-24', '2026-12-01', 2)).toBe(2);
+    ctx.db.prepare('DELETE FROM employee_work_patterns WHERE contact_id = ?').run(employeeId);
     saveWorkPattern(
       employeeId,
       {
