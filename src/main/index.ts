@@ -51,7 +51,9 @@ function createMainWindow(): void {
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (e, url) => {
     const allowedLocal =
-      url.startsWith('http://localhost:5173') || url.startsWith('file://');
+      url.startsWith('http://localhost:5173') ||
+      url.startsWith('file://') ||
+      url.startsWith('data:text/html');
     if (!allowedLocal) {
       e.preventDefault();
     }
