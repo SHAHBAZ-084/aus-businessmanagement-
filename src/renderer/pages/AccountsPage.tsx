@@ -38,6 +38,14 @@ import {
   type SalaryPeriodKind,
 } from '../../shared/salaryPeriod';
 import {
+  effectiveWorkPatternOnDate,
+  explainZeroPrefillHours,
+  periodFarInFutureWarning,
+  prefillFatalError,
+  prefillHoursTotal,
+} from '../../shared/payrollPrefillFormHints';
+import type { WorkPatternRow } from '../../shared/workPattern';
+import {
   buildInvoiceReportCsv,
   buildInvoiceReportHtml,
 } from '../../shared/invoiceReport';
@@ -2829,6 +2837,9 @@ function PayrollView() {
   const [genPreview, setGenPreview] = useState<Payslip | null>(null);
   const [genPreviewErrors, setGenPreviewErrors] = useState<string[]>([]);
   const [genPreviewWarnings, setGenPreviewWarnings] = useState<string[]>([]);
+  const [genPrefillError, setGenPrefillError] = useState('');
+  const [genZeroHourHints, setGenZeroHourHints] = useState<string[]>([]);
+  const [genPeriodFutureWarning, setGenPeriodFutureWarning] = useState('');
   const [genBlankSuperConfirmOpen, setGenBlankSuperConfirmOpen] = useState(false);
   const [confirmBlankTaxSuper, setConfirmBlankTaxSuper] = useState(false);
   const [genHighHoursConfirmOpen, setGenHighHoursConfirmOpen] = useState(false);
@@ -2873,11 +2884,44 @@ function PayrollView() {
       let prefillWarnings: string[] = [];
       let rosterDays: Array<{ cycle_week?: number }> = [];
       let prefillMap: Record<number, number> = {};
+      setGenPrefillError('');
+      setGenZeroHourHints([]);
+      setGenPeriodFutureWarning(
+        periodFarInFutureWarning(periodStart, getTodayISO()) || ''
+      );
       if (employeeId && periodStart && periodEnd) {
-        const pre = await window.api.payroll.prefillHours(employeeId, periodStart, periodEnd);
-        prefillMap = pre.hours_by_pay_item_id;
-        prefillWarnings = pre.warnings;
-        rosterDays = pre.roster_days;
+        try {
+          const pre = await window.api.payroll.prefillHours(employeeId, periodStart, periodEnd);
+          prefillMap = pre.hours_by_pay_item_id;
+          prefillWarnings = pre.warnings;
+          rosterDays = pre.roster_days;
+          const fatal = prefillFatalError(prefillWarnings);
+          if (fatal) {
+            setGenPrefillError(fatal);
+          } else {
+            const total = prefillHoursTotal(prefillMap);
+            const contact = await window.api.contacts.get(employeeId);
+            const patterns = (await window.api.workPattern.list(
+              employeeId
+            )) as WorkPatternRow[];
+            const payBasis =
+              contact?.employee?.pay_type_basis || genPayBasis || 'Hourly';
+            const hints = explainZeroPrefillHours(total, {
+              period_start: periodStart,
+              period_end: periodEnd,
+              default_hours: Number(contact?.employee?.default_hours ?? 0),
+              start_date: contact?.employee?.start_date || '',
+              end_date: contact?.employee?.end_date || '',
+              pay_basis: payBasis,
+              active_pattern: effectiveWorkPatternOnDate(patterns, periodEnd),
+            });
+            setGenZeroHourHints(hints);
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          setGenPrefillError(msg || 'Could not prefill hours.');
+          setGenZeroHourHints([]);
+        }
       }
       setHoursByItem((prev) => {
         const next: Record<number, string | number> = {};
@@ -2913,8 +2957,13 @@ function PayrollView() {
         setRosterHint('');
       }
     },
-    []
+    [genPayBasis]
   );
+
+  useEffect(() => {
+    if (!genOpen) return;
+    setGenPeriodFutureWarning(periodFarInFutureWarning(genStart, getTodayISO()) || '');
+  }, [genOpen, genStart]);
 
   const previewOptions = useMemo(() => {
     const paygTrim = genPayg.trim();
@@ -3141,6 +3190,9 @@ function PayrollView() {
             setGenPayg('');
             setGenPreview(null);
             setGenPreviewErrors([]);
+            setGenPrefillError('');
+            setGenZeroHourHints([]);
+            setGenPeriodFutureWarning('');
             setGenOpen(true);
           }}
         >
@@ -3625,6 +3677,26 @@ function PayrollView() {
             />
           </FieldRow>
           {rosterHint ? <p className="mu">{rosterHint}</p> : null}
+          {genPrefillError ? (
+            <p className="rt" role="alert" style={{ margin: '8px 0' }}>
+              {genPrefillError}
+            </p>
+          ) : null}
+          {genZeroHourHints.length > 0 ? (
+            <div className="mu" style={{ margin: '8px 0' }}>
+              <p style={{ margin: '0 0 4px', fontWeight: 600 }}>Why prefilled hours are 0</p>
+              <ul style={{ margin: 0, paddingLeft: 20 }}>
+                {genZeroHourHints.map((h) => (
+                  <li key={h}>{h}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {genPeriodFutureWarning ? (
+            <p className="mu" style={{ margin: '8px 0', color: 'var(--warn, #b45309)' }}>
+              {genPeriodFutureWarning}
+            </p>
+          ) : null}
           {genPayBasis === 'Salary' ? (
             <FieldRow label="Salary period">
               <select
@@ -3681,11 +3753,14 @@ function PayrollView() {
               }}
             />
           </FieldRow>
-          {genPreviewWarnings.length > 0 ? (
+          {genPreviewWarnings.filter((w) => !genPrefillError || w !== genPrefillError).length >
+          0 ? (
             <ul className="mu" style={{ color: 'var(--warn, #b45309)' }}>
-              {genPreviewWarnings.map((w) => (
-                <li key={w}>{w}</li>
-              ))}
+              {genPreviewWarnings
+                .filter((w) => !genPrefillError || w !== genPrefillError)
+                .map((w) => (
+                  <li key={w}>{w}</li>
+                ))}
             </ul>
           ) : null}
           {genPreviewErrors.length > 0 ? (
