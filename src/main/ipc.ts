@@ -340,6 +340,9 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   );
 
   // Payroll
+  handle('payroll:suggestPeriod', (_e, employeeId: number) =>
+    paySvc.suggestPayslipPeriod(employeeId)
+  );
   handle('payroll:defaultPeriod', (_e, businessId: number) =>
     paySvc.getDefaultPayPeriod(businessId)
   );

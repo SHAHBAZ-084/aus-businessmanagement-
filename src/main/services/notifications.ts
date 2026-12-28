@@ -6,7 +6,6 @@ import {
   diffDaysISO,
   formatDateAU,
   formatMoney,
-  getNextPayRunDate,
   getTodayISO,
 } from '../../shared/calc';
 import { getAllSettings } from './settings';
@@ -207,40 +206,53 @@ export function buildNotificationsForBusiness(
     push('People', 'Urgent', text, 'contacts');
   }
 
-  // Pay run due — lightweight, no full calculatePayRun
-  const empCount = (
-    db
+  // Payslip due — per employee latest payslip (no payslip → no reminder)
+  const employees = db
+    .prepare(
+      `SELECT id FROM contacts
+       WHERE business_id = ? AND type = 'Employee' AND archived = 0`
+    )
+    .all(businessId) as Array<{ id: number }>;
+  let soonestDue: string | null = null;
+  let dueCount = 0;
+  for (const emp of employees) {
+    const latest = db
       .prepare(
-        `SELECT COUNT(*) AS c FROM contacts
-         WHERE business_id = ? AND type = 'Employee' AND archived = 0`
+        `SELECT period_start, period_end FROM payslips
+         WHERE employee_id = ?
+         ORDER BY period_end DESC, id DESC
+         LIMIT 1`
       )
-      .get(businessId) as { c: number }
-  ).c;
-  if (empCount > 0) {
-    const nextRun = getNextPayRunDate(
-      today,
-      settings.pay_cycle_anchor || '2026-11-24',
-      Number(settings.pay_cycle_days || 14),
-      Number(settings.date_paid_offset_days ?? 4)
-    );
-    const daysToPayRun = diffDaysISO(nextRun.datePaid, today);
-    const existingSlips = (
-      db
-        .prepare(
-          'SELECT COUNT(*) as c FROM payslips WHERE business_id = ? AND period_start = ? AND period_end = ?'
-        )
-        .get(businessId, nextRun.periodStart, nextRun.periodEnd) as { c: number }
-    ).c;
-
-    if (daysToPayRun >= 0 && daysToPayRun <= payrunDays && existingSlips === 0) {
-      const d = new Date(nextRun.datePaid + 'T00:00:00');
-      const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
-      const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][
-        d.getMonth()
-      ];
-      push('People', 'Soon', `Payslips are due ${wd} ${d.getDate()} ${mon}`, 'accounts:payroll');
+      .get(emp.id) as { period_start: string; period_end: string } | undefined;
+    if (!latest) continue;
+    const len = diffDaysISO(latest.period_end, latest.period_start) + 1;
+    const due = addDaysISO(latest.period_end, len);
+    const nextStart = addDaysISO(latest.period_end, 1);
+    const hasNext = db
+      .prepare(
+        `SELECT 1 FROM payslips WHERE employee_id = ? AND period_start >= ? LIMIT 1`
+      )
+      .get(emp.id, nextStart);
+    if (hasNext) continue;
+    const daysToDue = diffDaysISO(due, today);
+    if (daysToDue >= 0 && daysToDue <= payrunDays) {
+      dueCount++;
+      if (!soonestDue || due < soonestDue) soonestDue = due;
     }
-
+  }
+  if (dueCount > 0 && soonestDue) {
+    const d = new Date(soonestDue + 'T00:00:00');
+    const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()];
+    const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][
+      d.getMonth()
+    ];
+    const suffix = dueCount > 1 ? ` (${dueCount} employees)` : '';
+    push(
+      'People',
+      'Soon',
+      `Payslips are due ${wd} ${d.getDate()} ${mon}${suffix}`,
+      'accounts:payroll'
+    );
   }
 
   if (includeSystem) {

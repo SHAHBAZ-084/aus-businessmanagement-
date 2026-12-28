@@ -72,20 +72,15 @@ export function PayrollLeaveAdmin() {
     const s = snap.settings;
     setForm({
       hours_per_day: numStr(s.hours_per_day),
-      standard_hours_per_week: numStr(s.standard_hours_per_week),
-      weeks_per_year: numStr(s.weeks_per_year),
-      pay_cycle_days: numStr(s.pay_cycle_days),
-      pay_cycle_anchor: s.pay_cycle_anchor || '',
-      date_paid_offset_days: numStr(s.date_paid_offset_days),
       financial_year_start: s.financial_year_start || '',
       super_pct: numStr(s.super_pct),
-      leave_excludes_holidays: s.leave_excludes_holidays,
       payg_method: s.payg_method || 'Not set',
       payg_fallback_pct: numStr(s.payg_fallback_pct),
       working_days: s.working_days || [],
       pay_item_saturday_id: s.pay_item_saturday_id ?? 'Not set',
       pay_item_sunday_id: s.pay_item_sunday_id ?? 'Not set',
       pay_item_public_holiday_id: s.pay_item_public_holiday_id ?? 'Not set',
+      pay_item_public_holiday_not_worked_id: s.pay_item_public_holiday_not_worked_id ?? 'Not set',
     });
   }, [snap]);
 
@@ -97,22 +92,17 @@ export function PayrollLeaveAdmin() {
       else payload[key] = Number(v);
     };
     numOrNull('hours_per_day');
-    numOrNull('standard_hours_per_week');
-    numOrNull('weeks_per_year');
-    numOrNull('pay_cycle_days');
-    numOrNull('date_paid_offset_days');
     numOrNull('super_pct');
     numOrNull('payg_fallback_pct');
-    payload.pay_cycle_anchor = form.pay_cycle_anchor || null;
     payload.financial_year_start = form.financial_year_start || null;
     payload.working_days = form.working_days;
-    payload.leave_excludes_holidays = form.leave_excludes_holidays ?? null;
     const pm = form.payg_method;
     payload.payg_method = pm === 'Not set' || !pm ? null : pm;
     for (const key of [
       'pay_item_saturday_id',
       'pay_item_sunday_id',
       'pay_item_public_holiday_id',
+      'pay_item_public_holiday_not_worked_id',
     ] as const) {
       const v = form[key];
       payload[key] = v === 'Not set' || v === '' || v == null ? null : Number(v);
@@ -210,20 +200,6 @@ export function PayrollLeaveAdmin() {
               onValue={(v) => setForm({ ...form, hours_per_day: v })}
             />
           </FieldRow>
-          <FieldRow label="Standard hours per week">
-            <NonNegativeInput
-              ariaLabel="Standard hours per week"
-              value={form.standard_hours_per_week as string | number}
-              onValue={(v) => setForm({ ...form, standard_hours_per_week: v })}
-            />
-          </FieldRow>
-          <FieldRow label="Weeks per year">
-            <NonNegativeInput
-              ariaLabel="Weeks per year"
-              value={form.weeks_per_year as string | number}
-              onValue={(v) => setForm({ ...form, weeks_per_year: v })}
-            />
-          </FieldRow>
           <FieldRow label="Working days">
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
               {WEEKDAY_NAMES.map((d) => {
@@ -293,7 +269,7 @@ export function PayrollLeaveAdmin() {
                 ))}
             </select>
           </FieldRow>
-          <FieldRow label="Public holiday pay item">
+          <FieldRow label="Public holiday worked pay item">
             <select
               className="in"
               value={String(form.pay_item_public_holiday_id ?? 'Not set')}
@@ -315,26 +291,27 @@ export function PayrollLeaveAdmin() {
                 ))}
             </select>
           </FieldRow>
-          <FieldRow label="Pay cycle length (days)">
-            <NonNegativeInput
-              ariaLabel="Pay cycle days"
-              value={form.pay_cycle_days as string | number}
-              onValue={(v) => setForm({ ...form, pay_cycle_days: v })}
-            />
-          </FieldRow>
-          <FieldRow label="Pay cycle start date">
-            <DateField
-              ariaLabel="Pay cycle anchor"
-              value={String(form.pay_cycle_anchor || '')}
-              onChange={(v) => setForm({ ...form, pay_cycle_anchor: v })}
-            />
-          </FieldRow>
-          <FieldRow label="Date paid offset days">
-            <NonNegativeInput
-              ariaLabel="Date paid offset"
-              value={form.date_paid_offset_days as string | number}
-              onValue={(v) => setForm({ ...form, date_paid_offset_days: v })}
-            />
+          <FieldRow label="Public holiday not worked pay item">
+            <select
+              className="in"
+              value={String(form.pay_item_public_holiday_not_worked_id ?? 'Not set')}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  pay_item_public_holiday_not_worked_id:
+                    e.target.value === 'Not set' ? 'Not set' : Number(e.target.value),
+                })
+              }
+            >
+              <option value="Not set">Not set</option>
+              {snap.pay_items
+                .filter((p) => p.active)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+            </select>
           </FieldRow>
           <FieldRow label="Financial year start (MM-DD)">
             <input
@@ -349,14 +326,6 @@ export function PayrollLeaveAdmin() {
               ariaLabel="Super percent"
               value={form.super_pct as string | number}
               onValue={(v) => setForm({ ...form, super_pct: v })}
-            />
-          </FieldRow>
-          <FieldRow label="Leave excludes public holidays">
-            <Segmented
-              options={['Not set', 'Yes', 'No']}
-              value={triLabel(form.leave_excludes_holidays as boolean | null)}
-              onChange={(v) => setForm({ ...form, leave_excludes_holidays: parseTri(v) })}
-              width={220}
             />
           </FieldRow>
           <FieldRow label="PAYG method">
@@ -589,6 +558,8 @@ export function PayrollLeaveAdmin() {
                   <option value="Not set">Not set</option>
                   <option value="Hourly">Hourly</option>
                   <option value="Salary">Salary</option>
+                  <option value="Daily">Daily</option>
+                  <option value="Casual">Casual</option>
                 </select>
               </FieldRow>
               <FieldRow label="Loading %">

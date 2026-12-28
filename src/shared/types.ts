@@ -191,7 +191,8 @@ export interface EmployeeProfile {
   role_name?: string;
   pay_type_item_id: number | null;
   pay_type_name?: string;
-  pay_type_basis?: 'Hourly' | 'Salary';
+  pay_type_basis?: 'Hourly' | 'Salary' | 'Daily' | 'Casual';
+  rate_for_basis?: string;
   pay_type_loading?: number;
   pay_type_leave_entitled?: boolean;
   rate_cents: number;

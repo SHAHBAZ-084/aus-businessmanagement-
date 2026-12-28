@@ -1,0 +1,1 @@
+ALTER TABLE employee_profiles ADD COLUMN rate_for_basis TEXT NOT NULL DEFAULT '';

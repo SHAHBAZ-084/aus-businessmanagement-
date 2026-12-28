@@ -7,6 +7,7 @@ import {
   ResolvedPayrollSettings,
   StoredPayrollSettings,
 } from './payrollSettings';
+import { derivedStandardHoursPerWeek, legacyPayCycleDefaults } from './payrollDerived';
 
 export function storedPayrollWarnings(stored: StoredPayrollSettings, holidayCount: number): string[] {
   const warnings: string[] = [];
@@ -35,21 +36,6 @@ export function validateStoredPayrollSettings(
   if (!stored.working_days || stored.working_days.length === 0) {
     errors.push('Set Working days in Admin → Payroll and leave.');
   }
-  if (!isPositiveNumber(stored.standard_hours_per_week)) {
-    errors.push('Set Standard hours per week in Admin → Payroll and leave.');
-  }
-  if (!isPositiveNumber(stored.weeks_per_year)) {
-    errors.push('Set Weeks per year in Admin → Payroll and leave.');
-  }
-  if (!isPositiveNumber(stored.pay_cycle_days)) {
-    errors.push('Set Pay cycle length (days) in Admin → Payroll and leave.');
-  }
-  if (!stored.pay_cycle_anchor || !/^\d{4}-\d{2}-\d{2}$/.test(stored.pay_cycle_anchor)) {
-    errors.push('Set Pay cycle start date in Admin → Payroll and leave.');
-  }
-  if (!isNonNegativeNumber(stored.date_paid_offset_days)) {
-    errors.push('Set Date paid offset days in Admin → Payroll and leave.');
-  }
   if (!stored.financial_year_start || !/^\d{2}-\d{2}$/.test(stored.financial_year_start)) {
     errors.push('Set Financial year start in Admin → Payroll and leave.');
   }
@@ -57,9 +43,6 @@ export function validateStoredPayrollSettings(
     if (!(opts?.forPreview || opts?.allowBlankSuper)) {
       errors.push('Set Super % in Admin → Payroll and leave.');
     }
-  }
-  if (stored.leave_excludes_holidays === null) {
-    errors.push('Set whether leave excludes public holidays in Admin → Payroll and leave.');
   }
   if (!stored.payg_method) {
     errors.push('Set PAYG method in Admin → Payroll and leave.');
@@ -77,17 +60,19 @@ export function resolvePayrollSettings(
 ): ResolvedPayrollSettings | null {
   const errors = validateStoredPayrollSettings(stored, opts);
   if (errors.length) return null;
+  const cycle = legacyPayCycleDefaults(stored);
+  const working_days = stored.working_days!;
   return {
     hours_per_day: stored.hours_per_day!,
-    working_days: stored.working_days!,
-    standard_hours_per_week: stored.standard_hours_per_week!,
-    weeks_per_year: stored.weeks_per_year!,
-    pay_cycle_days: stored.pay_cycle_days!,
-    pay_cycle_anchor: stored.pay_cycle_anchor!,
-    date_paid_offset_days: stored.date_paid_offset_days!,
+    working_days,
+    standard_hours_per_week: derivedStandardHoursPerWeek(stored.hours_per_day!, working_days),
+    weeks_per_year: 52,
+    pay_cycle_days: cycle.pay_cycle_days,
+    pay_cycle_anchor: cycle.pay_cycle_anchor,
+    date_paid_offset_days: cycle.date_paid_offset_days,
     financial_year_start: stored.financial_year_start!,
     super_pct: stored.super_pct ?? 0,
-    leave_excludes_holidays: stored.leave_excludes_holidays!,
+    leave_excludes_holidays: true,
     payg_method: stored.payg_method as PaygMethodSetting,
     payg_fallback_pct: stored.payg_fallback_pct ?? 0,
   };

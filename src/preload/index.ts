@@ -267,6 +267,8 @@ const api = {
   payroll: {
     defaultPeriod: (businessId: number) =>
       ipcRenderer.invoke('payroll:defaultPeriod', businessId),
+    suggestPeriod: (employeeId: number) =>
+      ipcRenderer.invoke('payroll:suggestPeriod', employeeId),
     calculateRun: (businessId: number) => ipcRenderer.invoke('payroll:calculateRun', businessId),
     previewPayslip: (employeeId: number, options: PayslipPreviewOptions) =>
       ipcRenderer.invoke('payroll:previewPayslip', employeeId, options),

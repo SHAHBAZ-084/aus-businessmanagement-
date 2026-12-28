@@ -340,7 +340,9 @@ export function ContactsPage() {
     const rateLabel =
       emp?.pay_type_basis === 'Salary'
         ? `${formatMoney(emp.rate_cents)} per year`
-        : `${formatMoney(emp?.rate_cents || 0)} per hour`;
+        : emp?.pay_type_basis === 'Daily'
+          ? `${formatMoney(emp.rate_cents)} per day`
+          : `${formatMoney(emp?.rate_cents || 0)} per hour`;
     const labelText =
       detail.label_item_ids
         .map((id) => labelItems.find((l) => l.id === id)?.name)
@@ -1366,6 +1368,8 @@ function ContactEditForm({
   const [employeeNo, setEmployeeNo] = useState('');
   const [roleId, setRoleId] = useState<number | null>(null);
   const [payTypeId, setPayTypeId] = useState<number | null>(null);
+  const [loadedPayTypeId, setLoadedPayTypeId] = useState<number | null>(null);
+  const [loadedRateForBasis, setLoadedRateForBasis] = useState('');
   const [rateDollars, setRateDollars] = useState('');
   const [defaultHours, setDefaultHours] = useState<string | number>(0);
   const [startDate, setStartDate] = useState(getTodayISO());
@@ -1463,6 +1467,8 @@ function ContactEditForm({
         setEmployeeNo(c.employee.employee_no);
         setRoleId(c.employee.role_item_id);
         setPayTypeId(c.employee.pay_type_item_id);
+        setLoadedPayTypeId(c.employee.pay_type_item_id);
+        setLoadedRateForBasis(c.employee.rate_for_basis || c.employee.pay_type_basis || '');
         setRateDollars(String((c.employee.rate_cents || 0) / 100));
         setDefaultHours(c.employee.default_hours || 0);
         setStartDate(c.employee.start_date || getTodayISO());
@@ -1500,6 +1506,12 @@ function ContactEditForm({
     (selectedPayType?.meta as { basis?: string } | undefined)?.basis ||
     JSON.parse(selectedPayType?.meta_json || '{}').basis ||
     'Hourly';
+  const rateFieldLabel =
+    payBasis === 'Salary'
+      ? 'Annual salary'
+      : payBasis === 'Daily'
+        ? 'Rate per day'
+        : 'Hourly rate';
 
   const buildBasePayload = (id?: number) => ({
     id,
@@ -1891,7 +1903,23 @@ function ContactEditForm({
                 <select
                   className="in"
                   value={payTypeId || ''}
-                  onChange={(e) => setPayTypeId(Number(e.target.value))}
+                  onChange={(e) => {
+                    const nextId = Number(e.target.value);
+                    const nextType = payTypes.find((p) => p.id === nextId);
+                    const nextBasis =
+                      (nextType?.meta as { basis?: string } | undefined)?.basis ||
+                      JSON.parse(nextType?.meta_json || '{}').basis ||
+                      'Hourly';
+                    if (
+                      loadedPayTypeId &&
+                      nextId !== loadedPayTypeId &&
+                      loadedRateForBasis &&
+                      nextBasis !== loadedRateForBasis
+                    ) {
+                      setRateDollars('');
+                    }
+                    setPayTypeId(nextId);
+                  }}
                 >
                   {payTypes.map((r) => (
                     <option key={r.id} value={r.id}>
@@ -1900,15 +1928,15 @@ function ContactEditForm({
                   ))}
                 </select>
               </FieldRow>
-              <FieldRow label={payBasis === 'Salary' ? 'Annual salary' : 'Hourly rate'}>
+              <FieldRow label={rateFieldLabel}>
                 <NonNegativeInput
-                  ariaLabel={payBasis === 'Salary' ? 'Annual salary' : 'Hourly rate'}
+                  ariaLabel={rateFieldLabel}
                   value={rateDollars}
                   onValue={setRateDollars}
                 />
               </FieldRow>
-              {payBasis === 'Hourly' ? (
-                <FieldRow label="Default hours per pay period">
+              {payBasis === 'Hourly' || payBasis === 'Daily' ? (
+                <FieldRow label="Default hours per fortnight">
                   <NonNegativeInput
                     ariaLabel="Default hours per pay period"
                     value={defaultHours}

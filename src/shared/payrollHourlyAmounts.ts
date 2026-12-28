@@ -2,6 +2,7 @@ import { ListItem } from './types';
 import { payItemMeta } from './payrollSettings';
 import { roundHalfUp } from './calc';
 import type { HourAllocation } from './payrollPrefill';
+import { SalaryPeriodKind } from './salaryPeriod';
 
 export function sumHoursByPayItem(allocations: HourAllocation[]): Record<number, number> {
   const out: Record<number, number> = {};
@@ -95,19 +96,36 @@ export function salaryGrossCentsForPeriod(input: {
   end_date: string;
   weeks_per_year: number;
   rateCentsForDate: (dateISO: string) => number;
+  periodKind: SalaryPeriodKind;
 }): number {
   let start = input.period_start;
   let end = input.period_end;
   if (input.start_date && input.start_date > start) start = input.start_date;
   if (input.end_date && input.end_date < end) end = input.end_date;
   if (end < start) return 0;
+
   const weeks = Math.max(1, input.weeks_per_year);
+  const periodDays = diffDaysInclusive(input.period_start, input.period_end);
+  const employed = employmentDays(input.period_start, input.period_end, input.start_date, input.end_date);
+  const factor = periodDays > 0 ? employed / periodDays : 0;
+  const annual = input.rateCentsForDate(start);
+
+  if (input.periodKind === 'month') {
+    return roundHalfUp((annual / 12) * factor);
+  }
+  if (input.periodKind === 'week') {
+    return roundHalfUp((annual / weeks) * factor);
+  }
+  if (input.periodKind === 'fortnight') {
+    return roundHalfUp(((annual / weeks) * 2) * factor);
+  }
+
   let total = 0;
   let cur = start;
   let guard = 0;
   while (cur <= end && guard++ < 400) {
-    const annual = input.rateCentsForDate(cur);
-    total += annual / (weeks * 7);
+    const annualDay = input.rateCentsForDate(cur);
+    total += annualDay / (weeks * 7);
     const [y, m, d] = cur.split('-').map(Number);
     const next = new Date(Date.UTC(y, m - 1, d + 1));
     cur = `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-${String(next.getUTCDate()).padStart(2, '0')}`;

@@ -16,6 +16,7 @@ describe('Phase 1 payroll work pattern (worked examples)', () => {
   let payItemId = 0;
   let payTypeId = 0;
   let satItemId = 0;
+  let phNotWorkedItemId = 0;
 
   beforeAll(() => {
     const seeded = seedPayrollConfig(ctx.db);
@@ -30,12 +31,27 @@ describe('Phase 1 payroll work pattern (worked examples)', () => {
         JSON.stringify({ multiplier: 1.5, ote: true, leave_accrual: false, show_when_zero: false })
       );
     satItemId = Number(sat.lastInsertRowid);
+    const phNw = ctx.db
+      .prepare(
+        `INSERT INTO list_items (list_key, name, active, sort, meta_json)
+         VALUES ('pay_items', 'PH not worked', 1, 3, ?)`
+      )
+      .run(
+        JSON.stringify({ multiplier: 1, ote: true, leave_accrual: false, show_when_zero: false })
+      );
+    phNotWorkedItemId = Number(phNw.lastInsertRowid);
     ctx.db
       .prepare(
         `INSERT INTO settings (key, value) VALUES ('pay_item_saturday_id', ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value`
       )
       .run(JSON.stringify(satItemId));
+    ctx.db
+      .prepare(
+        `INSERT INTO settings (key, value) VALUES ('pay_item_public_holiday_not_worked_id', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+      )
+      .run(JSON.stringify(phNotWorkedItemId));
     ctx.db
       .prepare(
         `INSERT INTO settings (key, value) VALUES ('pay_cycle_days', ?)
@@ -96,10 +112,16 @@ describe('Phase 1 payroll work pattern (worked examples)', () => {
     );
 
     const pre = prefillPayslipHoursForEmployee(employeeId, '2026-12-08', '2026-12-21', ctx.db);
-    expect(pre.hours_by_pay_item_id[payItemId]).toBe(45.6);
-    expect(Object.keys(pre.hours_by_pay_item_id).length).toBe(1);
-    expect(pre.warnings.some((w) => w.includes('2026-12-11'))).toBe(true);
+    expect(pre.hours_by_pay_item_id[payItemId]).toBe(38);
+    expect(pre.hours_by_pay_item_id[phNotWorkedItemId]).toBe(7.6);
+    expect(pre.warnings.some((w) => w.includes('2026-12-11'))).toBe(false);
     expect(pre.warnings.some((w) => w.includes('2026-12-08'))).toBe(false);
+  });
+
+  it('no pattern: 1–30 Nov 2026 → 159.6 ordinary hours', () => {
+    ctx.db.prepare('DELETE FROM employee_work_patterns WHERE contact_id = ?').run(employeeId);
+    const pre = prefillPayslipHoursForEmployee(employeeId, '2026-11-01', '2026-11-30', ctx.db);
+    expect(pre.hours_by_pay_item_id[payItemId]).toBe(159.6);
   });
 
   it('part-time 3-day pattern: expected 22.8 h over 7 days, actual matches', () => {

@@ -24,6 +24,7 @@ import { getAllSettings } from './settings';
 import { listItemsByKey } from './lists';
 import { invoiceBalanceCents, invoiceIsFullyPaid } from '../../shared/invoicePay';
 import { isNegativeTypedValue } from '../../shared/nonNegative';
+import { payTypeMeta } from '../../shared/payrollSettings';
 import {
   employeeIdCharsOk,
   employeeIdKey,
@@ -437,14 +438,15 @@ function hydrateContactSummariesBatch(
       )
       .all(...ids) as Array<Record<string, unknown>>
   ).forEach((ep) => {
-    let basis: 'Hourly' | 'Salary' = 'Hourly';
+    let basis: EmployeeProfile['pay_type_basis'] = 'Hourly';
     let loading = 0;
     let leaveEntitled = true;
     try {
-      const m = JSON.parse(String(ep.pay_type_meta || '{}'));
-      if (m.basis === 'Salary') basis = 'Salary';
-      loading = Number(m.loading || 0);
-      leaveEntitled = m.leave_entitled !== false;
+      const m = payTypeMeta(JSON.parse(String(ep.pay_type_meta || '{}')));
+      if (m.basis) basis = m.basis;
+      loading = Number(m.loading_pct || 0);
+      const raw = JSON.parse(String(ep.pay_type_meta || '{}'));
+      leaveEntitled = raw.leave_entitled !== false;
     } catch {
       // ignore
     }
@@ -459,6 +461,7 @@ function hydrateContactSummariesBatch(
       pay_type_loading: loading,
       pay_type_leave_entitled: leaveEntitled,
       rate_cents: Number(ep.rate_cents || 0),
+      rate_for_basis: String(ep.rate_for_basis || ''),
       default_hours: Number(ep.default_hours || 0),
       start_date: String(ep.start_date || ''),
       address1: String(ep.address1 || ''),
@@ -641,21 +644,23 @@ export function getEmployeeProfile(
     )
     .get(contactId) as (EmployeeProfile & { pay_type_meta?: string }) | undefined;
   if (!row) return null;
-  let basis: 'Hourly' | 'Salary' = 'Hourly';
+  let basis: EmployeeProfile['pay_type_basis'] = 'Hourly';
   let loading = 0;
   let leaveEntitled = true;
   if (row.pay_type_meta) {
     try {
-      const m = JSON.parse(row.pay_type_meta);
-      basis = m.basis === 'Salary' ? 'Salary' : 'Hourly';
+      const m = payTypeMeta(JSON.parse(row.pay_type_meta));
+      if (m.basis) basis = m.basis;
       loading = Number(m.loading_pct || 0);
-      leaveEntitled = m.leave_entitled !== false;
+      const raw = JSON.parse(row.pay_type_meta);
+      leaveEntitled = raw.leave_entitled !== false;
     } catch {
       // ignore
     }
   }
   return {
     ...row,
+    rate_for_basis: String((row as { rate_for_basis?: string }).rate_for_basis || ''),
     pay_type_basis: basis,
     pay_type_loading: loading,
     pay_type_leave_entitled: leaveEntitled,
@@ -979,6 +984,36 @@ export function saveContact(
     // Employee profile + leave openings
     if (input.type === 'Employee' && input.employee) {
       const emp = input.employee;
+      let newBasis = 'Hourly';
+      if (emp.pay_type_item_id) {
+        const ptRow = db
+          .prepare('SELECT meta_json FROM list_items WHERE id = ?')
+          .get(emp.pay_type_item_id) as { meta_json: string } | undefined;
+        newBasis = payTypeMeta(JSON.parse(ptRow?.meta_json || '{}')).basis || 'Hourly';
+      }
+      if (contactId) {
+        const prev = db
+          .prepare(
+            'SELECT pay_type_item_id, rate_cents, rate_for_basis FROM employee_profiles WHERE contact_id = ?'
+          )
+          .get(contactId) as
+          | { pay_type_item_id: number | null; rate_cents: number; rate_for_basis: string }
+          | undefined;
+        if (prev && emp.pay_type_item_id !== prev.pay_type_item_id) {
+          let oldBasis = prev.rate_for_basis || '';
+          if (!oldBasis && prev.pay_type_item_id) {
+            const oldPt = db
+              .prepare('SELECT meta_json FROM list_items WHERE id = ?')
+              .get(prev.pay_type_item_id) as { meta_json: string } | undefined;
+            oldBasis = payTypeMeta(JSON.parse(oldPt?.meta_json || '{}')).basis || 'Hourly';
+          }
+          if (oldBasis && newBasis !== oldBasis) {
+            if (Number(emp.rate_cents || 0) === Number(prev.rate_cents || 0)) {
+              throw new Error('Re-enter the pay rate after changing pay basis');
+            }
+          }
+        }
+      }
       const typedNo = (emp.employee_no || '').trim();
       const autoNo = getNextEmployeeNo(db);
       const empNo = typedNo || autoNo;
@@ -989,15 +1024,16 @@ export function saveContact(
         !typedNo || (!input.id && employeeIdKey(typedNo) === employeeIdKey(autoNo));
       db.prepare(
         `INSERT INTO employee_profiles
-         (contact_id, employee_no, role_item_id, pay_type_item_id, rate_cents, default_hours,
+         (contact_id, employee_no, role_item_id, pay_type_item_id, rate_cents, rate_for_basis, default_hours,
           start_date, end_date, address1, address2, opening_date,
           opening_ytd_gross_cents, opening_ytd_tax_cents, opening_ytd_super_cents)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(contact_id) DO UPDATE SET
            employee_no = excluded.employee_no,
            role_item_id = excluded.role_item_id,
            pay_type_item_id = excluded.pay_type_item_id,
            rate_cents = excluded.rate_cents,
+           rate_for_basis = excluded.rate_for_basis,
            default_hours = excluded.default_hours,
            start_date = excluded.start_date,
            end_date = excluded.end_date,
@@ -1013,6 +1049,7 @@ export function saveContact(
         emp.role_item_id ?? null,
         emp.pay_type_item_id ?? null,
         Number(emp.rate_cents || 0),
+        newBasis,
         Number(emp.default_hours || 0),
         emp.start_date || getTodayISO(),
         emp.end_date || '',

@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import { ListItem } from '../../shared/types';
-import { payItemMeta } from '../../shared/payrollSettings';
+import { payItemMeta, PayTypeBasis } from '../../shared/payrollSettings';
 import { prefillPayslipHours } from '../../shared/payrollPrefill';
 import { ResolvedPayrollSettings } from '../../shared/payrollSettings';
 import {
@@ -8,6 +8,7 @@ import {
   salaryGrossCentsForPeriod,
 } from '../../shared/payrollHourlyAmounts';
 import { roundHalfUp } from '../../shared/calc';
+import { detectSalaryPeriodKind, SalaryPeriodKind } from '../../shared/salaryPeriod';
 import { workPatternEffectiveOn, rateCentsOnDate } from './workPattern';
 import { loadStoredPayrollSettings } from './payrollConfig';
 
@@ -27,7 +28,8 @@ export function dayTypePayItemsFromStored(
     ordinary_pay_item_id: ordinaryId,
     saturday_pay_item_id: stored.pay_item_saturday_id ?? null,
     sunday_pay_item_id: stored.pay_item_sunday_id ?? null,
-    public_holiday_pay_item_id: stored.pay_item_public_holiday_id ?? null,
+    public_holiday_worked_pay_item_id: stored.pay_item_public_holiday_id ?? null,
+    public_holiday_not_worked_pay_item_id: stored.pay_item_public_holiday_not_worked_id ?? null,
   };
 }
 
@@ -39,7 +41,7 @@ export function assemblePayslipHoursAndAmounts(input: {
     end_date: string;
     rate_cents: number;
   };
-  basis: 'Hourly' | 'Salary';
+  basis: PayTypeBasis;
   loadingPct: number;
   periodStart: string;
   periodEnd: string;
@@ -49,6 +51,7 @@ export function assemblePayslipHoursAndAmounts(input: {
   activePayItems: ListItem[];
   holidayDates: Set<string>;
   userHours: Record<number, number>;
+  salaryPeriodKind?: SalaryPeriodKind;
   db: Database.Database;
 }): {
   hoursMap: Record<number, number>;
@@ -63,14 +66,13 @@ export function assemblePayslipHoursAndAmounts(input: {
   const prefill = prefillPayslipHours({
     period_start: input.periodStart,
     period_end: input.periodEnd,
-    pay_cycle_days: input.settings.pay_cycle_days,
     working_days: input.settings.working_days,
-    leave_excludes_holidays: input.settings.leave_excludes_holidays,
     holiday_dates: input.holidayDates,
     default_hours: input.emp.default_hours,
     start_date: input.emp.start_date,
     end_date: input.emp.end_date,
     pay_type_basis: input.basis,
+    hours_per_day: input.settings.hours_per_day,
     standard_hours_per_week: input.settings.standard_hours_per_week,
     active_pattern: pat,
     day_type_pay_items: dayTypePayItemsFromStored(input.stored, ordinaryId),
@@ -86,6 +88,8 @@ export function assemblePayslipHoursAndAmounts(input: {
     rateCentsOnDate(input.employeeId, date, input.emp.rate_cents, input.db);
 
   if (input.basis === 'Salary') {
+    const kind =
+      input.salaryPeriodKind ?? detectSalaryPeriodKind(input.periodStart, input.periodEnd);
     const grossOverride = salaryGrossCentsForPeriod({
       period_start: input.periodStart,
       period_end: input.periodEnd,
@@ -93,6 +97,7 @@ export function assemblePayslipHoursAndAmounts(input: {
       end_date: input.emp.end_date,
       weeks_per_year: input.settings.weeks_per_year,
       rateCentsForDate: rateForDate,
+      periodKind: kind,
     });
     const override: Record<number, number> = {};
     if (ordinaryId != null) {

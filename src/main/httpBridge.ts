@@ -158,6 +158,7 @@ export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
   'transactions:getForReverse',
   'transactions:reverse',
   'transactions:parseBankCsv',
+  'payroll:suggestPeriod',
   'payroll:defaultPeriod',
   'payroll:calculateRun',
   'payroll:previewPayslip',
@@ -372,6 +373,7 @@ const handlers: Record<string, Handler> = {
   'transactions:reverse': (auditNo) => accSvc.reverseTransaction(auditNo),
   'transactions:parseBankCsv': (businessId, csvText) =>
     accSvc.parseBankCsvAndMatch(businessId, csvText),
+  'payroll:suggestPeriod': (employeeId) => paySvc.suggestPayslipPeriod(employeeId),
   'payroll:defaultPeriod': (businessId) => paySvc.getDefaultPayPeriod(businessId),
   'payroll:calculateRun': (businessId) => paySvc.calculatePayRun(businessId),
   'payroll:previewPayslip': (employeeId, options) => paySvc.previewPayslip(employeeId, options),

@@ -17,6 +17,7 @@ export const PAYROLL_SETTING_KEYS = [
   'pay_item_saturday_id',
   'pay_item_sunday_id',
   'pay_item_public_holiday_id',
+  'pay_item_public_holiday_not_worked_id',
 ] as const;
 
 export type PayrollSettingKey = (typeof PAYROLL_SETTING_KEYS)[number];
@@ -38,7 +39,10 @@ export type StoredPayrollSettings = {
   pay_item_saturday_id: number | null;
   pay_item_sunday_id: number | null;
   pay_item_public_holiday_id: number | null;
+  pay_item_public_holiday_not_worked_id: number | null;
 };
+
+export type PayTypeBasis = 'Hourly' | 'Salary' | 'Daily' | 'Casual';
 
 export function emptyStoredPayrollSettings(): StoredPayrollSettings {
   return {
@@ -57,6 +61,7 @@ export function emptyStoredPayrollSettings(): StoredPayrollSettings {
     pay_item_saturday_id: null,
     pay_item_sunday_id: null,
     pay_item_public_holiday_id: null,
+    pay_item_public_holiday_not_worked_id: null,
   };
 }
 
@@ -129,12 +134,17 @@ export function payItemMeta(meta: Record<string, unknown>): {
 }
 
 export function payTypeMeta(meta: Record<string, unknown>): {
-  basis: 'Hourly' | 'Salary' | null;
+  basis: PayTypeBasis | null;
   loading_pct: number | null;
 } {
   const basisRaw = meta.basis;
-  const basis =
-    basisRaw === 'Salary' ? 'Salary' : basisRaw === 'Hourly' ? 'Hourly' : null;
+  const basis: PayTypeBasis | null =
+    basisRaw === 'Salary' ||
+    basisRaw === 'Hourly' ||
+    basisRaw === 'Daily' ||
+    basisRaw === 'Casual'
+      ? basisRaw
+      : null;
   return {
     basis,
     loading_pct:

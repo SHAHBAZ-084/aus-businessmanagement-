@@ -6,8 +6,8 @@ import { ListItem } from '../src/shared/types';
 describe('payroll validation', () => {
   it('lists missing global settings', () => {
     const errors = validateStoredPayrollSettings(emptyStoredPayrollSettings());
-    expect(errors.length).toBeGreaterThan(5);
     expect(errors.some((e) => e.includes('Hours per day'))).toBe(true);
+    expect(errors.some((e) => e.includes('Pay cycle'))).toBe(false);
   });
 
   it('blocks payslip when pay item leave accrual is unset', () => {
@@ -15,14 +15,8 @@ describe('payroll validation', () => {
     Object.assign(stored, {
       hours_per_day: 7.6,
       working_days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
-      standard_hours_per_week: 38,
-      weeks_per_year: 52,
-      pay_cycle_days: 14,
-      pay_cycle_anchor: '2026-01-01',
-      date_paid_offset_days: 4,
       financial_year_start: '07-01',
       super_pct: 12,
-      leave_excludes_holidays: true,
       payg_method: 'manual',
     });
     const payItems: ListItem[] = [

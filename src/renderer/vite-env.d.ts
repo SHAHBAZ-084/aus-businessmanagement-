@@ -424,6 +424,12 @@ interface WindowApi {
       date_paid: string;
       closed: boolean;
     }>;
+    suggestPeriod: (employeeId: number) => Promise<{
+      period_start: string;
+      period_end: string;
+      date_paid: string;
+      suggested_length_days: number;
+    }>;
     calculateRun: (businessId: number) => Promise<{
       period: {
         period_start: string;

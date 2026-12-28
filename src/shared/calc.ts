@@ -406,7 +406,7 @@ export function getNextPayRunDate(
 }
 
 export function calcPayslipEngine(params: {
-  payTypeBasis: 'Hourly' | 'Salary';
+  payTypeBasis: 'Hourly' | 'Salary' | 'Daily' | 'Casual';
   payTypeLoadingPct: number;
   employeePayTypeId: number | null;
   rateCents: number;
@@ -463,9 +463,10 @@ export function calcPayslipEngine(params: {
   leave: PayslipLeaveRow[];
   unpaidHoursRemoved: number;
 } {
+  const loadingFactor = 1 + (params.payTypeLoadingPct || 0) / 100;
   const baseRateExact =
-    params.payTypeBasis === 'Hourly'
-      ? params.rateCents * (1 + (params.payTypeLoadingPct || 0) / 100)
+    params.payTypeBasis === 'Hourly' || params.payTypeBasis === 'Casual' || params.payTypeBasis === 'Daily'
+      ? params.rateCents * loadingFactor
       : params.rateCents / (params.settings.standard_hours_per_week * params.settings.weeks_per_year);
   const baseRateCents = roundHalfUp(baseRateExact);
 

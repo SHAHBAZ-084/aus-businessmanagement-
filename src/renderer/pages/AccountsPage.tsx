@@ -33,6 +33,11 @@ import {
 } from '../../shared/types';
 import { TABLE_PAGE_SIZE } from '../../shared/paging';
 import {
+  detectSalaryPeriodKind,
+  salaryPeriodLabel,
+  type SalaryPeriodKind,
+} from '../../shared/salaryPeriod';
+import {
   buildInvoiceReportCsv,
   buildInvoiceReportHtml,
 } from '../../shared/invoiceReport';
@@ -2844,35 +2849,66 @@ function PayrollView() {
   } | null>(null);
   const [payslipDeleteConfirmOpen, setPayslipDeleteConfirmOpen] = useState(false);
   const [payslipReplaceConfirmOpen, setPayslipReplaceConfirmOpen] = useState(false);
+  const [genPayBasis, setGenPayBasis] = useState<string>('Hourly');
+  const [genSalaryPeriod, setGenSalaryPeriod] = useState<SalaryPeriodKind>('other');
+  const lastPrefillRef = useRef<Record<number, number>>({});
+  const hoursTouchedRef = useRef<Set<number>>(new Set());
+  const fullHoursResetRef = useRef(false);
 
   const superPct = Number(settings?.super_pct ?? 12);
   const paygFallbackPct = Number(settings?.payg_fallback_pct ?? 20);
 
   const resetHoursForEmployee = useCallback(
-    async (employeeId: number, items: ListItem[], periodStart: string, periodEnd: string) => {
+    async (
+      employeeId: number,
+      items: ListItem[],
+      periodStart: string,
+      periodEnd: string,
+      mergeWithUserEdits = false
+    ) => {
       const active = items.filter((p) => p.active);
-      const next: Record<number, string | number> = {};
-      active.forEach((p) => {
-        next[p.id] = 0;
-      });
+      let prefillWarnings: string[] = [];
+      let rosterDays: Array<{ cycle_week?: number }> = [];
+      let prefillMap: Record<number, number> = {};
       if (employeeId && periodStart && periodEnd) {
         const pre = await window.api.payroll.prefillHours(employeeId, periodStart, periodEnd);
-        for (const [id, h] of Object.entries(pre.hours_by_pay_item_id)) {
-          next[Number(id)] = h;
-        }
-        setGenPreviewWarnings(pre.warnings);
-        if (pre.roster_days.length) {
-          const w2 = pre.roster_days.filter((d) => d.cycle_week === 2).length;
-          setRosterHint(
-            w2
-              ? `2-week roster: ${pre.roster_days.length} rostered day(s) in period (week 1/2 shown per date).`
-              : `Roster: ${pre.roster_days.length} day(s) with hours in this period.`
-          );
-        } else {
-          setRosterHint('');
-        }
+        prefillMap = pre.hours_by_pay_item_id;
+        prefillWarnings = pre.warnings;
+        rosterDays = pre.roster_days;
       }
-      setHoursByItem(next);
+      setHoursByItem((prev) => {
+        const next: Record<number, string | number> = {};
+        for (const p of active) {
+          next[p.id] = mergeWithUserEdits ? (prev[p.id] ?? 0) : 0;
+        }
+        for (const [id, h] of Object.entries(prefillMap)) {
+          const pid = Number(id);
+          const cur = Number(next[pid] ?? 0);
+          const oldP = lastPrefillRef.current[pid] ?? 0;
+          if (
+            mergeWithUserEdits &&
+            hoursTouchedRef.current.has(pid) &&
+            Math.abs(cur - oldP) > 0.009
+          ) {
+            next[pid] = cur;
+          } else {
+            next[pid] = h;
+          }
+        }
+        return next;
+      });
+      lastPrefillRef.current = { ...prefillMap };
+      setGenPreviewWarnings(prefillWarnings);
+      if (rosterDays.length) {
+        const w2 = rosterDays.filter((d) => d.cycle_week === 2).length;
+        setRosterHint(
+          w2
+            ? `2-week roster: ${rosterDays.length} rostered day(s) in period (week 1/2 shown per date).`
+            : `Roster: ${rosterDays.length} day(s) with hours in this period.`
+        );
+      } else {
+        setRosterHint('');
+      }
     },
     []
   );
@@ -2891,6 +2927,8 @@ function PayrollView() {
       payg_override_dollars: useEstimate || paygTrim === '' ? null : Number(paygTrim),
       exclude_payslip_id: editPayslipId || undefined,
       confirm_blank_tax_super: confirmBlankTaxSuper || undefined,
+      salary_period_kind:
+        genPayBasis === 'Salary' ? genSalaryPeriod : undefined,
     };
   }, [
     genStart,
@@ -2903,6 +2941,8 @@ function PayrollView() {
     paygFallbackPct,
     editPayslipId,
     confirmBlankTaxSuper,
+    genPayBasis,
+    genSalaryPeriod,
   ]);
 
   const loadPayslipIntoForm = useCallback(
@@ -3017,8 +3057,31 @@ function PayrollView() {
   }, [activeBusinessId, refreshTick, dateFilter, payslipSearch, payslipPage]);
 
   useEffect(() => {
+    if (!genOpen || !genEmp) return;
+    void window.api.contacts.get(genEmp).then((c) => {
+      setGenPayBasis(c?.employee?.pay_type_basis || 'Hourly');
+    });
+    void window.api.payroll.suggestPeriod(genEmp).then((s) => {
+      fullHoursResetRef.current = true;
+      hoursTouchedRef.current = new Set();
+      lastPrefillRef.current = {};
+      setGenStart(s.period_start);
+      setGenEnd(s.period_end);
+      setGenPaid(s.date_paid);
+    });
+  }, [genOpen, genEmp]);
+
+  useEffect(() => {
+    if (genPayBasis === 'Salary' && genStart && genEnd) {
+      setGenSalaryPeriod(detectSalaryPeriodKind(genStart, genEnd));
+    }
+  }, [genPayBasis, genStart, genEnd]);
+
+  useEffect(() => {
     if (!genOpen || !genEmp || !genStart || !genEnd) return;
-    void resetHoursForEmployee(genEmp, payItems, genStart, genEnd);
+    const merge = !fullHoursResetRef.current;
+    fullHoursResetRef.current = false;
+    void resetHoursForEmployee(genEmp, payItems, genStart, genEnd, merge);
   }, [genOpen, genEmp, genStart, genEnd, payItems, resetHoursForEmployee]);
 
   useEffect(() => {
@@ -3469,11 +3532,32 @@ function PayrollView() {
                 const empId = id ? Number(id) : 0;
                 setGenEmp(empId);
                 setGenEmpLabel(item?.label || '');
-                if (empId) void resetHoursForEmployee(empId, payItems, genStart, genEnd);
+                if (empId) {
+                  fullHoursResetRef.current = true;
+                  hoursTouchedRef.current = new Set();
+                }
               }}
             />
           </FieldRow>
           {rosterHint ? <p className="mu">{rosterHint}</p> : null}
+          {genPayBasis === 'Salary' ? (
+            <FieldRow label="Salary period">
+              <select
+                className="in"
+                value={genSalaryPeriod}
+                onChange={(e) => setGenSalaryPeriod(e.target.value as SalaryPeriodKind)}
+              >
+                {(['month', 'week', 'fortnight', 'other'] as const).map((k) => (
+                  <option key={k} value={k}>
+                    {salaryPeriodLabel(k)}
+                  </option>
+                ))}
+              </select>
+              <p className="mu" style={{ margin: '6px 0 0' }}>
+                Detected from period dates — change before generating if needed.
+              </p>
+            </FieldRow>
+          ) : null}
           <FieldRow label="Period starting">
             <DateField ariaLabel="Period starting" value={genStart} onChange={setGenStart} />
           </FieldRow>
@@ -3486,14 +3570,18 @@ function PayrollView() {
           {payItems
             .filter((p) => p.active)
             .map((p) => (
-              <FieldRow key={p.id} label={payItemLabel(p)}>
+              <FieldRow
+                key={p.id}
+                label={`${payItemLabel(p)} (${genPayBasis === 'Daily' ? 'days' : 'hours'})`}
+              >
                 <NonNegativeInput
                   ariaLabel={payItemLabel(p)}
                   step="0.01"
                   value={hoursByItem[p.id] ?? 0}
-                  onValue={(value) =>
-                    setHoursByItem({ ...hoursByItem, [p.id]: value })
-                  }
+                  onValue={(value) => {
+                    hoursTouchedRef.current.add(p.id);
+                    setHoursByItem({ ...hoursByItem, [p.id]: value });
+                  }}
                 />
               </FieldRow>
             ))}

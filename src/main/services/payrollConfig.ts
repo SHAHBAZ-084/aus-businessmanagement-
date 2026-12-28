@@ -11,6 +11,37 @@ import { PAYG_TAX_SCALE_WORKED_EXAMPLE } from '../../shared/calc';
 import { listItemsByKey } from './lists';
 import { listPublicHolidays } from './holidays';
 import { addAudit } from './audit';
+import { payTypeMeta } from '../../shared/payrollSettings';
+import { workPatternEffectiveOn } from './workPattern';
+
+function listEmployeesNeedingCasualPayTypeUpdate(db: Database.Database): string[] {
+  const rows = db
+    .prepare(
+      `SELECT c.id, c.name, ep.employee_no, ep.pay_type_item_id, pt.meta_json AS pay_type_meta
+       FROM contacts c
+       JOIN employee_profiles ep ON ep.contact_id = c.id
+       LEFT JOIN list_items pt ON pt.id = ep.pay_type_item_id
+       WHERE c.type = 'Employee' AND c.archived = 0`
+    )
+    .all() as Array<{
+    id: number;
+    name: string;
+    employee_no: string;
+    pay_type_meta: string | null;
+  }>;
+  const out: string[] = [];
+  for (const r of rows) {
+    const pat = workPatternEffectiveOn(r.id, '2099-12-31', db);
+    if (!pat?.is_casual) continue;
+    const meta = payTypeMeta(JSON.parse(r.pay_type_meta || '{}'));
+    if (meta.basis === 'Casual') continue;
+    const label = `${r.employee_no || r.id} ${r.name}`.trim();
+    out.push(
+      `${label}: casual roster — set pay type basis to Casual in Admin (keep existing rate and loading).`
+    );
+  }
+  return out.sort();
+}
 
 export function loadStoredPayrollSettings(db: Database.Database = getDb()): StoredPayrollSettings {
   const rows = db
@@ -69,7 +100,7 @@ export function getPayrollAdminSnapshot(db: Database.Database = getDb()): {
     pay_items: listItemsByKey('pay_items', true, db),
     leave_types: listItemsByKey('leave_types', true, db),
     holidays,
-    warnings: validation.warnings,
+    warnings: [...validation.warnings, ...listEmployeesNeedingCasualPayTypeUpdate(db)],
     payg_tax_scale_example: PAYG_TAX_SCALE_WORKED_EXAMPLE,
   };
 }

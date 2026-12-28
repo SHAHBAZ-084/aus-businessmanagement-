@@ -26,7 +26,8 @@ import { getContact, computeEmployeeLeaveBalances } from './contacts';
 import { listItemsByKey } from './lists';
 import { listPublicHolidays } from './holidays';
 import { isNegativeTypedValue } from '../../shared/nonNegative';
-import { payTypeMeta, leaveTypeMeta } from '../../shared/payrollSettings';
+import { payTypeMeta, leaveTypeMeta, PayTypeBasis } from '../../shared/payrollSettings';
+import { detectSalaryPeriodKind, SalaryPeriodKind } from '../../shared/salaryPeriod';
 import { validatePayrollConfig, resolvePayrollSettings } from '../../shared/payrollValidation';
 import { loadStoredPayrollSettings } from './payrollConfig';
 import { resolveValidScaleRowsForDate } from './tax';
@@ -42,6 +43,62 @@ export interface PayslipPreviewOptions {
   /** Omit this payslip from FY YTD and leave accrual when recalculating. */
   exclude_payslip_id?: number;
   confirm_blank_tax_super?: boolean;
+  /** Salary only: override detected period shape. */
+  salary_period_kind?: SalaryPeriodKind;
+}
+
+function resolveEmployeePayBasis(meta: ReturnType<typeof payTypeMeta>): PayTypeBasis {
+  if (meta.basis === 'Salary' || meta.basis === 'Daily' || meta.basis === 'Casual') {
+    return meta.basis;
+  }
+  return 'Hourly';
+}
+
+export function suggestPayslipPeriod(
+  employeeId: number,
+  db: Database.Database = getDb()
+): {
+  period_start: string;
+  period_end: string;
+  date_paid: string;
+  suggested_length_days: number;
+} {
+  const contact = getContact(employeeId, db);
+  const today = getTodayISO();
+  if (!contact?.employee) {
+    return {
+      period_start: today,
+      period_end: today,
+      date_paid: today,
+      suggested_length_days: 14,
+    };
+  }
+  const latest = db
+    .prepare(
+      `SELECT period_start, period_end FROM payslips
+       WHERE employee_id = ?
+       ORDER BY period_end DESC, id DESC
+       LIMIT 1`
+    )
+    .get(employeeId) as { period_start: string; period_end: string } | undefined;
+  if (latest) {
+    const len = diffDaysISO(latest.period_end, latest.period_start) + 1;
+    const start = addDaysISO(latest.period_end, 1);
+    const end = addDaysISO(start, Math.max(0, len - 1));
+    return {
+      period_start: start,
+      period_end: end,
+      date_paid: today,
+      suggested_length_days: len,
+    };
+  }
+  const start = contact.employee.start_date || today;
+  return {
+    period_start: start,
+    period_end: start,
+    date_paid: today,
+    suggested_length_days: 14,
+  };
 }
 
 type PayslipBuildMode = 'preview' | 'generate';
@@ -232,7 +289,7 @@ export function prefillPayslipHoursForEmployee(
   const payItems = listItemsByKey('pay_items', true, db).filter((p) => p.active);
   const payType = listItemsByKey('pay_types', true, db).find((p) => p.id === emp.pay_type_item_id);
   const ptMeta = payTypeMeta((payType?.meta || {}) as Record<string, unknown>);
-  const basis = ptMeta.basis === 'Salary' ? 'Salary' : 'Hourly';
+  const basis = resolveEmployeePayBasis(ptMeta);
   const built = assemblePayslipHoursAndAmounts({
     employeeId,
     emp: {
@@ -278,10 +335,10 @@ function buildPayslipCalculation(
     forPreview: mode === 'preview',
     allowBlankSuper: Boolean(options.confirm_blank_tax_super),
   })!;
-  const defPeriod = getDefaultPayPeriod(contact.business_id, db);
-  const periodStart = options.period_start || defPeriod.period_start;
-  const periodEnd = options.period_end || defPeriod.period_end;
-  const datePaid = options.date_paid || defPeriod.date_paid;
+  const suggested = suggestPayslipPeriod(employeeId, db);
+  const periodStart = options.period_start || suggested.period_start;
+  const periodEnd = options.period_end || suggested.period_end;
+  const datePaid = options.date_paid || getTodayISO();
   const periodDays = Math.max(1, diffDaysISO(periodEnd, periodStart) + 1);
 
   const payItems = listItemsByKey('pay_items', true, db);
@@ -291,7 +348,11 @@ function buildPayslipCalculation(
 
   const payType = listItemsByKey('pay_types', true, db).find((p) => p.id === emp.pay_type_item_id);
   const ptMeta = payTypeMeta((payType?.meta || {}) as Record<string, unknown>);
-  const basis = ptMeta.basis === 'Salary' ? 'Salary' : 'Hourly';
+  const basis = resolveEmployeePayBasis(ptMeta);
+  const salaryKind =
+    basis === 'Salary'
+      ? options.salary_period_kind ?? detectSalaryPeriodKind(periodStart, periodEnd)
+      : undefined;
 
   const hourBuild = assemblePayslipHoursAndAmounts({
     employeeId,
@@ -311,6 +372,7 @@ function buildPayslipCalculation(
     activePayItems,
     holidayDates,
     userHours: options.hours_by_pay_item_id || {},
+    salaryPeriodKind: salaryKind,
     db,
   });
 
