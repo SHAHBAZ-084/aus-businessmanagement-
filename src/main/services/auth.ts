@@ -4,6 +4,7 @@ import { getDb } from '../db';
 import { addAudit } from './audit';
 
 const MIN_PASSWORD_LENGTH = 4;
+export const DEFAULT_LOGIN_PASSWORD = '1234';
 
 type UserRow = {
   id: number;
@@ -34,7 +35,7 @@ export function verifyLogin(
   username: string,
   password: string,
   db: Database.Database = getDb()
-): { ok: boolean; username?: string } {
+): { ok: boolean; username?: string; must_change_password?: boolean } {
   const cleanUser = (username || '').trim().toLowerCase();
   if (!cleanUser || !password) return { ok: false };
   const rows = db.prepare('SELECT id, username, password_hash FROM users').all() as Array<{
@@ -46,7 +47,36 @@ export function verifyLogin(
   if (!user) return { ok: false };
   const valid = bcrypt.compareSync(password, user.password_hash);
   if (!valid) return { ok: false };
-  return { ok: true, username: user.username };
+  const mustChange = password === DEFAULT_LOGIN_PASSWORD;
+  return { ok: true, username: user.username, must_change_password: mustChange || undefined };
+}
+
+/** First sign-in: replace default password before unlocking the app. */
+export function changePasswordFromDefault(
+  username: string,
+  currentPassword: string,
+  newPassword: string,
+  repeatPassword: string,
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string; username?: string } {
+  const login = verifyLogin(username, currentPassword, db);
+  if (!login.ok) return { ok: false, error: 'Wrong username or password' };
+  if (currentPassword !== DEFAULT_LOGIN_PASSWORD) {
+    return { ok: false, error: 'Password change is not required' };
+  }
+  if (newPassword === DEFAULT_LOGIN_PASSWORD) {
+    return { ok: false, error: 'Choose a password other than the default 1234' };
+  }
+  const invalid = passwordError(newPassword, repeatPassword);
+  if (invalid) return { ok: false, error: invalid };
+  const user = loadUser(db);
+  if (!user) return { ok: false, error: 'User not found' };
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(
+    bcrypt.hashSync(newPassword, 10),
+    user.id
+  );
+  addAudit('User changed the default login password on first sign-in', null, db);
+  return { ok: true, username: login.username };
 }
 
 export function verifyAdminPassword(

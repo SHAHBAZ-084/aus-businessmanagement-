@@ -1,4 +1,5 @@
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { logAppEvent } from './appLog';
 import * as authSvc from './services/auth';
 import * as settingsSvc from './services/settings';
 import * as bizSvc from './services/businesses';
@@ -45,8 +46,20 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   // Auth
   handle('auth:login', (_e, username: string, password: string) => {
     const res = authSvc.verifyLogin(username, password);
-    if (res.ok) markSessionUnlocked();
+    if (res.ok && !res.must_change_password) markSessionUnlocked();
     return res;
+  });
+  handle(
+    'auth:changeDefaultPassword',
+    (_e, username: string, current: string, next: string, repeat: string) => {
+      const res = authSvc.changePasswordFromDefault(username, current, next, repeat);
+      if (res.ok) markSessionUnlocked();
+      return res;
+    }
+  );
+  handle('auth:logClientError', (_e, payload: { source?: string; message?: string; detail?: string }) => {
+    logAppEvent(payload?.source || 'renderer', payload?.message || 'client error', payload?.detail);
+    return { ok: true };
   });
   handle('auth:adminLogin', (_e, password: string) => {
     const res = authSvc.verifyAdminPassword(password);

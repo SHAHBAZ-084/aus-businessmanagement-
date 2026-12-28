@@ -15,6 +15,8 @@ export function setSessionLockListener(listener: (() => void) | null): void {
 /** Channels allowed before sign-in (lock screen / theme). */
 export const PUBLIC_IPC_CHANNELS = new Set<string>([
   'auth:login',
+  'auth:changeDefaultPassword',
+  'auth:logClientError',
   'auth:getUsername',
   'auth:lock',
   'settings:getAll',

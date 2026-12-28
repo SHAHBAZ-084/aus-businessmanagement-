@@ -214,7 +214,7 @@ export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
 const handlers: Record<string, Handler> = {
   'auth:login': (username, password) => {
     const res = authSvc.verifyLogin(username, password);
-    if (res.ok) markSessionUnlocked();
+    if (res.ok && !res.must_change_password) markSessionUnlocked();
     return res;
   },
   'auth:adminLogin': (password) => {

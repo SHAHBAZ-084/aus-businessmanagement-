@@ -22,6 +22,7 @@ import {
   type JobChecklistItem,
   type JobCustomField,
 } from '../../shared/jobTemplates';
+import { jobDeleteConfirmationMatches } from '../../shared/jobDeleteConfirm';
 import { useAppStore } from '../store/useAppStore';
 
 export function JobsPage() {
@@ -277,40 +278,16 @@ export function JobsPage() {
     try {
       const res = await window.api.jobs.delete(deleteJobNo, deleteTyped.trim());
       if (!res.ok) {
-        if (res.error?.includes('Admin sign in')) {
-          const pwd = window.prompt('Admin password required to delete a job');
-          if (!pwd) {
-            setDeleteError('Admin sign in required');
-            return;
-          }
-          const login = await window.api.auth.adminLogin(pwd);
-          if (!login.ok) {
-            setDeleteError('Wrong admin password');
-            return;
-          }
-          const retry = await window.api.jobs.delete(deleteJobNo, deleteTyped.trim());
-          if (!retry.ok) {
-            setDeleteError(retry.error || 'Could not delete job');
-            if (retry.links?.length) setDeleteLinks(retry.links);
-            return;
-          }
-        } else {
-          setDeleteError(res.error || 'Could not delete job');
-          if (res.links?.length) setDeleteLinks(res.links);
-          return;
-        }
+        setDeleteError(res.error || 'Could not delete job');
+        if (res.links?.length) setDeleteLinks(res.links);
+        return;
       }
       setDeleteOpen(false);
       setActiveJob(null);
       bumpRefresh();
       showToast(`Job #${deleteJobNo} deleted`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not delete job';
-      if (/Admin sign in/i.test(msg)) {
-        setDeleteError('Admin sign in required. Open Admin and sign in, then try again.');
-      } else {
-        setDeleteError(msg);
-      }
+      setDeleteError(err instanceof Error ? err.message : 'Could not delete job');
     }
   };
 
@@ -876,7 +853,12 @@ export function JobsPage() {
                 <button type="button" className="b ol" onClick={() => setDeleteOpen(false)}>
                   Cancel
                 </button>
-                <button type="button" className="b bl" onClick={() => void confirmDeleteJob()}>
+                <button
+                  type="button"
+                  className="b bl"
+                  disabled={!jobDeleteConfirmationMatches(deleteTyped, deleteJobNo)}
+                  onClick={() => void confirmDeleteJob()}
+                >
                   Delete job
                 </button>
               </>
@@ -905,10 +887,11 @@ export function JobsPage() {
                 {deleteJobSummary ? ` – ${deleteJobSummary}` : ''}? Job photos will be removed.
                 This cannot be undone and the job number will not be reused.
               </p>
-              <FieldRow label="Type job number to confirm">
+              <FieldRow label="Type job number to confirm (numbers only)">
                 <input
                   className="in"
                   aria-label="Confirm job number"
+                  inputMode="numeric"
                   value={deleteTyped}
                   onChange={(e) => setDeleteTyped(e.target.value)}
                   placeholder={String(deleteJobNo)}

@@ -13,6 +13,14 @@ const api = {
   auth: {
     login: (username: string, password: string) =>
       ipcRenderer.invoke('auth:login', username, password),
+    changeDefaultPassword: (
+      username: string,
+      current: string,
+      next: string,
+      repeat: string
+    ) => ipcRenderer.invoke('auth:changeDefaultPassword', username, current, next, repeat),
+    logClientError: (payload: { source?: string; message?: string; detail?: string }) =>
+      ipcRenderer.invoke('auth:logClientError', payload),
     adminLogin: (password: string) => ipcRenderer.invoke('auth:adminLogin', password),
     changeUserPassword: (current: string, next: string, repeat: string) =>
       ipcRenderer.invoke('auth:changeUserPassword', current, next, repeat),

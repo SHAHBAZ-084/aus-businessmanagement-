@@ -6,7 +6,9 @@ import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   changeAdminPassword,
+  changePasswordFromDefault,
   changeUserPassword,
+  DEFAULT_LOGIN_PASSWORD,
   verifyAdminPassword,
   verifyLogin,
 } from '../src/main/services/auth';
@@ -112,6 +114,36 @@ describe('split user and admin passwords', () => {
     expect(audit.text).toBe('Admin changed the admin password');
     expect(audit.text.toLowerCase()).not.toContain('admin-new');
     expect(audit.text.toLowerCase()).not.toContain('same-pass');
+  });
+
+  it('requires changing the default password on first sign-in', () => {
+    ctx = createTestDb('pwd-default');
+    insertUser(ctx.db, DEFAULT_LOGIN_PASSWORD, 'admin-only');
+
+    const login = verifyLogin('admin', DEFAULT_LOGIN_PASSWORD, ctx.db);
+    expect(login.ok).toBe(true);
+    expect(login.must_change_password).toBe(true);
+
+    const bad = changePasswordFromDefault(
+      'admin',
+      DEFAULT_LOGIN_PASSWORD,
+      DEFAULT_LOGIN_PASSWORD,
+      DEFAULT_LOGIN_PASSWORD,
+      ctx.db
+    );
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toMatch(/other than the default/i);
+
+    const ok = changePasswordFromDefault(
+      'admin',
+      DEFAULT_LOGIN_PASSWORD,
+      'user-new',
+      'user-new',
+      ctx.db
+    );
+    expect(ok.ok).toBe(true);
+    expect(verifyLogin('admin', 'user-new', ctx.db).must_change_password).toBeUndefined();
+    expect(verifyLogin('admin', DEFAULT_LOGIN_PASSWORD, ctx.db).ok).toBe(false);
   });
 
   it('rejects a wrong current password, mismatched new passwords, and short passwords', () => {

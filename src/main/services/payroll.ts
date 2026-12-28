@@ -144,10 +144,23 @@ type PayslipBuildMode = 'preview' | 'generate';
 export function getDefaultPayPeriod(
   businessId: number,
   db: Database.Database = getDb()
-): { period_start: string; period_end: string; date_paid: string; closed: boolean } {
+): {
+  period_start: string;
+  period_end: string;
+  date_paid: string;
+  closed: boolean;
+  payroll_configured: boolean;
+} {
   const resolved = resolvePayrollSettings(loadStoredPayrollSettings(db));
   if (!resolved) {
-    throw new Error('Configure payroll settings in Admin → Payroll and leave.');
+    const today = getTodayISO();
+    return {
+      period_start: '',
+      period_end: '',
+      date_paid: today,
+      closed: false,
+      payroll_configured: false,
+    };
   }
   const today = getTodayISO();
   const period = getLatestPayPeriod(
@@ -167,6 +180,7 @@ export function getDefaultPayPeriod(
     period_end: period.periodEnd,
     date_paid: datePaid,
     closed: Boolean(row?.closed),
+    payroll_configured: true,
   };
 }
 

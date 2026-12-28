@@ -21,6 +21,7 @@ import { isNegativeTypedValue, negativeCustomFieldError } from '../../shared/non
 import { parseJobSnapshot } from '../../shared/jobTemplates';
 import { parseInspectionSnapshot } from '../../shared/inspections';
 import { normalizeJobDropdownStored } from '../../shared/jobFormAccess';
+import { jobDeleteConfirmationMatches, normalizeJobDeleteConfirmation } from '../../shared/jobDeleteConfirm';
 
 function allocateJobNumber(db: Database.Database): number {
   for (let attempt = 0; attempt < 10_000; attempt++) {
@@ -1605,12 +1606,17 @@ export function deleteJob(
   links?: string[];
   suggest_cancel?: boolean;
 } {
-  const job = getJob(jobNo, db);
+  const no = Number(jobNo);
+  if (!Number.isInteger(no) || no <= 0) return { ok: false, error: 'Job not found' };
+  const job = getJob(no, db);
   if (!job) return { ok: false, error: 'Job not found' };
-  if (String(typedJobNo).trim() !== String(jobNo)) {
+  if (!normalizeJobDeleteConfirmation(typedJobNo)) {
+    return { ok: false, error: 'Type the job number to confirm' };
+  }
+  if (!jobDeleteConfirmationMatches(typedJobNo, no)) {
     return { ok: false, error: 'Job number does not match' };
   }
-  const assessment = assessJobDelete(jobNo, db);
+  const assessment = assessJobDelete(no, db);
   if (!assessment.can_delete) {
     return {
       ok: false,
@@ -1620,7 +1626,7 @@ export function deleteJob(
     };
   }
   const photoPaths = (
-    db.prepare('SELECT file_path FROM job_photos WHERE job_no = ?').all(jobNo) as Array<{
+    db.prepare('SELECT file_path FROM job_photos WHERE job_no = ?').all(no) as Array<{
       file_path: string;
     }>
   ).map((p) => p.file_path);
@@ -1628,10 +1634,10 @@ export function deleteJob(
   const quote = formatMoney(job.quote_total_cents || 0);
 
   db.transaction(() => {
-    db.prepare('INSERT OR IGNORE INTO retired_job_numbers (job_no) VALUES (?)').run(jobNo);
-    db.prepare('DELETE FROM jobs WHERE job_no = ?').run(jobNo);
+    db.prepare('INSERT OR IGNORE INTO retired_job_numbers (job_no) VALUES (?)').run(no);
+    db.prepare('DELETE FROM jobs WHERE job_no = ?').run(no);
     addAudit(
-      `Admin deleted job #${jobNo} "${summary}" (quote ${quote})`,
+      `Admin deleted job #${no} "${summary}" (quote ${quote})`,
       job.business_id,
       db
     );

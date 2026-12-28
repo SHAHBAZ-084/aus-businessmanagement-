@@ -1,5 +1,7 @@
 import path from 'path';
 import { app, BrowserWindow, dialog, session } from 'electron';
+import { setAppLogDir, logAppEvent } from './appLog';
+import { attachWebContentsRecovery, registerAppProcessRecovery } from './crashRecovery';
 import { initDatabase, closeDb } from './db';
 import { shouldStartHttpBridge, startHttpBridge } from './httpBridge';
 import { registerIpcHandlers } from './ipc';
@@ -10,6 +12,18 @@ import { APP_TITLE } from '../shared/constants';
 import { DEV_CSP, PRODUCTION_CSP } from '../shared/csp';
 
 let mainWindow: BrowserWindow | null = null;
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+}
 
 function createMainWindow(): void {
   const preloadPath = path.join(__dirname, '..', 'preload', 'index.js');
@@ -47,13 +61,7 @@ function createMainWindow(): void {
     console.error('Preload failed:', error);
   });
 
-  mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
-    console.error('Window failed to load:', code, desc, url);
-    dialog.showErrorBox(
-      APP_TITLE,
-      `The app UI failed to load.\n\n${desc}\n${url || ''}\n(code ${code})`
-    );
-  });
+  attachWebContentsRecovery(mainWindow);
 
   const devUrl = process.env.VITE_DEV_SERVER_URL || (!app.isPackaged ? 'http://localhost:5173' : '');
   if (devUrl && process.env.ELECTRON_LOAD_DIST !== '1') {
@@ -77,7 +85,11 @@ function createMainWindow(): void {
   });
 }
 
-app.whenReady().then(() => {
+if (gotSingleInstanceLock) {
+  app.whenReady().then(() => {
+  setAppLogDir(app.getPath('userData'));
+  logAppEvent('main', 'app ready');
+  registerAppProcessRecovery();
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({
       responseHeaders: {
@@ -114,7 +126,8 @@ app.whenReady().then(() => {
   }
   startBackupScheduler();
   createMainWindow();
-});
+  });
+}
 
 app.on('window-all-closed', () => {
   stopBackupScheduler();

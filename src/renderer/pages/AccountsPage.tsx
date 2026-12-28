@@ -2851,6 +2851,7 @@ function PayrollView() {
   } | null>(null);
   const [payslipDeleteConfirmOpen, setPayslipDeleteConfirmOpen] = useState(false);
   const [payslipReplaceConfirmOpen, setPayslipReplaceConfirmOpen] = useState(false);
+  const [payrollConfigured, setPayrollConfigured] = useState(true);
   const [genPayBasis, setGenPayBasis] = useState<string>('Hourly');
   const [genSalaryPeriod, setGenSalaryPeriod] = useState<SalaryPeriodKind>('other');
   const lastPrefillRef = useRef<Record<number, number>>({});
@@ -3034,7 +3035,13 @@ function PayrollView() {
       setPayslipsLoading(true);
       try {
         const [p, slipPage, tpls, items] = await Promise.all([
-          window.api.payroll.defaultPeriod(activeBusinessId),
+          window.api.payroll.defaultPeriod(activeBusinessId).catch(() => ({
+            period_start: '',
+            period_end: '',
+            date_paid: '',
+            closed: false,
+            payroll_configured: false,
+          })),
           window.api.payroll.listPayslipsPage(
             activeBusinessId,
             withExactDate(
@@ -3050,6 +3057,8 @@ function PayrollView() {
         const payslipTpls = tpls.filter((t: { kind: string }) => t.kind === 'payslip');
         setTemplates(payslipTpls);
         setPayItems(items);
+        const configured = p.payroll_configured !== false;
+        setPayrollConfigured(configured);
         setGenStart(p.period_start);
         setGenEnd(p.period_end);
         setGenPaid(p.date_paid);
@@ -3115,6 +3124,12 @@ function PayrollView() {
           Payroll
         </h1>
       </div>
+      {!payrollConfigured ? (
+        <p className="mu" style={{ margin: '0 0 12px' }}>
+          Payroll is not configured yet. Open Admin → Payroll, set your pay cycle, and save. You can
+          still view existing payslips below.
+        </p>
+      ) : null}
       <div className="row">
         <button
           type="button"

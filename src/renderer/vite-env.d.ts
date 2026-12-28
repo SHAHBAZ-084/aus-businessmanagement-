@@ -38,7 +38,20 @@ type ListPageResult<T> = {
 
 interface WindowApi {
   auth: {
-    login: (username: string, password: string) => Promise<{ ok: boolean; username?: string }>;
+    login: (username: string, password: string) => Promise<{
+      ok: boolean;
+      username?: string;
+      must_change_password?: boolean;
+    }>;
+    changeDefaultPassword: (
+      username: string,
+      current: string,
+      next: string,
+      repeat: string
+    ) => Promise<OkResult<{ username?: string }>>;
+    logClientError: (payload: { source?: string; message?: string; detail?: string }) => Promise<{
+      ok: boolean;
+    }>;
     adminLogin: (password: string) => Promise<{ ok: boolean }>;
     changeUserPassword: (current: string, next: string, repeat: string) => Promise<OkResult>;
     changeAdminPassword: (current: string, next: string, repeat: string) => Promise<OkResult>;
@@ -428,6 +441,7 @@ interface WindowApi {
       period_end: string;
       date_paid: string;
       closed: boolean;
+      payroll_configured: boolean;
     }>;
     suggestPeriod: (employeeId: number) => Promise<{
       period_start: string;

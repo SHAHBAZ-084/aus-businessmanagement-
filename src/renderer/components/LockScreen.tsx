@@ -13,10 +13,13 @@ export function LockScreen() {
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newPasswordRepeat, setNewPasswordRepeat] = useState('');
+  const [mustChangePassword, setMustChangePassword] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const isInitial = lockTitle === 'Sign in';
+  const isInitial = lockTitle === 'Sign in' && !mustChangePassword;
   const adminGate = pendingGate === 'adm' || pendingGate === 'port';
 
   const submit = async () => {
@@ -55,19 +58,68 @@ export function LockScreen() {
         setError('Enter username and password.');
         return;
       }
-      const res = await window.api.auth.login(username.trim(), password);
+      const name = username.trim();
+      const res = await window.api.auth.login(name, password);
       if (!res?.ok) {
         setError('Wrong username or password.');
         setPassword('');
         return;
       }
+      if (res.must_change_password) {
+        setMustChangePassword(true);
+        setNewPassword('');
+        setNewPasswordRepeat('');
+        setPassword('');
+        return;
+      }
       setUsername('');
       setPassword('');
+      setMustChangePassword(false);
       await unlockSuccess();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setError(msg || 'Sign in failed.');
       setPassword('');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitPasswordChange = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      if (!window.api?.auth?.changeDefaultPassword) {
+        setError('Desktop bridge offline. Refresh and try again.');
+        return;
+      }
+      const name = username.trim();
+      if (!name || !password) {
+        setError('Enter your current default password again.');
+        return;
+      }
+      if (!newPassword || !newPasswordRepeat) {
+        setError('Enter and confirm your new password.');
+        return;
+      }
+      const res = await window.api.auth.changeDefaultPassword(
+        name,
+        password,
+        newPassword,
+        newPasswordRepeat
+      );
+      if (!res?.ok) {
+        setError(res?.error || 'Could not change password.');
+        return;
+      }
+      setPassword('');
+      setNewPassword('');
+      setNewPasswordRepeat('');
+      setMustChangePassword(false);
+      await unlockSuccess();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg || 'Password change failed.');
     } finally {
       setBusy(false);
     }
@@ -90,14 +142,19 @@ export function LockScreen() {
           {APP_SUBTITLE}
         </p>
         <h2 className="sc" style={{ color: '#3a3f47', margin: isInitial ? '0 0 12px' : '0 0 4px' }}>
-          {lockTitle}
+          {mustChangePassword ? 'Choose a new password' : lockTitle}
         </h2>
-        {!isInitial ? (
+        {!isInitial && !mustChangePassword ? (
           <p className="mu" style={{ margin: '0 0 12px' }}>
             {adminGate ? 'Enter the admin password' : 'Enter your username and password'}
           </p>
         ) : null}
-        {adminGate ? null : (
+        {mustChangePassword ? (
+          <p className="mu" style={{ margin: '0 0 12px' }}>
+            The default password must be changed before you can use the app.
+          </p>
+        ) : null}
+        {adminGate || mustChangePassword ? null : (
           <>
             <input
               className="in"
@@ -114,22 +171,69 @@ export function LockScreen() {
             <br />
           </>
         )}
-        <input
-          className="in"
-          type="password"
-          placeholder={adminGate ? 'Admin password' : 'Password'}
-          aria-label={adminGate ? 'Admin password' : 'Password'}
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') void submit();
-          }}
-        />
+        {mustChangePassword ? (
+          <>
+            <input
+              className="in"
+              type="password"
+              placeholder="Current password (1234)"
+              aria-label="Current password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void submitPasswordChange();
+              }}
+            />
+            <br />
+            <br />
+            <input
+              className="in"
+              type="password"
+              placeholder="New password"
+              aria-label="New password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void submitPasswordChange();
+              }}
+            />
+            <br />
+            <br />
+            <input
+              className="in"
+              type="password"
+              placeholder="Confirm new password"
+              aria-label="Confirm new password"
+              value={newPasswordRepeat}
+              onChange={(e) => setNewPasswordRepeat(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void submitPasswordChange();
+              }}
+            />
+          </>
+        ) : (
+          <input
+            className="in"
+            type="password"
+            placeholder={adminGate ? 'Admin password' : 'Password'}
+            aria-label={adminGate ? 'Admin password' : 'Password'}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void submit();
+            }}
+          />
+        )}
         <p className="rt" style={{ minHeight: 22 }}>
           {error}
         </p>
-        <button type="button" className="b bl" disabled={busy} onClick={() => void submit()}>
-          Sign in
+        <button
+          type="button"
+          className="b bl"
+          disabled={busy}
+          onClick={() => void (mustChangePassword ? submitPasswordChange() : submit())}
+        >
+          {mustChangePassword ? 'Save password' : 'Sign in'}
         </button>
         {lockCancelable ? (
           <>
