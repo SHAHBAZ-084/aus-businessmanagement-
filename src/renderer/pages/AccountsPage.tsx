@@ -2823,25 +2823,55 @@ function PayrollView() {
   const [paygEdited, setPaygEdited] = useState(false);
   const [genPreview, setGenPreview] = useState<Payslip | null>(null);
   const [genPreviewErrors, setGenPreviewErrors] = useState<string[]>([]);
+  const [genPreviewWarnings, setGenPreviewWarnings] = useState<string[]>([]);
+  const [genBlankSuperConfirmOpen, setGenBlankSuperConfirmOpen] = useState(false);
+  const [confirmBlankTaxSuper, setConfirmBlankTaxSuper] = useState(false);
+  const [rosterHint, setRosterHint] = useState('');
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
   const [previewSlip, setPreviewSlip] = useState<Payslip | null>(null);
   const [savedNote, setSavedNote] = useState(false);
   const [dateFilter, setDateFilter] = useState('');
   const [payslipSearch, setPayslipSearch] = useState('');
+  const [editPayslipId, setEditPayslipId] = useState(0);
+  const [editOldSlip, setEditOldSlip] = useState<Payslip | null>(null);
+  const [payslipAdminOpen, setPayslipAdminOpen] = useState(false);
+  const [payslipAdminPassword, setPayslipAdminPassword] = useState('');
+  const [payslipAdminError, setPayslipAdminError] = useState('');
+  const [payslipAdminBusy, setPayslipAdminBusy] = useState(false);
+  const [payslipAdminAction, setPayslipAdminAction] = useState<{
+    type: 'edit' | 'delete';
+    slip: Payslip;
+  } | null>(null);
+  const [payslipDeleteConfirmOpen, setPayslipDeleteConfirmOpen] = useState(false);
+  const [payslipReplaceConfirmOpen, setPayslipReplaceConfirmOpen] = useState(false);
 
   const superPct = Number(settings?.super_pct ?? 12);
   const paygFallbackPct = Number(settings?.payg_fallback_pct ?? 20);
 
   const resetHoursForEmployee = useCallback(
-    async (employeeId: number, items: ListItem[]) => {
-      const contact = await window.api.contacts.get(employeeId);
-      const basis = contact?.employee?.pay_type_basis || 'Hourly';
-      const defaultH = Number(contact?.employee?.default_hours || 76);
+    async (employeeId: number, items: ListItem[], periodStart: string, periodEnd: string) => {
       const active = items.filter((p) => p.active);
       const next: Record<number, string | number> = {};
-      active.forEach((p, i) => {
-        next[p.id] = i === 0 ? (basis === 'Salary' ? defaultH : defaultH) : 0;
+      active.forEach((p) => {
+        next[p.id] = 0;
       });
+      if (employeeId && periodStart && periodEnd) {
+        const pre = await window.api.payroll.prefillHours(employeeId, periodStart, periodEnd);
+        for (const [id, h] of Object.entries(pre.hours_by_pay_item_id)) {
+          next[Number(id)] = h;
+        }
+        setGenPreviewWarnings(pre.warnings);
+        if (pre.roster_days.length) {
+          const w2 = pre.roster_days.filter((d) => d.cycle_week === 2).length;
+          setRosterHint(
+            w2
+              ? `2-week roster: ${pre.roster_days.length} rostered day(s) in period (week 1/2 shown per date).`
+              : `Roster: ${pre.roster_days.length} day(s) with hours in this period.`
+          );
+        } else {
+          setRosterHint('');
+        }
+      }
       setHoursByItem(next);
     },
     []
@@ -2859,8 +2889,78 @@ function PayrollView() {
         Object.entries(hoursByItem).map(([id, hours]) => [id, Number(hours) || 0])
       ),
       payg_override_dollars: useEstimate || paygTrim === '' ? null : Number(paygTrim),
+      exclude_payslip_id: editPayslipId || undefined,
+      confirm_blank_tax_super: confirmBlankTaxSuper || undefined,
     };
-  }, [genStart, genEnd, genPaid, genTemplate, hoursByItem, genPayg, paygEdited, paygFallbackPct]);
+  }, [
+    genStart,
+    genEnd,
+    genPaid,
+    genTemplate,
+    hoursByItem,
+    genPayg,
+    paygEdited,
+    paygFallbackPct,
+    editPayslipId,
+    confirmBlankTaxSuper,
+  ]);
+
+  const loadPayslipIntoForm = useCallback(
+    (slip: Payslip, items: ListItem[]) => {
+      setEditPayslipId(slip.id);
+      setEditOldSlip(slip);
+      setGenEmp(slip.employee_id);
+      setGenEmpLabel(`${slip.employee_no || ''} ${slip.employee_name}`.trim());
+      setGenTemplate(slip.template_name || '');
+      setGenStart(slip.period_start);
+      setGenEnd(slip.period_end);
+      setGenPaid(slip.date_paid);
+      const hours: Record<number, string | number> = {};
+      items
+        .filter((p) => p.active)
+        .forEach((p) => {
+          const line = slip.lines.find((l) => l.pay_item_id === p.id);
+          hours[p.id] = line?.hours ?? 0;
+        });
+      setHoursByItem(hours);
+      const overrideTax = slip.tax_method === 'override';
+      setPaygEdited(overrideTax);
+      setGenPayg(overrideTax ? (slip.tax_cents / 100).toFixed(2) : '');
+      setGenPreview(null);
+      setGenPreviewErrors([]);
+    },
+    []
+  );
+
+  const openPayslipAdmin = (type: 'edit' | 'delete', slip: Payslip) => {
+    setPayslipAdminAction({ type, slip });
+    setPayslipAdminPassword('');
+    setPayslipAdminError('');
+    setPayslipAdminOpen(true);
+  };
+
+  const runPayslipAdminGate = async () => {
+    if (!payslipAdminAction) return;
+    setPayslipAdminBusy(true);
+    setPayslipAdminError('');
+    try {
+      const login = await window.api.auth.adminLogin(payslipAdminPassword);
+      if (!login?.ok) {
+        setPayslipAdminError('Wrong admin password.');
+        return;
+      }
+      const { type, slip } = payslipAdminAction;
+      setPayslipAdminOpen(false);
+      if (type === 'delete') {
+        setPayslipDeleteConfirmOpen(true);
+        return;
+      }
+      loadPayslipIntoForm(slip, payItems);
+      setGenOpen(true);
+    } finally {
+      setPayslipAdminBusy(false);
+    }
+  };
 
   const loadPayrollEmployees = useMemo(() => {
     return async ({ q, cursor }: { q: string; cursor: string | null }) => {
@@ -2917,6 +3017,11 @@ function PayrollView() {
   }, [activeBusinessId, refreshTick, dateFilter, payslipSearch, payslipPage]);
 
   useEffect(() => {
+    if (!genOpen || !genEmp || !genStart || !genEnd) return;
+    void resetHoursForEmployee(genEmp, payItems, genStart, genEnd);
+  }, [genOpen, genEmp, genStart, genEnd, payItems, resetHoursForEmployee]);
+
+  useEffect(() => {
     if (!genOpen || !genEmp) return;
     const t = window.setTimeout(() => {
       void window.api.payroll.previewPayslip(genEmp, previewOptions).then((res) => {
@@ -2926,6 +3031,7 @@ function PayrollView() {
           return;
         }
         setGenPreviewErrors([]);
+        setGenPreviewWarnings(res.warnings || []);
         setGenPreview(res.payslip);
         if (paygFallbackPct > 0 && !paygEdited) {
           setGenPayg((res.payslip.tax_cents / 100).toFixed(2));
@@ -2947,6 +3053,8 @@ function PayrollView() {
           type="button"
           className="b pl"
           onClick={() => {
+            setEditPayslipId(0);
+            setEditOldSlip(null);
             setPaygEdited(false);
             setGenPayg('');
             setGenPreview(null);
@@ -2992,6 +3100,32 @@ function PayrollView() {
             >
               View
             </button>,
+            <button
+              key="e"
+              type="button"
+              className="b ol"
+              disabled={!p.can_mutate}
+              title={p.mutate_blocked_reason || undefined}
+              onClick={() => {
+                if (!p.can_mutate) return;
+                openPayslipAdmin('edit', p);
+              }}
+            >
+              Edit
+            </button>,
+            <button
+              key="d"
+              type="button"
+              className="b ol"
+              disabled={!p.can_mutate}
+              title={p.mutate_blocked_reason || undefined}
+              onClick={() => {
+                if (!p.can_mutate) return;
+                openPayslipAdmin('delete', p);
+              }}
+            >
+              Delete
+            </button>,
           ],
         }))}
       />
@@ -3003,14 +3137,256 @@ function PayrollView() {
         onChange={setPayslipPage}
       />
 
+      {payslipAdminOpen ? (
+        <Modal
+          title="Admin password"
+          onClose={() => {
+            setPayslipAdminOpen(false);
+            setPayslipAdminAction(null);
+          }}
+          width={440}
+          footer={
+            <>
+              <button
+                type="button"
+                className="b ol"
+                onClick={() => {
+                  setPayslipAdminOpen(false);
+                  setPayslipAdminAction(null);
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="b bl"
+                disabled={payslipAdminBusy}
+                onClick={() => void runPayslipAdminGate()}
+              >
+                Continue
+              </button>
+            </>
+          }
+        >
+          <p className="mu">Admin sign-in is required to {payslipAdminAction?.type} a payslip.</p>
+          <FieldRow label="Admin password">
+            <input
+              className="in"
+              type="password"
+              value={payslipAdminPassword}
+              onChange={(e) => setPayslipAdminPassword(e.target.value)}
+            />
+          </FieldRow>
+          {payslipAdminError ? <p className="rt">{payslipAdminError}</p> : null}
+        </Modal>
+      ) : null}
+
+      {payslipDeleteConfirmOpen && payslipAdminAction?.type === 'delete' ? (
+        <Modal
+          title={`Delete payslip #${payslipAdminAction.slip.id}`}
+          onClose={() => {
+            setPayslipDeleteConfirmOpen(false);
+            setPayslipAdminAction(null);
+            void window.api.auth.clearAdmin();
+          }}
+          width={480}
+          footer={
+            <>
+              <button
+                type="button"
+                className="b ol"
+                onClick={() => {
+                  setPayslipDeleteConfirmOpen(false);
+                  setPayslipAdminAction(null);
+                  void window.api.auth.clearAdmin();
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="b bl"
+                onClick={async () => {
+                  const res = await window.api.payroll.deletePayslip(payslipAdminAction.slip.id);
+                  if (!res.ok) {
+                    showToast(res.error || 'Could not delete payslip');
+                    return;
+                  }
+                  setPayslipDeleteConfirmOpen(false);
+                  setPayslipAdminAction(null);
+                  void window.api.auth.clearAdmin();
+                  bumpRefresh();
+                  showToast('Payslip deleted');
+                }}
+              >
+                Delete payslip
+              </button>
+            </>
+          }
+        >
+          <p>
+            Delete payslip for {payslipAdminAction.slip.employee_name} (
+            {formatDateAU(payslipAdminAction.slip.period_start)} –{' '}
+            {formatDateAU(payslipAdminAction.slip.period_end)})? Net pay was{' '}
+            {formatMoney(payslipAdminAction.slip.net_cents)}.
+          </p>
+        </Modal>
+      ) : null}
+
+      {payslipReplaceConfirmOpen && editOldSlip && genPreview ? (
+        <Modal
+          title="Confirm payslip changes"
+          onClose={() => setPayslipReplaceConfirmOpen(false)}
+          width={520}
+          footer={
+            <>
+              <button
+                type="button"
+                className="b ol"
+                onClick={() => setPayslipReplaceConfirmOpen(false)}
+              >
+                Back
+              </button>
+              <button
+                type="button"
+                className="b bl"
+                onClick={async () => {
+                  const res = await window.api.payroll.replacePayslip(editPayslipId, previewOptions);
+                  if (!res.ok || !res.payslip) {
+                    showToast(res.errors?.join(' ') || res.error || 'Could not save payslip');
+                    return;
+                  }
+                  setPayslipReplaceConfirmOpen(false);
+                  setGenOpen(false);
+                  setEditPayslipId(0);
+                  setEditOldSlip(null);
+                  void window.api.auth.clearAdmin();
+                  bumpRefresh();
+                  const html = await window.api.documents.renderPayslipObj(
+                    res.payslip,
+                    genTemplate || undefined
+                  );
+                  setPreviewSlip(res.payslip);
+                  setPreviewHtml(html);
+                  setSavedNote(true);
+                  showToast('Payslip updated');
+                }}
+              >
+                Save changes
+              </button>
+            </>
+          }
+        >
+          <table className="kv">
+            <tbody>
+              <tr>
+                <td />
+                <td>
+                  <b>Was</b>
+                </td>
+                <td>
+                  <b>Will be</b>
+                </td>
+              </tr>
+              <tr>
+                <td>Gross</td>
+                <td>{formatMoney(editOldSlip.gross_cents)}</td>
+                <td>{formatMoney(genPreview.gross_cents)}</td>
+              </tr>
+              <tr>
+                <td>Tax</td>
+                <td>{formatMoney(editOldSlip.tax_cents)}</td>
+                <td>{formatMoney(genPreview.tax_cents)}</td>
+              </tr>
+              <tr>
+                <td>Super</td>
+                <td>{formatMoney(editOldSlip.super_cents)}</td>
+                <td>{formatMoney(genPreview.super_cents)}</td>
+              </tr>
+              <tr>
+                <td>Net pay</td>
+                <td>{formatMoney(editOldSlip.net_cents)}</td>
+                <td>
+                  <b className="gn">{formatMoney(genPreview.net_cents)}</b>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </Modal>
+      ) : null}
+
+      {genBlankSuperConfirmOpen ? (
+        <Modal
+          title="Confirm without Super %"
+          onClose={() => setGenBlankSuperConfirmOpen(false)}
+          width={440}
+          footer={
+            <>
+              <button
+                type="button"
+                className="b ol"
+                onClick={() => setGenBlankSuperConfirmOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="b bl"
+                onClick={async () => {
+                  setConfirmBlankTaxSuper(true);
+                  setGenBlankSuperConfirmOpen(false);
+                  const res = await window.api.payroll.generatePayslip(genEmp, {
+                    ...previewOptions,
+                    confirm_blank_tax_super: true,
+                  });
+                  if (!res.ok || !res.payslip) {
+                    showToast(res.errors?.join(' ') || res.error || 'Could not generate payslip');
+                    return;
+                  }
+                  setConfirmBlankTaxSuper(false);
+                  setGenOpen(false);
+                  bumpRefresh();
+                  const html = await window.api.documents.renderPayslipObj(
+                    res.payslip,
+                    genTemplate || undefined
+                  );
+                  setPreviewSlip(res.payslip);
+                  setPreviewHtml(html);
+                  setSavedNote(true);
+                  showToast('Payslip generated');
+                }}
+              >
+                Generate with $0 super
+              </button>
+            </>
+          }
+        >
+          <p>Super % is not set in Admin. This payslip will show $0 super unless you set Super % first.</p>
+        </Modal>
+      ) : null}
+
       {genOpen ? (
         <Modal
-          title="Generate payslip"
-          onClose={() => setGenOpen(false)}
+          title={editPayslipId ? `Edit payslip #${editPayslipId}` : 'Generate payslip'}
+          onClose={() => {
+            setGenOpen(false);
+            setEditPayslipId(0);
+            setEditOldSlip(null);
+            void window.api.auth.clearAdmin();
+          }}
           width={600}
           footer={
             <>
-              <button type="button" className="b ol" onClick={() => setGenOpen(false)}>
+              <button
+                type="button"
+                className="b ol"
+                onClick={() => {
+                  setGenOpen(false);
+                  setEditPayslipId(0);
+                  setEditOldSlip(null);
+                  void window.api.auth.clearAdmin();
+                }}
+              >
                 Cancel
               </button>
               <button
@@ -3025,13 +3401,33 @@ function PayrollView() {
                     showToast('Enter the tax amount');
                     return;
                   }
+                  if (editPayslipId) {
+                    if (!genPreview) {
+                      showToast('Fix the errors shown above');
+                      return;
+                    }
+                    setPayslipReplaceConfirmOpen(true);
+                    return;
+                  }
+                  const needsConfirm =
+                    genPreviewWarnings.some((w) => w.includes('Super % is not set')) &&
+                    !confirmBlankTaxSuper;
+                  if (needsConfirm) {
+                    setGenBlankSuperConfirmOpen(true);
+                    return;
+                  }
                   const res = await window.api.payroll.generatePayslip(genEmp, previewOptions);
                   if (!res.ok || !res.payslip) {
                     const detail =
                       res.errors?.join(' ') || res.error || 'Could not generate payslip';
+                    if (detail.includes('Confirm you want to generate with $0 super')) {
+                      setGenBlankSuperConfirmOpen(true);
+                      return;
+                    }
                     showToast(detail);
                     return;
                   }
+                  setConfirmBlankTaxSuper(false);
                   setGenOpen(false);
                   bumpRefresh();
                   const html = await window.api.documents.renderPayslipObj(
@@ -3044,7 +3440,7 @@ function PayrollView() {
                   showToast('Payslip generated');
                 }}
               >
-                Generate payslip
+                {editPayslipId ? 'Review and save' : 'Generate payslip'}
               </button>
             </>
           }
@@ -3068,14 +3464,16 @@ function PayrollView() {
               selectedLabel={genEmpLabel}
               placeholder="Search staff…"
               loadPage={loadPayrollEmployees}
+              disabled={Boolean(editPayslipId)}
               onChange={(id, item) => {
                 const empId = id ? Number(id) : 0;
                 setGenEmp(empId);
                 setGenEmpLabel(item?.label || '');
-                if (empId) void resetHoursForEmployee(empId, payItems);
+                if (empId) void resetHoursForEmployee(empId, payItems, genStart, genEnd);
               }}
             />
           </FieldRow>
+          {rosterHint ? <p className="mu">{rosterHint}</p> : null}
           <FieldRow label="Period starting">
             <DateField ariaLabel="Period starting" value={genStart} onChange={setGenStart} />
           </FieldRow>
@@ -3110,6 +3508,13 @@ function PayrollView() {
               }}
             />
           </FieldRow>
+          {genPreviewWarnings.length > 0 ? (
+            <ul className="mu" style={{ color: 'var(--warn, #b45309)' }}>
+              {genPreviewWarnings.map((w) => (
+                <li key={w}>{w}</li>
+              ))}
+            </ul>
+          ) : null}
           {genPreviewErrors.length > 0 ? (
             <div
               style={{

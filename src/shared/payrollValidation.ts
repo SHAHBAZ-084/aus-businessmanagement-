@@ -24,7 +24,10 @@ function isNonNegativeNumber(v: number | null): v is number {
   return v != null && Number.isFinite(v) && v >= 0;
 }
 
-export function validateStoredPayrollSettings(stored: StoredPayrollSettings): string[] {
+export function validateStoredPayrollSettings(
+  stored: StoredPayrollSettings,
+  opts?: { forPreview?: boolean; allowBlankSuper?: boolean }
+): string[] {
   const errors: string[] = [];
   if (!isPositiveNumber(stored.hours_per_day)) {
     errors.push('Set Hours per day in Admin → Payroll and leave.');
@@ -51,7 +54,9 @@ export function validateStoredPayrollSettings(stored: StoredPayrollSettings): st
     errors.push('Set Financial year start in Admin → Payroll and leave.');
   }
   if (!isNonNegativeNumber(stored.super_pct)) {
-    errors.push('Set Super % in Admin → Payroll and leave.');
+    if (!(opts?.forPreview || opts?.allowBlankSuper)) {
+      errors.push('Set Super % in Admin → Payroll and leave.');
+    }
   }
   if (stored.leave_excludes_holidays === null) {
     errors.push('Set whether leave excludes public holidays in Admin → Payroll and leave.');
@@ -66,8 +71,11 @@ export function validateStoredPayrollSettings(stored: StoredPayrollSettings): st
   return errors;
 }
 
-export function resolvePayrollSettings(stored: StoredPayrollSettings): ResolvedPayrollSettings | null {
-  const errors = validateStoredPayrollSettings(stored);
+export function resolvePayrollSettings(
+  stored: StoredPayrollSettings,
+  opts?: { forPreview?: boolean; allowBlankSuper?: boolean }
+): ResolvedPayrollSettings | null {
+  const errors = validateStoredPayrollSettings(stored, opts);
   if (errors.length) return null;
   return {
     hours_per_day: stored.hours_per_day!,
@@ -78,7 +86,7 @@ export function resolvePayrollSettings(stored: StoredPayrollSettings): ResolvedP
     pay_cycle_anchor: stored.pay_cycle_anchor!,
     date_paid_offset_days: stored.date_paid_offset_days!,
     financial_year_start: stored.financial_year_start!,
-    super_pct: stored.super_pct!,
+    super_pct: stored.super_pct ?? 0,
     leave_excludes_holidays: stored.leave_excludes_holidays!,
     payg_method: stored.payg_method as PaygMethodSetting,
     payg_fallback_pct: stored.payg_fallback_pct ?? 0,
@@ -222,6 +230,8 @@ export function validatePayrollConfig(input: {
   payTypes: ListItem[];
   payItems: ListItem[];
   leaveTypes: ListItem[];
+  forPreview?: boolean;
+  allowBlankSuper?: boolean;
   employee?: {
     payTypeItemId: number | null | undefined;
     rateCents: number;
@@ -229,11 +239,19 @@ export function validatePayrollConfig(input: {
     paygOverrideDollars?: number | null;
   };
 }): { ok: boolean; errors: string[]; warnings: string[] } {
+  const valOpts = {
+    forPreview: input.forPreview,
+    allowBlankSuper: input.allowBlankSuper,
+  };
   const errors = [
-    ...validateStoredPayrollSettings(input.stored),
+    ...validateStoredPayrollSettings(input.stored, valOpts),
     ...validatePayrollCatalog(input.payTypes, input.payItems, input.leaveTypes),
   ];
-  const resolved = resolvePayrollSettings(input.stored);
+  const warnings = [...storedPayrollWarnings(input.stored, input.holidayCount)];
+  if (input.stored.super_pct == null) {
+    warnings.push('Super % is not set — super will show as $0 until you confirm or set it in Admin.');
+  }
+  const resolved = resolvePayrollSettings(input.stored, valOpts);
   if (input.employee && resolved) {
     errors.push(
       ...validateEmployeeForPayslip({
@@ -249,6 +267,6 @@ export function validatePayrollConfig(input: {
   return {
     ok: errors.length === 0,
     errors,
-    warnings: storedPayrollWarnings(input.stored, input.holidayCount),
+    warnings,
   };
 }

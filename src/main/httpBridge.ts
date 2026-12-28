@@ -18,6 +18,7 @@ import * as accSvc from './services/accounts';
 import * as paySvc from './services/payroll';
 import * as payrollCfg from './services/payrollConfig';
 import * as payrollLists from './services/payrollLists';
+import * as workPatternSvc from './services/workPattern';
 import * as reportSvc from './services/reports';
 import * as notifSvc from './services/notifications';
 import * as docSvc from './services/documents';
@@ -162,8 +163,17 @@ export const BRIDGE_ALLOW_CHANNELS = new Set<string>([
   'payroll:previewPayslip',
   'payroll:generatePayslip',
   'payroll:listPayslipsPage',
+  'payroll:getPayslip',
+  'payroll:deletePayslip',
+  'payroll:replacePayslip',
   'payroll:adminSnapshot',
   'payroll:saveSettings',
+  'payroll:prefillHours',
+  'workPattern:list',
+  'workPattern:save',
+  'workPattern:delete',
+  'workPattern:listRates',
+  'workPattern:saveRate',
   'payrollLists:save',
   'payrollLists:remove',
   'payrollLists:hide',
@@ -369,8 +379,19 @@ const handlers: Record<string, Handler> = {
     paySvc.generatePayslip(employeeId, options),
   'payroll:listPayslipsPage': (businessId, query) =>
     paySvc.listPayslipsPage(businessId, query || {}),
+  'payroll:getPayslip': (id) => paySvc.getPayslip(id),
+  'payroll:deletePayslip': (id) => paySvc.deletePayslip(id),
+  'payroll:replacePayslip': (id, options) => paySvc.replacePayslip(id, options),
   'payroll:adminSnapshot': () => payrollCfg.getPayrollAdminSnapshot(),
   'payroll:saveSettings': (partial) => payrollCfg.savePayrollSettings(partial),
+  'payroll:prefillHours': (employeeId, periodStart, periodEnd) =>
+    paySvc.prefillPayslipHoursForEmployee(employeeId, periodStart, periodEnd),
+  'workPattern:list': (contactId) => workPatternSvc.listWorkPatterns(contactId),
+  'workPattern:save': (contactId, input) => workPatternSvc.saveWorkPattern(contactId, input),
+  'workPattern:delete': (id) => workPatternSvc.deleteWorkPattern(id),
+  'workPattern:listRates': (contactId) => workPatternSvc.listRateHistory(contactId),
+  'workPattern:saveRate': (contactId, input) =>
+    workPatternSvc.saveRateHistoryRow(contactId, input),
   'payrollLists:save': (item) => payrollLists.savePayrollListItem(item),
   'payrollLists:remove': (id) => payrollLists.removePayrollListItem(id),
   'payrollLists:hide': (id) => payrollLists.hidePayrollListItem(id),

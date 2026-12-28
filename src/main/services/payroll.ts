@@ -6,6 +6,7 @@ import {
   calcPayslipEngine,
   diffDaysISO,
   formatDateAU,
+  formatMoney,
   getFinancialYearStartForDate,
   getLatestPayPeriod,
   getTodayISO,
@@ -29,6 +30,7 @@ import { payTypeMeta, leaveTypeMeta } from '../../shared/payrollSettings';
 import { validatePayrollConfig, resolvePayrollSettings } from '../../shared/payrollValidation';
 import { loadStoredPayrollSettings } from './payrollConfig';
 import { resolveValidScaleRowsForDate } from './tax';
+import { assemblePayslipHoursAndAmounts, ordinaryPayItemId } from './payrollBuild';
 
 export interface PayslipPreviewOptions {
   period_start?: string;
@@ -37,7 +39,12 @@ export interface PayslipPreviewOptions {
   template_name?: string;
   hours_by_pay_item_id?: Record<number, number>;
   payg_override_dollars?: number | null;
+  /** Omit this payslip from FY YTD and leave accrual when recalculating. */
+  exclude_payslip_id?: number;
+  confirm_blank_tax_super?: boolean;
 }
+
+type PayslipBuildMode = 'preview' | 'generate';
 
 export function getDefaultPayPeriod(
   businessId: number,
@@ -89,13 +96,13 @@ export function closePayPeriod(
   return { ok: true };
 }
 
-export function listPayslipConfigErrors(
+export function listPayslipConfigWarnings(
   employeeId: number,
   options: PayslipPreviewOptions,
   db: Database.Database = getDb()
 ): string[] {
   const contact = getContact(employeeId, db);
-  if (!contact || !contact.employee) return ['Employee not found'];
+  if (!contact || !contact.employee) return [];
   const emp = contact.employee;
   const stored = loadStoredPayrollSettings(db);
   const holidays = listPublicHolidays(db);
@@ -108,6 +115,41 @@ export function listPayslipConfigErrors(
     payTypes,
     payItems,
     leaveTypes,
+    forPreview: true,
+    allowBlankSuper: true,
+    employee: {
+      payTypeItemId: emp.pay_type_item_id,
+      rateCents: emp.rate_cents,
+      taxScaleId: emp.tax_scale_id,
+      paygOverrideDollars: options.payg_override_dollars,
+    },
+  });
+  return base.warnings;
+}
+
+export function listPayslipConfigErrors(
+  employeeId: number,
+  options: PayslipPreviewOptions,
+  db: Database.Database = getDb(),
+  mode: PayslipBuildMode = 'preview'
+): string[] {
+  const contact = getContact(employeeId, db);
+  if (!contact || !contact.employee) return ['Employee not found'];
+  const emp = contact.employee;
+  const stored = loadStoredPayrollSettings(db);
+  const holidays = listPublicHolidays(db);
+  const payTypes = listItemsByKey('pay_types', true, db);
+  const payItems = listItemsByKey('pay_items', true, db);
+  const leaveTypes = listItemsByKey('leave_types', true, db);
+  const forPreview = mode === 'preview';
+  const base = validatePayrollConfig({
+    stored,
+    holidayCount: holidays.length,
+    payTypes,
+    payItems,
+    leaveTypes,
+    forPreview,
+    allowBlankSuper: Boolean(options.confirm_blank_tax_super),
     employee: {
       payTypeItemId: emp.pay_type_item_id,
       rateCents: emp.rate_cents,
@@ -116,7 +158,19 @@ export function listPayslipConfigErrors(
     },
   });
   const errors = [...base.errors];
-  const resolved = resolvePayrollSettings(stored);
+  if (
+    mode === 'generate' &&
+    stored.super_pct == null &&
+    !options.confirm_blank_tax_super
+  ) {
+    errors.push(
+      'Super % is not set. Confirm you want to generate with $0 super, or set Super % in Admin → Payroll and leave.'
+    );
+  }
+  const resolved = resolvePayrollSettings(stored, {
+    forPreview,
+    allowBlankSuper: Boolean(options.confirm_blank_tax_super),
+  });
   if (resolved?.payg_method === 'tax_scale') {
     const datePaid =
       options.date_paid ||
@@ -137,12 +191,82 @@ export function listPayslipConfigErrors(
   return errors;
 }
 
+export function findOverlappingPayslip(
+  employeeId: number,
+  periodStart: string,
+  periodEnd: string,
+  db: Database.Database = getDb()
+): { id: number; period_start: string; period_end: string } | null {
+  const row = db
+    .prepare(
+      `SELECT id, period_start, period_end FROM payslips
+       WHERE employee_id = ? AND period_start <= ? AND period_end >= ?
+       ORDER BY period_start DESC LIMIT 1`
+    )
+    .get(employeeId, periodEnd, periodStart) as
+    | { id: number; period_start: string; period_end: string }
+    | undefined;
+  return row || null;
+}
+
+export function prefillPayslipHoursForEmployee(
+  employeeId: number,
+  periodStart: string,
+  periodEnd: string,
+  db: Database.Database = getDb()
+): {
+  hours_by_pay_item_id: Record<number, number>;
+  warnings: string[];
+  roster_days: import('../../shared/workPattern').RosterDayInfo[];
+} {
+  const contact = getContact(employeeId, db);
+  if (!contact?.employee) {
+    return { hours_by_pay_item_id: {}, warnings: ['Employee not found'], roster_days: [] };
+  }
+  const stored = loadStoredPayrollSettings(db);
+  const settings = resolvePayrollSettings(stored, { forPreview: true, allowBlankSuper: true });
+  if (!settings) {
+    return { hours_by_pay_item_id: {}, warnings: ['Configure payroll settings first.'], roster_days: [] };
+  }
+  const emp = contact.employee;
+  const payItems = listItemsByKey('pay_items', true, db).filter((p) => p.active);
+  const payType = listItemsByKey('pay_types', true, db).find((p) => p.id === emp.pay_type_item_id);
+  const ptMeta = payTypeMeta((payType?.meta || {}) as Record<string, unknown>);
+  const basis = ptMeta.basis === 'Salary' ? 'Salary' : 'Hourly';
+  const built = assemblePayslipHoursAndAmounts({
+    employeeId,
+    emp: {
+      default_hours: emp.default_hours,
+      start_date: emp.start_date,
+      end_date: emp.end_date || '',
+      rate_cents: emp.rate_cents,
+    },
+    basis,
+    loadingPct: ptMeta.loading_pct ?? 0,
+    periodStart,
+    periodEnd,
+    datePaid: periodEnd,
+    settings,
+    stored,
+    activePayItems: payItems,
+    holidayDates: new Set(listPublicHolidays(db).map((h) => h.date)),
+    userHours: {},
+    db,
+  });
+  return {
+    hours_by_pay_item_id: built.hoursMap,
+    warnings: built.prefillWarnings,
+    roster_days: built.roster_days,
+  };
+}
+
 function buildPayslipCalculation(
   employeeId: number,
   options: PayslipPreviewOptions,
-  db: Database.Database
+  db: Database.Database,
+  mode: PayslipBuildMode = 'preview'
 ) {
-  const configErrors = listPayslipConfigErrors(employeeId, options, db);
+  const configErrors = listPayslipConfigErrors(employeeId, options, db, mode);
   if (configErrors.length > 0) {
     throw new Error(configErrors.join('\n'));
   }
@@ -150,7 +274,10 @@ function buildPayslipCalculation(
   const contact = getContact(employeeId, db)!;
   const emp = contact.employee!;
   const stored = loadStoredPayrollSettings(db);
-  const settings = resolvePayrollSettings(stored)!;
+  const settings = resolvePayrollSettings(stored, {
+    forPreview: mode === 'preview',
+    allowBlankSuper: Boolean(options.confirm_blank_tax_super),
+  })!;
   const defPeriod = getDefaultPayPeriod(contact.business_id, db);
   const periodStart = options.period_start || defPeriod.period_start;
   const periodEnd = options.period_end || defPeriod.period_end;
@@ -165,20 +292,31 @@ function buildPayslipCalculation(
   const payType = listItemsByKey('pay_types', true, db).find((p) => p.id === emp.pay_type_item_id);
   const ptMeta = payTypeMeta((payType?.meta || {}) as Record<string, unknown>);
   const basis = ptMeta.basis === 'Salary' ? 'Salary' : 'Hourly';
-  const defaultOrdHours =
-    basis === 'Salary'
-      ? Number(((settings.standard_hours_per_week * periodDays) / 7).toFixed(2))
-      : Number(emp.default_hours || 0);
 
-  const hoursMap: Record<number, number> = { ...(options.hours_by_pay_item_id || {}) };
-  const defaultItem =
-    activePayItems.find((p) => {
-      const m = JSON.parse(p.meta_json || '{}');
-      return m.leave_accrual === true;
-    }) || activePayItems[0];
-  if (defaultItem && hoursMap[defaultItem.id] === undefined) {
-    hoursMap[defaultItem.id] = defaultOrdHours;
-  }
+  const hourBuild = assemblePayslipHoursAndAmounts({
+    employeeId,
+    emp: {
+      default_hours: emp.default_hours,
+      start_date: emp.start_date,
+      end_date: emp.end_date || '',
+      rate_cents: emp.rate_cents,
+    },
+    basis,
+    loadingPct: ptMeta.loading_pct ?? 0,
+    periodStart,
+    periodEnd,
+    datePaid,
+    settings,
+    stored,
+    activePayItems,
+    holidayDates,
+    userHours: options.hours_by_pay_item_id || {},
+    db,
+  });
+
+  const hoursMap = hourBuild.hoursMap;
+  const defaultItemId = ordinaryPayItemId(activePayItems);
+  const defaultOrdHours = defaultItemId ? Number(hoursMap[defaultItemId] || 0) : 0;
 
   const leaveEntries = db
     .prepare('SELECT * FROM leave_entries WHERE contact_id = ? AND first_day <= ? AND last_day >= ?')
@@ -225,13 +363,22 @@ function buildPayslipCalculation(
     emp.opening_date && emp.opening_date >= fyStart && emp.opening_date <= fyEnd
   );
 
-  const savedFySlips = db
-    .prepare(
-      `SELECT lines_json, gross_cents, tax_cents, super_cents
-       FROM payslips
-       WHERE employee_id = ? AND date_paid >= ? AND date_paid <= ?`
-    )
-    .all(employeeId, fyStart, fyEnd) as Array<{
+  const excludeId = options.exclude_payslip_id ? Number(options.exclude_payslip_id) : 0;
+  const savedFySlips = (
+    excludeId
+      ? db.prepare(
+          `SELECT lines_json, gross_cents, tax_cents, super_cents
+           FROM payslips
+           WHERE employee_id = ? AND date_paid >= ? AND date_paid <= ? AND id != ?`
+        )
+      : db.prepare(
+          `SELECT lines_json, gross_cents, tax_cents, super_cents
+           FROM payslips
+           WHERE employee_id = ? AND date_paid >= ? AND date_paid <= ?`
+        )
+  ).all(
+    ...(excludeId ? [employeeId, fyStart, fyEnd, excludeId] : [employeeId, fyStart, fyEnd])
+  ) as Array<{
     lines_json: string;
     gross_cents: number;
     tax_cents: number;
@@ -257,7 +404,9 @@ function buildPayslipCalculation(
   }
 
   // Leave balances before this payslip
-  const balancesBefore = computeEmployeeLeaveBalances(employeeId, db);
+  const balancesBefore = computeEmployeeLeaveBalances(employeeId, db, {
+    excludePayslipIds: excludeId ? [excludeId] : undefined,
+  });
   const balanceBeforeMap: Record<number, number> = {};
   for (const b of balancesBefore) {
     balanceBeforeMap[b.leave_type_item_id] = b.balance_hours;
@@ -276,6 +425,7 @@ function buildPayslipCalculation(
     employeePayTypeId: emp.pay_type_item_id,
     rateCents: emp.rate_cents,
     defaultOrdinaryHours: defaultOrdHours,
+    lineAmountCentsOverride: hourBuild.lineAmountCentsOverride,
     hoursByPayItemId: hoursMap,
     payItems,
     leaveTypes,
@@ -342,11 +492,24 @@ export function previewPayslip(
   employeeId: number,
   options: PayslipPreviewOptions = {},
   db: Database.Database = getDb()
-): { ok: true; payslip: Payslip } | { ok: false; errors: string[] } {
-  const errors = listPayslipConfigErrors(employeeId, options, db);
+): { ok: true; payslip: Payslip; warnings: string[] } | { ok: false; errors: string[] } {
+  const errors = listPayslipConfigErrors(employeeId, options, db, 'preview');
+  const warnings = [
+    ...listPayslipConfigWarnings(employeeId, options, db),
+    ...prefillPayslipHoursForEmployee(
+      employeeId,
+      options.period_start || getTodayISO(),
+      options.period_end || options.period_start || getTodayISO(),
+      db
+    ).warnings,
+  ];
   if (errors.length) return { ok: false, errors };
   try {
-    return { ok: true, payslip: buildPayslipCalculation(employeeId, options, db) };
+    return {
+      ok: true,
+      payslip: buildPayslipCalculation(employeeId, options, db, 'preview'),
+      warnings: [...new Set(warnings)],
+    };
   } catch (err) {
     return { ok: false, errors: [err instanceof Error ? err.message : 'Could not calculate payslip'] };
   }
@@ -363,13 +526,13 @@ export function generatePayslip(
   if (options.payg_override_dollars != null && isNegativeTypedValue(options.payg_override_dollars)) {
     return { ok: false, error: 'Tax must be 0 or more' };
   }
-  const configErrors = listPayslipConfigErrors(employeeId, options, db);
+  const configErrors = listPayslipConfigErrors(employeeId, options, db, 'generate');
   if (configErrors.length) {
     return { ok: false, error: configErrors.join('\n'), errors: configErrors };
   }
   let slip: Payslip;
   try {
-    slip = buildPayslipCalculation(employeeId, options, db);
+    slip = buildPayslipCalculation(employeeId, options, db, 'generate');
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Could not calculate payslip';
     return { ok: false, error: msg, errors: msg.split('\n') };
@@ -382,14 +545,13 @@ export function generatePayslip(
     return { ok: false, error: 'Enter the ordinary hours' };
   }
 
-  // Check duplicate
-  const dup = db
-    .prepare(
-      'SELECT id FROM payslips WHERE employee_id = ? AND period_start = ? AND period_end = ?'
-    )
-    .get(employeeId, slip.period_start, slip.period_end);
-  if (dup) {
-    return { ok: false, error: 'A payslip already exists for this employee and period.' };
+  const excludeId = options.exclude_payslip_id ? Number(options.exclude_payslip_id) : 0;
+  const overlap = findOverlappingPayslip(employeeId, slip.period_start, slip.period_end, db);
+  if (overlap && overlap.id !== excludeId) {
+    return {
+      ok: false,
+      error: `Payslip dates overlap an existing payslip (${formatDateAU(overlap.period_start)} – ${formatDateAU(overlap.period_end)}).`,
+    };
   }
 
   const res = db
@@ -613,7 +775,12 @@ export function listPayslipsPage(
     const rows = db
       .prepare(`${selectSql} LIMIT ? OFFSET ?`)
       .all(...whereParams, limit, paging.offset) as Array<Record<string, unknown>>;
-    return offsetPageResult(rows.map(mapPayslipRow), total, paging.page, limit);
+    return offsetPageResult(
+      rows.map((r) => withPayslipMutationEligibility(mapPayslipRow(r), db)),
+      total,
+      paging.page,
+      limit
+    );
   }
 
   const rows = db
@@ -621,13 +788,161 @@ export function listPayslipsPage(
     .all(...whereParams, limit + 1) as Array<Record<string, unknown>>;
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
-  const mapped = page.map(mapPayslipRow);
+  const mapped = page.map((r) => withPayslipMutationEligibility(mapPayslipRow(r), db));
   const last = mapped[mapped.length - 1];
   return {
     rows: mapped,
     nextCursor:
       hasMore && last ? encodeCursor([last.date_paid, last.id]) : null,
   };
+}
+
+export function payslipMutationEligibility(
+  payslipId: number,
+  db: Database.Database = getDb()
+): { allowed: boolean; reason: string | null; payslip: Payslip | null } {
+  const slip = getPayslip(payslipId, db);
+  if (!slip) return { allowed: false, reason: 'Payslip not found', payslip: null };
+  const latest = db
+    .prepare(
+      `SELECT id FROM payslips WHERE employee_id = ? ORDER BY date_paid DESC, id DESC LIMIT 1`
+    )
+    .get(slip.employee_id) as { id: number } | undefined;
+  if (!latest || latest.id !== payslipId) {
+    return {
+      allowed: false,
+      reason: 'Only the latest payslip for this employee can be edited or deleted',
+      payslip: slip,
+    };
+  }
+  const periodRow = db
+    .prepare(
+      `SELECT closed FROM pay_periods
+       WHERE business_id = ? AND period_start = ? AND period_end = ?`
+    )
+    .get(slip.business_id, slip.period_start, slip.period_end) as { closed: number } | undefined;
+  if (periodRow?.closed) {
+    return { allowed: false, reason: 'This pay period is closed', payslip: slip };
+  }
+  return { allowed: true, reason: null, payslip: slip };
+}
+
+function withPayslipMutationEligibility(slip: Payslip, db: Database.Database): Payslip {
+  const elig = payslipMutationEligibility(slip.id, db);
+  return {
+    ...slip,
+    can_mutate: elig.allowed,
+    mutate_blocked_reason: elig.reason || undefined,
+  };
+}
+
+export function deletePayslip(
+  payslipId: number,
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string } {
+  const elig = payslipMutationEligibility(payslipId, db);
+  if (!elig.allowed || !elig.payslip) {
+    return { ok: false, error: elig.reason || 'This payslip cannot be deleted' };
+  }
+  const slip = elig.payslip;
+  db.transaction(() => {
+    db.prepare('DELETE FROM payslips WHERE id = ?').run(payslipId);
+    addAudit(
+      `Admin deleted payslip #${payslipId} for ${slip.employee_name} (${formatDateAU(slip.period_start)} - ${formatDateAU(slip.period_end)}), net ${formatMoney(slip.net_cents)}`,
+      slip.business_id,
+      db
+    );
+  })();
+  return { ok: true };
+}
+
+export function replacePayslip(
+  payslipId: number,
+  options: PayslipPreviewOptions = {},
+  db: Database.Database = getDb()
+): { ok: boolean; error?: string; errors?: string[]; payslip?: Payslip } {
+  const elig = payslipMutationEligibility(payslipId, db);
+  if (!elig.allowed || !elig.payslip) {
+    return { ok: false, error: elig.reason || 'This payslip cannot be edited' };
+  }
+  const old = elig.payslip;
+  const employeeId = old.employee_id;
+  for (const hours of Object.values(options.hours_by_pay_item_id || {})) {
+    if (isNegativeTypedValue(hours)) return { ok: false, error: 'Hours must be 0 or more' };
+  }
+  if (options.payg_override_dollars != null && isNegativeTypedValue(options.payg_override_dollars)) {
+    return { ok: false, error: 'Tax must be 0 or more' };
+  }
+  const calcOptions: PayslipPreviewOptions = {
+    ...options,
+    exclude_payslip_id: payslipId,
+  };
+  const configErrors = listPayslipConfigErrors(employeeId, calcOptions, db);
+  if (configErrors.length) {
+    return { ok: false, error: configErrors.join('\n'), errors: configErrors };
+  }
+  let slip: Payslip;
+  try {
+    slip = buildPayslipCalculation(employeeId, calcOptions, db);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Could not calculate payslip';
+    return { ok: false, error: msg, errors: msg.split('\n') };
+  }
+  if (slip.period_end < slip.period_start || !slip.date_paid) {
+    return { ok: false, error: 'Check the period and payment dates' };
+  }
+  const firstHours = slip.lines[0]?.hours ?? 0;
+  if (!(firstHours > 0) && !(slip.hours > 0)) {
+    return { ok: false, error: 'Enter the ordinary hours' };
+  }
+  const dup = db
+    .prepare(
+      `SELECT id FROM payslips
+       WHERE employee_id = ? AND period_start = ? AND period_end = ? AND id != ?`
+    )
+    .get(employeeId, slip.period_start, slip.period_end, payslipId);
+  if (dup) {
+    return { ok: false, error: 'A payslip already exists for this employee and period.' };
+  }
+
+  db.transaction(() => {
+    db.prepare(
+      `UPDATE payslips
+       SET template_name = ?, period_start = ?, period_end = ?, date_paid = ?,
+           lines_json = ?, gross_cents = ?, ote_cents = ?, tax_cents = ?, tax_method = ?, scale_id = ?,
+           super_cents = ?, net_cents = ?, hours = ?, ytd_gross_cents = ?, ytd_tax_cents = ?, ytd_super_cents = ?,
+           leave_json = ?
+       WHERE id = ?`
+    ).run(
+      slip.template_name,
+      slip.period_start,
+      slip.period_end,
+      slip.date_paid,
+      JSON.stringify(slip.lines),
+      slip.gross_cents,
+      slip.ote_cents,
+      slip.tax_cents,
+      slip.tax_method,
+      slip.scale_id,
+      slip.super_cents,
+      slip.net_cents,
+      slip.hours,
+      slip.ytd_gross_cents,
+      slip.ytd_tax_cents,
+      slip.ytd_super_cents,
+      JSON.stringify(slip.leave),
+      payslipId
+    );
+    slip.id = payslipId;
+    writeDocSnapshot('payslips', 'id', payslipId, buildPayslipSnapshot(payslipId, db), db);
+    addAudit(
+      `Admin replaced payslip #${payslipId} for ${slip.employee_name}: gross ${formatMoney(old.gross_cents)} -> ${formatMoney(slip.gross_cents)}, net ${formatMoney(old.net_cents)} -> ${formatMoney(slip.net_cents)}`,
+      slip.business_id,
+      db
+    );
+  })();
+
+  return { ok: true, payslip: getPayslip(payslipId, db)! };
 }
 
 export function getPayslip(id: number, db: Database.Database = getDb()): Payslip | null {

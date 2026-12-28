@@ -15,6 +15,7 @@ import * as accSvc from './services/accounts';
 import * as paySvc from './services/payroll';
 import * as payrollCfg from './services/payrollConfig';
 import * as payrollLists from './services/payrollLists';
+import * as workPatternSvc from './services/workPattern';
 import * as reportSvc from './services/reports';
 import * as notifSvc from './services/notifications';
 import * as backupSvc from './services/backup';
@@ -354,9 +355,26 @@ export function registerIpcHandlers(onRestartRequested?: () => void): void {
   handle('payroll:listPayslipsPage', (_e, businessId: number, query?) =>
     paySvc.listPayslipsPage(businessId, query || {})
   );
+  handle('payroll:getPayslip', (_e, id: number) => paySvc.getPayslip(id));
+  handle('payroll:deletePayslip', (_e, id: number) => paySvc.deletePayslip(id));
+  handle('payroll:replacePayslip', (_e, id: number, options) =>
+    paySvc.replacePayslip(id, options)
+  );
   handle('payroll:adminSnapshot', () => payrollCfg.getPayrollAdminSnapshot());
   handle('payroll:saveSettings', (_e, partial: Record<string, unknown>) =>
     payrollCfg.savePayrollSettings(partial)
+  );
+  handle('payroll:prefillHours', (_e, employeeId: number, periodStart: string, periodEnd: string) =>
+    paySvc.prefillPayslipHoursForEmployee(employeeId, periodStart, periodEnd)
+  );
+  handle('workPattern:list', (_e, contactId: number) => workPatternSvc.listWorkPatterns(contactId));
+  handle('workPattern:save', (_e, contactId: number, input) =>
+    workPatternSvc.saveWorkPattern(contactId, input)
+  );
+  handle('workPattern:delete', (_e, id: number) => workPatternSvc.deleteWorkPattern(id));
+  handle('workPattern:listRates', (_e, contactId: number) => workPatternSvc.listRateHistory(contactId));
+  handle('workPattern:saveRate', (_e, contactId: number, input) =>
+    workPatternSvc.saveRateHistoryRow(contactId, input)
   );
   handle('payrollLists:save', (_e, item) => payrollLists.savePayrollListItem(item));
   handle('payrollLists:remove', (_e, id: number) => payrollLists.removePayrollListItem(id));

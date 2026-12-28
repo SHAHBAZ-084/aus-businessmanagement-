@@ -274,9 +274,24 @@ const api = {
       ipcRenderer.invoke('payroll:generatePayslip', employeeId, options),
     listPayslipsPage: (businessId: number, query?: Record<string, unknown>) =>
       ipcRenderer.invoke('payroll:listPayslipsPage', businessId, query),
+    getPayslip: (id: number) => ipcRenderer.invoke('payroll:getPayslip', id),
+    deletePayslip: (id: number) => ipcRenderer.invoke('payroll:deletePayslip', id),
+    replacePayslip: (id: number, options: PayslipPreviewOptions) =>
+      ipcRenderer.invoke('payroll:replacePayslip', id, options),
     adminSnapshot: () => ipcRenderer.invoke('payroll:adminSnapshot'),
     saveSettings: (partial: Record<string, unknown>) =>
       ipcRenderer.invoke('payroll:saveSettings', partial),
+    prefillHours: (employeeId: number, periodStart: string, periodEnd: string) =>
+      ipcRenderer.invoke('payroll:prefillHours', employeeId, periodStart, periodEnd),
+  },
+  workPattern: {
+    list: (contactId: number) => ipcRenderer.invoke('workPattern:list', contactId),
+    save: (contactId: number, input: Record<string, unknown>) =>
+      ipcRenderer.invoke('workPattern:save', contactId, input),
+    delete: (id: number) => ipcRenderer.invoke('workPattern:delete', id),
+    listRates: (contactId: number) => ipcRenderer.invoke('workPattern:listRates', contactId),
+    saveRate: (contactId: number, input: Record<string, unknown>) =>
+      ipcRenderer.invoke('workPattern:saveRate', contactId, input),
   },
   payrollLists: {
     save: (item: Record<string, unknown>) => ipcRenderer.invoke('payrollLists:save', item),

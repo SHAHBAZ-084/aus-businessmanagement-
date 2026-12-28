@@ -83,6 +83,9 @@ export function PayrollLeaveAdmin() {
       payg_method: s.payg_method || 'Not set',
       payg_fallback_pct: numStr(s.payg_fallback_pct),
       working_days: s.working_days || [],
+      pay_item_saturday_id: s.pay_item_saturday_id ?? 'Not set',
+      pay_item_sunday_id: s.pay_item_sunday_id ?? 'Not set',
+      pay_item_public_holiday_id: s.pay_item_public_holiday_id ?? 'Not set',
     });
   }, [snap]);
 
@@ -106,6 +109,14 @@ export function PayrollLeaveAdmin() {
     payload.leave_excludes_holidays = form.leave_excludes_holidays ?? null;
     const pm = form.payg_method;
     payload.payg_method = pm === 'Not set' || !pm ? null : pm;
+    for (const key of [
+      'pay_item_saturday_id',
+      'pay_item_sunday_id',
+      'pay_item_public_holiday_id',
+    ] as const) {
+      const v = form[key];
+      payload[key] = v === 'Not set' || v === '' || v == null ? null : Number(v);
+    }
     const res = await window.api.payroll.saveSettings(payload);
     if (!res.ok) {
       showToast(res.error || 'Could not save');
@@ -237,6 +248,72 @@ export function PayrollLeaveAdmin() {
                 );
               })}
             </div>
+          </FieldRow>
+          <FieldRow label="Saturday pay item">
+            <select
+              className="in"
+              value={String(form.pay_item_saturday_id ?? 'Not set')}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  pay_item_saturday_id:
+                    e.target.value === 'Not set' ? 'Not set' : Number(e.target.value),
+                })
+              }
+            >
+              <option value="Not set">Not set</option>
+              {snap.pay_items
+                .filter((p) => p.active)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+            </select>
+          </FieldRow>
+          <FieldRow label="Sunday pay item">
+            <select
+              className="in"
+              value={String(form.pay_item_sunday_id ?? 'Not set')}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  pay_item_sunday_id:
+                    e.target.value === 'Not set' ? 'Not set' : Number(e.target.value),
+                })
+              }
+            >
+              <option value="Not set">Not set</option>
+              {snap.pay_items
+                .filter((p) => p.active)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+            </select>
+          </FieldRow>
+          <FieldRow label="Public holiday pay item">
+            <select
+              className="in"
+              value={String(form.pay_item_public_holiday_id ?? 'Not set')}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  pay_item_public_holiday_id:
+                    e.target.value === 'Not set' ? 'Not set' : Number(e.target.value),
+                })
+              }
+            >
+              <option value="Not set">Not set</option>
+              {snap.pay_items
+                .filter((p) => p.active)
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+            </select>
           </FieldRow>
           <FieldRow label="Pay cycle length (days)">
             <NonNegativeInput

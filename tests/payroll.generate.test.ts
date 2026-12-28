@@ -61,6 +61,6 @@ describe('generate payslip', () => {
 
     const dup = generatePayslip(employeeId, options, ctx.db);
     expect(dup.ok).toBe(false);
-    expect(dup.error).toBe('A payslip already exists for this employee and period.');
+    expect(dup.error).toMatch(/overlap|already exists/i);
   });
 });

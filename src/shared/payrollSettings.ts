@@ -14,6 +14,9 @@ export const PAYROLL_SETTING_KEYS = [
   'leave_excludes_holidays',
   'payg_method',
   'payg_fallback_pct',
+  'pay_item_saturday_id',
+  'pay_item_sunday_id',
+  'pay_item_public_holiday_id',
 ] as const;
 
 export type PayrollSettingKey = (typeof PAYROLL_SETTING_KEYS)[number];
@@ -32,6 +35,9 @@ export type StoredPayrollSettings = {
   leave_excludes_holidays: boolean | null;
   payg_method: PaygMethodSetting | null;
   payg_fallback_pct: number | null;
+  pay_item_saturday_id: number | null;
+  pay_item_sunday_id: number | null;
+  pay_item_public_holiday_id: number | null;
 };
 
 export function emptyStoredPayrollSettings(): StoredPayrollSettings {
@@ -48,6 +54,9 @@ export function emptyStoredPayrollSettings(): StoredPayrollSettings {
     leave_excludes_holidays: null,
     payg_method: null,
     payg_fallback_pct: null,
+    pay_item_saturday_id: null,
+    pay_item_sunday_id: null,
+    pay_item_public_holiday_id: null,
   };
 }
 

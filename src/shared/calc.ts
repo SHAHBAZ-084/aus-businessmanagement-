@@ -435,6 +435,10 @@ export function calcPayslipEngine(params: {
   extraWithholdingCents: number;
   paygOverrideDollars?: number | null;
   paygMethod: PaygMethodSetting;
+  /** When set, use these amounts instead of hours × rate (hourly multi-rate periods). */
+  lineAmountCentsOverride?: Record<number, number>;
+  /** Salary only: multiply calculated ordinary line amount (start/end/rate changes). */
+  salaryAmountProration?: number;
   settings: Pick<
     SettingsMap,
     | 'hours_per_day'
@@ -504,7 +508,18 @@ export function calcPayslipEngine(params: {
     if (h > 0 || showZero) {
       const lineRateExact = baseRateExact * multiplier;
       const lineRateCents = roundHalfUp(lineRateExact);
-      const amountCents = roundHalfUp(h * lineRateExact);
+      let amountCents =
+        params.lineAmountCentsOverride?.[item.id] != null
+          ? params.lineAmountCentsOverride[item.id]
+          : roundHalfUp(h * lineRateExact);
+      if (
+        params.payTypeBasis === 'Salary' &&
+        params.salaryAmountProration != null &&
+        idx === 0 &&
+        params.lineAmountCentsOverride?.[item.id] == null
+      ) {
+        amountCents = roundHalfUp(amountCents * params.salaryAmountProration);
+      }
       const savedLineYtd = params.savedFyYtd.byPayItemId[item.id] || 0;
       const ytdCents =
         idx === 0
@@ -527,7 +542,8 @@ export function calcPayslipEngine(params: {
   const grossCents = lines.reduce((s, l) => s + l.amount_cents, 0);
   const oteCents = lines.filter((l) => l.ote).reduce((s, l) => s + l.amount_cents, 0);
   const hours = Number(lines.reduce((s, l) => s + l.hours, 0).toFixed(2));
-  const superCents = roundHalfUp((oteCents * params.settings.super_pct) / 100);
+  const superPct = params.settings.super_pct ?? 0;
+  const superCents = roundHalfUp((oteCents * superPct) / 100);
 
   const payg = calcPayg({
     grossCents,

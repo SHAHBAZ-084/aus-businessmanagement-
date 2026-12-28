@@ -455,7 +455,24 @@ interface WindowApi {
     previewPayslip: (
       employeeId: number,
       options: Record<string, unknown>
-    ) => Promise<{ ok: true; payslip: Payslip } | { ok: false; errors: string[] }>;
+    ) => Promise<
+      { ok: true; payslip: Payslip; warnings: string[] } | { ok: false; errors: string[] }
+    >;
+    prefillHours: (
+      employeeId: number,
+      periodStart: string,
+      periodEnd: string
+    ) => Promise<{
+      hours_by_pay_item_id: Record<number, number>;
+      warnings: string[];
+      roster_days: Array<{
+        date: string;
+        hours: number;
+        cycle_week: 1 | 2;
+        weekday: string;
+        is_public_holiday: boolean;
+      }>;
+    }>;
     generatePayslip: (
       employeeId: number,
       options: Record<string, unknown>
@@ -464,8 +481,21 @@ interface WindowApi {
       businessId: number,
       query?: Record<string, unknown>
     ) => Promise<ListPageResult<Payslip>>;
+    getPayslip: (id: number) => Promise<Payslip | null>;
+    deletePayslip: (id: number) => Promise<OkResult>;
+    replacePayslip: (
+      id: number,
+      options: Record<string, unknown>
+    ) => Promise<OkResult<{ payslip?: Payslip; errors?: string[] }>>;
     adminSnapshot: () => Promise<Record<string, unknown>>;
     saveSettings: (partial: Record<string, unknown>) => Promise<OkResult>;
+  };
+  workPattern: {
+    list: (contactId: number) => Promise<unknown[]>;
+    save: (contactId: number, input: Record<string, unknown>) => Promise<OkResult>;
+    delete: (id: number) => Promise<OkResult>;
+    listRates: (contactId: number) => Promise<unknown[]>;
+    saveRate: (contactId: number, input: Record<string, unknown>) => Promise<OkResult>;
   };
   payrollLists: {
     save: (item: Record<string, unknown>) => Promise<OkResult<{ item?: ListItem }>>;

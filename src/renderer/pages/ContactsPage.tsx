@@ -19,6 +19,7 @@ import { useAppStore } from '../store/useAppStore';
 import { contactPickerLabel, makeContactLoadPage } from '../utils/asyncPickers';
 import { folioRowsForTab } from '../../shared/folio';
 import { employeeIdCharsOk } from '../../shared/employeeId';
+import { EmployeeWorkPatternPanel } from '../components/EmployeeWorkPatternPanel';
 import { HistoryPanel } from '../components/HistoryPanel';
 
 function invoiceStatus(inv: {
@@ -1368,6 +1369,7 @@ function ContactEditForm({
   const [rateDollars, setRateDollars] = useState('');
   const [defaultHours, setDefaultHours] = useState<string | number>(0);
   const [startDate, setStartDate] = useState(getTodayISO());
+  const [endDate, setEndDate] = useState('');
   const [address1, setAddress1] = useState('');
   const [address2, setAddress2] = useState('');
   const [openingGross, setOpeningGross] = useState('');
@@ -1464,6 +1466,7 @@ function ContactEditForm({
         setRateDollars(String((c.employee.rate_cents || 0) / 100));
         setDefaultHours(c.employee.default_hours || 0);
         setStartDate(c.employee.start_date || getTodayISO());
+        setEndDate(c.employee.end_date || '');
         setAddress1(c.employee.address1 || '');
         setAddress2(c.employee.address2 || '');
         setOpeningGross(
@@ -1539,6 +1542,7 @@ function ContactEditForm({
             rate_cents: Math.round(Number(rateDollars || 0) * 100),
             default_hours: defaultHours === '' ? 0 : Number(defaultHours) || 0,
             start_date: startDate,
+            end_date: endDate,
             opening_date: startDate,
             address1,
             address2,
@@ -1915,6 +1919,10 @@ function ContactEditForm({
               <FieldRow label="Start date">
                 <DateField ariaLabel="Start date" value={startDate} onChange={setStartDate} />
               </FieldRow>
+              <FieldRow label="End date (optional)">
+                <DateField ariaLabel="End date" value={endDate} onChange={setEndDate} />
+              </FieldRow>
+              {contactId ? <EmployeeWorkPatternPanel contactId={contactId} /> : null}
               <FieldRow label="Address line 1">
                 <input className="in" value={address1} onChange={(e) => setAddress1(e.target.value)} />
               </FieldRow>

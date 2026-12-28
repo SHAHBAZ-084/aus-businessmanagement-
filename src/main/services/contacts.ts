@@ -473,6 +473,7 @@ function hydrateContactSummariesBatch(
       opening_ytd_gross_cents: Number(ep.opening_ytd_gross_cents || 0),
       opening_ytd_tax_cents: Number(ep.opening_ytd_tax_cents || 0),
       opening_ytd_super_cents: Number(ep.opening_ytd_super_cents || 0),
+      end_date: String(ep.end_date || ''),
     });
   });
 
@@ -989,9 +990,9 @@ export function saveContact(
       db.prepare(
         `INSERT INTO employee_profiles
          (contact_id, employee_no, role_item_id, pay_type_item_id, rate_cents, default_hours,
-          start_date, address1, address2, opening_date,
+          start_date, end_date, address1, address2, opening_date,
           opening_ytd_gross_cents, opening_ytd_tax_cents, opening_ytd_super_cents)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(contact_id) DO UPDATE SET
            employee_no = excluded.employee_no,
            role_item_id = excluded.role_item_id,
@@ -999,6 +1000,7 @@ export function saveContact(
            rate_cents = excluded.rate_cents,
            default_hours = excluded.default_hours,
            start_date = excluded.start_date,
+           end_date = excluded.end_date,
            address1 = excluded.address1,
            address2 = excluded.address2,
            opening_date = excluded.opening_date,
@@ -1013,6 +1015,7 @@ export function saveContact(
         Number(emp.rate_cents || 0),
         Number(emp.default_hours || 0),
         emp.start_date || getTodayISO(),
+        emp.end_date || '',
         emp.address1 || '',
         emp.address2 || '',
         emp.opening_date || emp.start_date || getTodayISO(),
@@ -1537,7 +1540,8 @@ export function getContactFolio(
 
 export function computeEmployeeLeaveBalances(
   employeeId: number,
-  db: Database.Database = getDb()
+  db: Database.Database = getDb(),
+  opts?: { excludePayslipIds?: number[] }
 ): Array<{
   leave_type_item_id: number;
   name: string;
@@ -1551,9 +1555,16 @@ export function computeEmployeeLeaveBalances(
     .all(employeeId) as Array<{ leave_type_item_id: number; hours: number }>;
   const openMap = new Map(openings.map((o) => [o.leave_type_item_id, o.hours]));
 
-  const slips = db
-    .prepare('SELECT leave_json FROM payslips WHERE employee_id = ?')
-    .all(employeeId) as Array<{ leave_json: string }>;
+  const exclude = new Set((opts?.excludePayslipIds || []).filter((id) => id > 0));
+  const slips = (
+    exclude.size
+      ? db.prepare(
+          `SELECT id, leave_json FROM payslips WHERE employee_id = ? AND id NOT IN (${[...exclude].map(() => '?').join(',')})`
+        )
+      : db.prepare('SELECT id, leave_json FROM payslips WHERE employee_id = ?')
+  ).all(...(exclude.size ? [employeeId, ...exclude] : [employeeId])) as Array<{
+    leave_json: string;
+  }>;
 
   const accruedMap = new Map<number, number>();
   const takenMap = new Map<number, number>();

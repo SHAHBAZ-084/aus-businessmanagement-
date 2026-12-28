@@ -197,6 +197,7 @@ export interface EmployeeProfile {
   rate_cents: number;
   default_hours: number;
   start_date: string;
+  end_date: string;
   address1: string;
   address2: string;
   tax_free_threshold: number;
@@ -443,6 +444,8 @@ export interface Payslip {
   ytd_super_cents: number;
   leave: PayslipLeaveRow[];
   unpaid_hours?: number;
+  can_mutate?: boolean;
+  mutate_blocked_reason?: string;
 }
 
 export interface Fee {
